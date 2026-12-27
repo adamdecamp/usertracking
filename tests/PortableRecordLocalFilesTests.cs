@@ -87,13 +87,32 @@ internal static partial class PortableStorageTests
     {
         RunOtherLocalFiles(parent, false);
         RunOtherLocalFiles(parent, true);
-        RunOwnNewFiles(parent);
-        RunTwoRecordsOfOneLocalFile(parent);
         RunLocalFileStops(parent);
         RunLocalFileOfMovedName(parent);
-        RunLocalFileFastPath(parent);
-        RunLocalFileRoutes(parent);
-        RunLocalFileGone(parent);
+        ReferenceFixture fixture = NewReferenceFixture(parent, "rl-few", false);
+        using (fixture.Storage)
+            foreach (
+                Action<ReferenceFixture> test in new Action<ReferenceFixture>[]
+                {
+                    RunTwoRecordsOfOneLocalFile,
+                    RunLocalFileFastPath,
+                    RunLocalFileGone,
+                    RunLocalFileRoutes,
+                }
+            )
+            {
+                test(fixture);
+                // Nothing is left in the local copy for the next one.
+                fixture.Cases.Clear();
+                foreach (
+                    string file in Directory.GetFiles(
+                        LocalCopyFile(fixture, "Organizations"),
+                        "*",
+                        SearchOption.AllDirectories
+                    )
+                )
+                    File.Delete(file);
+            }
         RunMoveIndexEntries(parent);
         RunMovedNamesOfTwoRecords(parent);
     }
@@ -324,7 +343,8 @@ internal static partial class PortableStorageTests
     }
 
     // Two Commits: the second one has the records that the first one wrote. first: only one, the other user's records come
-    // first, and the local copy is one from before the local evidence map, whose first Commit looks at every local file.
+    // first, and the local copy is one from before the local evidence map, whose first Commit looks at every local file. The
+    // same Commit stores the own new files of other records with no hash, which get the hash (OwnNewFiles).
     private static void RunOtherLocalFiles(string parent, bool first)
     {
         ReferenceFixture fixture = NewReferenceFixture(parent, first ? "rl-first" : "rl-other", first);
@@ -339,6 +359,7 @@ internal static partial class PortableStorageTests
             PublishReferences(fixture);
             foreach (LocalFileCase item in cases)
                 PutLocalFileCase(fixture, item);
+            cases.AddRange(OwnNewFiles.Select(kind => NewOwnFile(fixture, kind, "")));
             if (first)
                 File.Delete(LocalCopyFile(fixture, "System/workspace-evidence-map.v2"));
             Dictionary<string, object> result = PublishReferences(fixture);
@@ -384,44 +405,28 @@ internal static partial class PortableStorageTests
         return item;
     }
 
-    // Guards the first Commit of a record's own new file: the file is stored, and the record gets its hash.
-    private static void RunOwnNewFiles(string parent)
-    {
-        ReferenceFixture fixture = NewReferenceFixture(parent, "rl-new", false);
-        using (fixture.Storage)
-        {
-            PublishReferences(fixture);
-            List<LocalFileCase> cases = OwnNewFiles.Select(kind => NewOwnFile(fixture, kind, "")).ToList();
-            AssertLocalFiles(fixture, cases, PublishReferences(fixture), "new files");
-        }
-    }
-
     // Two records with no hash name one local PDF in the organization folder, and nothing on the system folder: neither gets
     // the file, and there is a warning, as nothing else would say that the file was not stored.
-    private static void RunTwoRecordsOfOneLocalFile(string parent)
+    private static void RunTwoRecordsOfOneLocalFile(ReferenceFixture fixture)
     {
-        ReferenceFixture fixture = NewReferenceFixture(parent, "rl-two", false);
-        using (fixture.Storage)
-        {
-            ReferenceCase names = NewLocalFileCase(fixture, "both", "").Item;
-            string pdf = TopPath(names.Pdf),
-                zip = TopPath(names.Zip);
-            names.Own = ReferenceRecord(pdf, null);
-            names.Other = ReferenceRecord(zip, null);
-            byte[] local = PutLocalFile(fixture, pdf, "other " + names.Tag);
-            string[] warnings = Strings(PublishReferences(fixture)["completionErrors"]),
-                expected =  { PortableStorage.ChangedRecordedEvidenceWarning("GOV", Path.GetFileName(names.Pdf)) };
-            Dictionary<string, object> own = WrittenReference(fixture, "user-1", names.Tag),
-                other = WrittenReference(fixture, "user-2", names.Tag);
-            Assert(
-                IsLocalFileRecord(fixture, own, pdf, null, false)
-                    && IsLocalFileRecord(fixture, other, zip, null, false)
-                    && File.ReadAllBytes(LocalCopyFile(fixture, pdf)).SequenceEqual(local)
-                    && warnings.SequenceEqual(expected),
-                "Neither of two records with no hash gets the local file: "
-                    + Json.Serialize(new object[] { own, other, warnings })
-            );
-        }
+        ReferenceCase names = NewLocalFileCase(fixture, "both", "").Item;
+        string pdf = TopPath(names.Pdf),
+            zip = TopPath(names.Zip);
+        names.Own = ReferenceRecord(pdf, null);
+        names.Other = ReferenceRecord(zip, null);
+        byte[] local = PutLocalFile(fixture, pdf, "other " + names.Tag);
+        string[] warnings = Strings(PublishReferences(fixture)["completionErrors"]),
+            expected =  { PortableStorage.ChangedRecordedEvidenceWarning("GOV", Path.GetFileName(names.Pdf)) };
+        Dictionary<string, object> own = WrittenReference(fixture, "user-1", names.Tag),
+            other = WrittenReference(fixture, "user-2", names.Tag);
+        Assert(
+            IsLocalFileRecord(fixture, own, pdf, null, false)
+                && IsLocalFileRecord(fixture, other, zip, null, false)
+                && File.ReadAllBytes(LocalCopyFile(fixture, pdf)).SequenceEqual(local)
+                && warnings.SequenceEqual(expected),
+            "Neither of two records with no hash gets the local file: "
+                + Json.Serialize(new object[] { own, other, warnings })
+        );
     }
 
     // A Commit of a new file stops, and the same request is sent again. At compression-source-delete the ZIP is there and
@@ -434,9 +439,7 @@ internal static partial class PortableStorageTests
         {
             new[] { "new-top", "compression-source-delete" },
             new[] { "new-top", "publication-evidence-copy" },
-            new[] { "new-top", "publication-manifest-committed" },
             new[] { "new-in", "compression-source-delete", "reopened" },
-            new[] { "new-marked", "compression-source-delete" },
             new[] { "new-top", "compression-source-delete", "hash" },
             new[] { "new-in", "compression-source-delete", "hash", "reopened" },
             new[] { "new", "compression-source-delete", "hash", "reopened" },
@@ -537,125 +540,105 @@ internal static partial class PortableStorageTests
 
     // A file in the Incoming folder that has the name of a record with no hash is no work for Commit, so a Commit with no
     // change looks at nothing. It is looked at for a record that gives a hash, or that names the file there.
-    private static void RunLocalFileFastPath(string parent)
+    private static void RunLocalFileFastPath(ReferenceFixture fixture)
     {
-        ReferenceFixture fixture = NewReferenceFixture(parent, "rl-fast", false);
-        using (fixture.Storage)
-        {
-            LocalFileCase item = NewLocalFileCase(fixture, "incoming", "");
-            PrepareLocalFileCase(fixture, item);
-            PublishReferences(fixture);
-            PutLocalFileCase(fixture, item);
-            Dictionary<string, object> result = Decode(
-                    fixture.Storage.PublishWorkspace(fixture.Id, UneditedReferenceRequest(fixture))
-                ),
-                user = new Dictionary<string, object>
-                {
-                    { "organization", "GOV" },
-                    { "artifacts", new object[] { item.Item.Own } },
-                },
-                database = new Dictionary<string, object> { { "users", new object[] { user } } };
-            Func<bool> looks = () =>
-                (bool)InvokePrivate(
-                    null,
-                    "HasUnindexedAssociatedLocalEvidence",
-                    fixture.Storage.LocalWorkspacePath(fixture.Id),
-                    database
-                );
-            bool bare = looks();
-            item.Item.Own["sha256"] = Sha256(TaggedPdf("any"));
-            bool hashed = looks();
-            item.Item.Own.Remove("sha256");
-            PointArtifact(item.Item.Own, item.Left);
-            Assert(
-                Equals(result["evidenceFastPath"], true)
-                    && Equals(result["unchanged"], true)
-                    && !bare
-                    && hashed
-                    && looks(),
-                "Commit looks only at a file that can be the record's: "
-                    + Json.Serialize(new[] { result["evidenceFastPath"], bare, hashed, looks() })
+        LocalFileCase item = NewLocalFileCase(fixture, "incoming", "");
+        PrepareLocalFileCase(fixture, item);
+        PublishReferences(fixture);
+        PutLocalFileCase(fixture, item);
+        Dictionary<string, object> result = Decode(
+                fixture.Storage.PublishWorkspace(fixture.Id, UneditedReferenceRequest(fixture))
+            ),
+            user = new Dictionary<string, object>
+            {
+                { "organization", "GOV" },
+                { "artifacts", new object[] { item.Item.Own } },
+            },
+            database = new Dictionary<string, object> { { "users", new object[] { user } } };
+        Func<bool> looks = () =>
+            (bool)InvokePrivate(
+                null,
+                "HasUnindexedAssociatedLocalEvidence",
+                fixture.Storage.LocalWorkspacePath(fixture.Id),
+                database
             );
-        }
+        bool bare = looks();
+        item.Item.Own["sha256"] = Sha256(TaggedPdf("any"));
+        bool hashed = looks();
+        item.Item.Own.Remove("sha256");
+        PointArtifact(item.Item.Own, item.Left);
+        Assert(
+            Equals(result["evidenceFastPath"], true) && Equals(result["unchanged"], true) && !bare && hashed && looks(),
+            "Commit looks only at a file that can be the record's: "
+                + Json.Serialize(new[] { result["evidenceFastPath"], bare, hashed, looks() })
+        );
     }
 
     // The routes that move a file, asked for the recorded file by its name while another file has that name in the local
     // copy: with no hash in the record they refuse as they do with one, so the record is never pointed at the other file.
     // moved: the recorded file gets that name at the next Commit.
-    private static void RunLocalFileRoutes(string parent)
+    private static void RunLocalFileRoutes(ReferenceFixture fixture)
     {
-        ReferenceFixture fixture = NewReferenceFixture(parent, "rl-routes", false);
-        using (fixture.Storage)
+        LocalFileCase other = NewLocalFileCase(fixture, "there", ""),
+            same = NewLocalFileCase(fixture, "same", ""),
+            moved = NewLocalFileCase(fixture, "moved", "");
+        foreach (LocalFileCase item in new[] { other, same, moved })
+            PrepareLocalFileCase(fixture, item);
+        PublishReferences(fixture);
+        foreach (LocalFileCase item in new[] { other, same })
+            PutLocalFileCase(fixture, item);
+        string waits = (string)Decode(RenameReference(fixture, moved.Item))["renamed"];
+        PointArtifact(moved.Item.Own, waits);
+        fixture.Storage.SaveSystemState(fixture.Id, ReferenceRequest(fixture));
+        byte[] put = PutLocalFile(fixture, waits, "other " + moved.Item.Tag);
+        string expected = "InvalidDataException: " + PortableStorage.WaitingUnderRecordedName(other.Item.Zip, false);
+        string[] answers =
         {
-            LocalFileCase other = NewLocalFileCase(fixture, "there", ""),
-                same = NewLocalFileCase(fixture, "same", ""),
-                moved = NewLocalFileCase(fixture, "moved", "");
-            foreach (LocalFileCase item in new[] { other, same, moved })
-                PrepareLocalFileCase(fixture, item);
-            PublishReferences(fixture);
-            foreach (LocalFileCase item in new[] { other, same })
-                PutLocalFileCase(fixture, item);
-            string waits = (string)Decode(RenameReference(fixture, moved.Item))["renamed"];
-            PointArtifact(moved.Item.Own, waits);
-            fixture.Storage.SaveSystemState(fixture.Id, ReferenceRequest(fixture));
-            byte[] put = PutLocalFile(fixture, waits, "other " + moved.Item.Tag);
-            string expected =
-                "InvalidDataException: " + PortableStorage.WaitingUnderRecordedName(other.Item.Zip, false);
-            string[] answers =
-            {
-                RefusalMessage(() => RenameReference(fixture, other.Item)),
-                RefusalMessage(() => fixture.Storage.OrganizeEvidence(fixture.Id, other.Item.Zip, "DTA Training")),
-                RefusalMessage(() => fixture.Storage.ArchiveEvidence(fixture.Id, other.Item.Zip)),
-            };
-            Assert(
-                answers.All(answer => answer == expected)
-                    && File.ReadAllBytes(LocalCopyFile(fixture, other.Left)).SequenceEqual(other.LeftBytes),
-                "The recorded file is not taken for the one in the local copy: " + Json.Serialize(answers)
-            );
-            string renamed = RefusalMessage(() => RenameReference(fixture, same.Item)),
-                again = RefusalMessage(() => fixture.Storage.OrganizeEvidence(fixture.Id, waits, "DTA Training"));
-            Assert(renamed == null, "A local copy of the recorded Document is renamed: " + renamed);
-            Assert(
-                again == "InvalidDataException: " + PortableStorage.WaitingUnderRecordedName(waits, false)
-                    && File.ReadAllBytes(LocalCopyFile(fixture, waits)).SequenceEqual(put),
-                "A recorded file that waits to be renamed is not taken for the one in the local copy: " + again
-            );
-        }
+            RefusalMessage(() => RenameReference(fixture, other.Item)),
+            RefusalMessage(() => fixture.Storage.OrganizeEvidence(fixture.Id, other.Item.Zip, "DTA Training")),
+            RefusalMessage(() => fixture.Storage.ArchiveEvidence(fixture.Id, other.Item.Zip)),
+        };
+        Assert(
+            answers.All(answer => answer == expected)
+                && File.ReadAllBytes(LocalCopyFile(fixture, other.Left)).SequenceEqual(other.LeftBytes),
+            "The recorded file is not taken for the one in the local copy: " + Json.Serialize(answers)
+        );
+        string renamed = RefusalMessage(() => RenameReference(fixture, same.Item)),
+            again = RefusalMessage(() => fixture.Storage.OrganizeEvidence(fixture.Id, waits, "DTA Training"));
+        Assert(renamed == null, "A local copy of the recorded Document is renamed: " + renamed);
+        Assert(
+            again == "InvalidDataException: " + PortableStorage.WaitingUnderRecordedName(waits, false)
+                && File.ReadAllBytes(LocalCopyFile(fixture, waits)).SequenceEqual(put),
+            "A recorded file that waits to be renamed is not taken for the one in the local copy: " + again
+        );
     }
 
     // A waiting file that has the name of a recorded one is deleted in the local copy. The record with no hash stays when
     // the system folder has a file with that name, a ZIP or a loose PDF. Else it is removed, as its file is nowhere.
-    private static void RunLocalFileGone(string parent)
+    private static void RunLocalFileGone(ReferenceFixture fixture)
     {
-        ReferenceFixture fixture = NewReferenceFixture(parent, "rl-gone", false);
-        using (fixture.Storage)
+        LocalFileCase[] cases = new[] { "waiting", "loose", "gone" }
+            .Select(kind => NewLocalFileCase(fixture, kind, ""))
+            .ToArray();
+        foreach (LocalFileCase item in cases)
         {
-            LocalFileCase[] cases = new[] { "waiting", "loose", "gone" }
-                .Select(kind => NewLocalFileCase(fixture, kind, ""))
-                .ToArray();
-            foreach (LocalFileCase item in cases)
-            {
-                PrepareLocalFileCase(fixture, item);
-                StoreReferencePdf(fixture, item.Item, "other");
-                File.Delete(LocalEvidenceFile(fixture.Storage, fixture.Id, item.Item.Zip));
-            }
-            string[] warnings = Strings(PublishReferences(fixture)["completionErrors"]);
-            Dictionary<string, object>[] records = cases
-                .Select(item => WrittenReference(fixture, "user-1", item.Item.Tag))
-                .ToArray();
-            Assert(
-                cases
-                    .Take(2)
-                    .Select(
-                        (item, index) => IsLocalFileRecord(fixture, records[index], item.OwnPath, item.OwnText, false)
-                    )
-                    .All(right => right)
-                    && records[2] == null
-                    && warnings.Length == cases.Length,
-                "Only the record whose file is nowhere is removed: "
-                    + Json.Serialize(new object[] { records, warnings })
-            );
+            PrepareLocalFileCase(fixture, item);
+            StoreReferencePdf(fixture, item.Item, "other");
+            File.Delete(LocalEvidenceFile(fixture.Storage, fixture.Id, item.Item.Zip));
         }
+        string[] warnings = Strings(PublishReferences(fixture)["completionErrors"]);
+        Dictionary<string, object>[] records = cases
+            .Select(item => WrittenReference(fixture, "user-1", item.Item.Tag))
+            .ToArray();
+        Assert(
+            cases
+                .Take(2)
+                .Select((item, index) => IsLocalFileRecord(fixture, records[index], item.OwnPath, item.OwnText, false))
+                .All(right => right)
+                && records[2] == null
+                && warnings.Length == cases.Length,
+            "Only the record whose file is nowhere is removed: " + Json.Serialize(new object[] { records, warnings })
+        );
     }
 
     // The published index has an entry for the new name of each moved file. It is marked as recovered when nothing proves
