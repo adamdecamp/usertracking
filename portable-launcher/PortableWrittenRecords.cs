@@ -145,10 +145,50 @@ internal sealed partial class PortableStorage
             && ArtifactsAt(committed.Value, path).Any(record => SamePath(MapField(record, "sha256"), expected))
         )
             return true;
+        return HoldsRecordedFile(sharedRoot, artifact, path, hashCache);
+    }
+
+    // True when the system folder has the file at path that the record gives the hash of.
+    private static bool HoldsRecordedFile(
+        string sharedRoot,
+        Dictionary<string, object> artifact,
+        string path,
+        PublicationHashCache hashCache
+    )
+    {
         string file = RecordedPathUnder(sharedRoot, path);
         return file != null
             && ShareFileExists(sharedRoot, file)
-            && MatchesExpected(file, hashCache.Container(file), expected);
+            && MatchesExpected(file, hashCache.Container(file), MapField(artifact, "sha256"));
+    }
+
+    // True when source, a local ZIP that a record with another hash (expected) names, is that record's Document still: the
+    // records in the system folder give the hash for a file that is there with it, another ZIP of the same PDF. Commit then
+    // kept the ZIP that was there, and stopped before the local one left the local copy; the record followed that one to
+    // another name since. written: the records of a Commit that stopped, else the last committed ones are read.
+    private bool IsCommittedAsAnotherZip(
+        string systemId,
+        string expected,
+        string source,
+        Lazy<Dictionary<string, object>> written,
+        PublicationHashCache hashCache
+    )
+    {
+        Dictionary<string, object> records = IsPdfPath(source) || !IsSha256(expected) ? null
+            : written.Value ?? LastCommittedRecords(LocalWorkspaceRoot(systemId)).Value;
+        return records != null
+            && ObjectArray(records["users"])
+                .SelectMany(user => ObjectArray(ObjectDictionary(user)["artifacts"]))
+                .Select(ObjectDictionary)
+                .Where(artifact => SamePath(MapField(artifact, "sha256"), expected))
+                .Select(artifact => RecordedPathUnder(Root(systemId), MapField(artifact, "path") ?? ""))
+                .Any(path =>
+                    path != null
+                    && path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                    && ShareFileExists(Root(systemId), path)
+                    && SamePath(hashCache.Container(path), expected)
+                    && LocalPublicationCandidateMatches(source, hashCache.Pdf(path))
+                );
     }
 
     // True when the user with this e-mail address has a record that still has the name, and none with the new one: the

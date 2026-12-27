@@ -14,6 +14,9 @@ internal static partial class PortableStorageTests
         RunCsvBackupRows();
         RunCsvBackupOfRenamedFile(parent);
         RunRootZipAfterStop(parent);
+        RunRenamedAfterCompletionFailure(parent, "", false);
+        RunRenamedAfterCompletionFailure(parent, "", true);
+        RunRenamedAfterCompletionFailure(parent, "DoD Cyber Cert", true);
     }
 
     // The ZIP of an unarchived PDF was replaced by another one before Commit (PortableUnarchivePlace.cs): the PDF is not
@@ -215,5 +218,70 @@ internal static partial class PortableStorageTests
     private static string EvidencePdfOf(string path)
     {
         return SweepPdfHash(File.ReadAllBytes(path), path);
+    }
+
+    // Commit stored a new ZIP and failed to move the local file to Complete, so the local copy still lists it, and it is
+    // renamed there. The next Commit keeps the record (HoldsRecordedFile), or takes the renamed file for its Document
+    // (IsCommittedAsAnotherZip). kind: the document type it was organized as, or "" for a file that stayed in the
+    // organization folder. container: another ZIP of the same PDF was on the system folder, so the record has the hash of
+    // that one, and the page points the record at the new name.
+    private static void RunRenamedAfterCompletionFailure(string parent, string kind, bool container)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "oc-done" + kind.Length + (container ? "c" : ""));
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Aa");
+            string stored = DocumentPath("Done"),
+                name = Path.GetFileName(stored),
+                local = "Organizations/GOV/" + name,
+                later = DocumentPath("Later");
+            byte[] zip = TimestampedEvidenceZip(name.Replace(".pdf.zip", ".pdf"), TaggedPdf("own Done"), 7),
+                published = container ? AddSharedFile(fixture, stored, "own Done") : zip;
+            File.WriteAllBytes(
+                Path.Combine(fixture.Storage.LocalWorkspacePath(fixture.SystemId), "Organizations", "GOV", name),
+                zip
+            );
+            if (kind != "")
+                fixture.Storage.OrganizeEvidence(fixture.SystemId, local, kind);
+            fixture.Artifacts.Add(ReferenceRecord(kind == "" ? local : stored, Sha256(zip)));
+            PortableStorage.FailAfterStageForTests = "commit-completion-map-written";
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                ((object[])result["completionErrors"]).Any(item => Convert.ToString(item).StartsWith(name))
+                    && File.ReadAllBytes(SharePath(fixture, stored)).SequenceEqual(published),
+                "The Commit stores the ZIP and fails its local completion."
+            );
+            var records = (object[])
+                ((Dictionary<string, object>)((object[])((Dictionary<string, object>)result["manifest"])["users"])[0])[
+                    "artifacts"
+                ];
+            fixture.Artifacts.Clear();
+            fixture.Artifacts.AddRange(records.Cast<Dictionary<string, object>>());
+            string renamed = (string)
+                Decode(
+                    fixture.Storage.NormalizeEvidenceFilename(fixture.SystemId, local, Path.GetFileName(later))
+                )["renamed"];
+            if (container)
+                PointArtifact(fixture.Artifacts[1], renamed);
+            string failure = RefusalMessage(() => result = Publish(fixture)),
+                expected = container ? later : stored;
+            Assert(
+                failure == null
+                    && ReadOnlyPaths(fixture).SequenceEqual(new[] { DocumentPath("Aa"), expected })
+                    && File.ReadAllBytes(SharePath(fixture, expected)).SequenceEqual(zip)
+                    && !((object[])result["completionErrors"]).Any(item =>
+                        Convert.ToString(item).Contains("no longer matches the recorded version")
+                    ),
+                "The record of a stored ZIP is kept when its local file is renamed ("
+                    + kind
+                    + (container ? ", another ZIP" : "")
+                    + "): "
+                    + failure
+                    + " "
+                    + String.Join(", ", ReadOnlyPaths(fixture))
+                    + " | "
+                    + Json.Serialize(result["completionErrors"])
+            );
+        }
     }
 }

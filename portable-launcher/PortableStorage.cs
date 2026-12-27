@@ -9383,14 +9383,15 @@ internal sealed partial class PortableStorage : IDisposable
                             SkipChangedRecordedEvidence(organization, filename, found, null, skips);
                         continue;
                     }
-                    bool expectedMatches = RecordedPublicationSourceMatches(
-                        source,
-                        expected,
-                        recordedZip,
-                        zipCanonical,
-                        records,
-                        hashCache
-                    );
+                    bool expectedMatches =
+                        RecordedPublicationSourceMatches(
+                            source,
+                            expected,
+                            recordedZip,
+                            zipCanonical,
+                            records,
+                            hashCache
+                        ) || IsCommittedAsAnotherZip(systemId, expected, source, written, hashCache);
                     if (!expectedMatches && found.Path != null)
                     {
                         // The only same-named file differs from the record; a mapped copy
