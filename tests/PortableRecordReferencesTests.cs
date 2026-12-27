@@ -61,8 +61,8 @@ internal static partial class PortableStorageTests
     // committed already. gone: as taken, and the recorded file is missing. kept: the file is where the receipt of this
     // computer has it, so a record with no hash gets the hash. kept-pdf: the same for a record that still names the PDF.
     // replaced: the file at the receipt's name was replaced by hand. touched: it has another time. zip-gone: the record
-    // names a PDF, and the ZIP with the same PDF that this computer has a receipt for was removed. mine: the record's
-    // own new file waits for a name that another file has.
+    // names a PDF, and the ZIP with the same PDF that this computer has a receipt for was removed. mine: a new file was
+    // stored for the record, whose name another file has, and the record gives no hash.
     private static readonly string[] ReferenceKinds =
     {
         "taken",
@@ -331,11 +331,9 @@ internal static partial class PortableStorageTests
                     item.OtherPath = item.Zip;
                     break;
                 case "mine":
-                    // Commit gives this record the hash of its waiting file when it prepares the local files.
-                    item.Own = StoreReferencePdf(fixture, item, "other");
-                    item.OwnPath = conflict;
-                    item.OwnHash = HashOf(item.Own);
-                    item.Own.Remove("sha256");
+                    // The record gives no hash, so it stays with the file that has the name (PortableRecordLocalFiles.cs).
+                    StoreReferencePdf(fixture, item, "other");
+                    KeepOwnReference(fixture, item, item.Zip, false);
                     break;
                 case "zip-gone":
                     item.Other = null;
@@ -632,9 +630,11 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // The step itself, for a record with no hash and a file that this Commit stores. Commit prepares local files by name
-    // first, which gives such a record the hash of a file with its name (PrepareLocalPublicationEvidence), so these
-    // decisions are asked for directly. asked: the name the file waits for; stored: the one it gets.
+    private const string StepSystem = "rr-step";
+
+    // The step itself, for a record with no hash and a file that this Commit stores. Commit prepares the local files first,
+    // which can give such a record the hash of its own file (PrepareLocalPublicationEvidence), so these decisions are asked
+    // for directly. asked: the name the file waits for; stored: the one it gets.
     private static void RunReferenceStep(string parent)
     {
         const string name = "Sample_Step_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf",
@@ -643,12 +643,14 @@ internal static partial class PortableStorageTests
             zip = pdf + ".zip";
         string conflict = ConflictPath(zip, TaggedPdf("step")),
             hash = Sha256(TaggedPdf("step")),
-            shared = Path.Combine(parent, "rr-step"),
+            shared = Path.Combine(parent, StepSystem),
             loose = Path.Combine(shared, pdf.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(loose));
         using (
             var storage = new PortableStorage("DOMAIN\\step", Path.Combine(parent, "rr-step-cache", "mappings.json"))
         )
+        {
+            storage.MapForFullSession(StepSystem, shared, "rr-step-session");
             foreach (bool otherFirst in new[] { false, true })
             {
                 Action<string, string, string, string, string, string, bool> check = (
@@ -710,6 +712,7 @@ internal static partial class PortableStorageTests
                 );
                 File.Delete(loose + ".zip");
             }
+        }
     }
 
     private static void ReconcileReferences(
@@ -758,7 +761,7 @@ internal static partial class PortableStorageTests
                 storage,
                 new[]
                 {
-                    shared,
+                    StepSystem,
                     shared,
                     new Dictionary<string, object> { { "users", users } },
                     new Dictionary<string, Dictionary<string, object>>(),

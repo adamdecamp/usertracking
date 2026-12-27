@@ -138,26 +138,34 @@ internal sealed partial class PortableStorage
     }
 
     // For a record of a local PDF at lookup that is not there: the ZIP beside it, which a Commit made before it stopped,
-    // when no record or entry had it yet. Only for a name that the ledger holds, or one with the REWORK marker, as the
-    // record would else name the file that a rework moves, or moved, to lookup; and for a PDF whose ZIP cannot have its
-    // own name (zipNameHeld). The hash decides; a record without one gets the ZIP only while the ledger holds lookup.
+    // when no record or entry had it yet. The record's hash decides; one without a hash gets no ZIP here
+    // (LocalFileOfRecordWithoutHash). Not when the record can name a loose PDF on the system folder: for a name that the
+    // ledger does not hold and that has no REWORK marker, mayTake says.
     private static string ZipOfRecordedPdf(
         Dictionary<string, Dictionary<string, object>> records,
         string root,
         string lookup,
         string expected,
-        bool zipNameHeld = false
+        Func<bool> mayTake = null
     )
     {
-        string zip = RecordedPathUnder(root, lookup + ".zip");
-        if (zip == null || !File.Exists(zip))
-            return null;
-        bool hashed = IsSha256(expected);
-        if (
-            !IsLedgerOccupied(records, lookup) && !(hashed && (zipNameHeld || IsOrganizationReworkEvidencePath(lookup)))
-        )
-            return null;
-        return !hashed || LocalPublicationCandidateMatches(zip, expected) ? zip : null;
+        string zip = !IsSha256(expected)
+            ? null
+            : RecordedPlaces(lookup)
+                .Where(place => !IsPdfPath(place))
+                .Select(place => RecordedPathUnder(root, place))
+                .FirstOrDefault(path =>
+                    path != null && File.Exists(path) && LocalPublicationCandidateMatches(path, expected)
+                );
+        return
+            zip != null
+            && (
+                IsLedgerOccupied(records, lookup)
+                || IsOrganizationReworkEvidencePath(lookup)
+                || (mayTake != null && mayTake())
+            )
+            ? zip
+            : null;
     }
 
     // A request that is sent again after its Commit published a local PDF recorded under its REWORK name: that Commit

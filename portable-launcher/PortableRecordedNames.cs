@@ -10,13 +10,14 @@ using System.Linq;
 // file up by its name alone, so one that is asked for the recorded file would move the other one instead. The page then
 // gives the record the new name, where its own file is not: every Commit stops, or one publishes a record with no file.
 // So archive, rename, organize and relabel refuse such a request, in a Full Rescan run too, and change nothing. An
-// archive or a relabel that gives the hash of the file in the local copy means that file, and is done.
+// archive or a relabel that gives the hash of the file in the local copy means that file, and is done. For a record with
+// no hash the two files are compared, unless this computer has a receipt for the local one.
 //
 // Rework is not refused: the page drops the record of a file it marks REWORK, so no record follows the file in the local copy.
 internal sealed partial class PortableStorage
 {
-    // The hashes that one version of the saved records gives for each path. A Sync moves its new files one by one, so the
-    // records are not read again for each of them.
+    // The hashes that one version of the saved records gives for each path, "" for a record with none. A Sync moves its new
+    // files one by one, so the records are not read again for each of them.
     private sealed class SavedHashes
     {
         public string Version;
@@ -26,7 +27,7 @@ internal sealed partial class PortableStorage
     private volatile SavedHashes lastSavedHashes;
 
     // source: the local file that relative was resolved to. requestSha256: the hash of the file that the request means;
-    // without one the saved records with that path decide. A record with no hash cannot be told apart.
+    // without one the saved records with that path decide.
     private void RefuseWaitingUnderRecordedName(
         string systemId,
         string relative,
@@ -36,14 +37,34 @@ internal sealed partial class PortableStorage
     {
         string path = (relative ?? "").Replace('\\', '/'),
             root = Root(systemId);
-        string[] saved = SavedHashesAt(LocalWorkspaceRoot(systemId), path);
+        string[] recorded = SavedHashesAt(LocalWorkspaceRoot(systemId), path),
+            saved = recorded.Where(IsSha256).ToArray();
         string requested = (requestSha256 ?? "").Trim();
         Func<string, bool> isLocal = hash => LocalPublicationCandidateMatches(source, hash);
         if ((IsSha256(requested) ? new[] { requested } : saved).All(isLocal))
-            return;
-        string stored = RecordedPathUnder(root, path);
-        if (stored != null && ShareFileExists(root, stored))
-            throw new InvalidDataException(WaitingUnderRecordedName(path, saved.Any(isLocal)));
+        {
+            if (IsSha256(requested) || recorded.Length == saved.Length || !HidesFileWithoutHash(systemId, path, source))
+                return;
+        }
+        else
+        {
+            string stored = RecordedPathUnder(root, path);
+            if (stored == null || !ShareFileExists(root, stored))
+                return;
+        }
+        throw new InvalidDataException(WaitingUnderRecordedName(path, saved.Any(isLocal)));
+    }
+
+    // For a record with no hash at path: true when the system folder has a file with its name, or one that gets it at
+    // Commit (StoredFilesNamed), and source is neither that Document nor the copy of a committed file.
+    private bool HidesFileWithoutHash(string systemId, string path, string source)
+    {
+        var records = ReadLocalEvidenceMap(systemId);
+        Dictionary<string, object> entry = EntryOfFile(records, LocalWorkspaceRoot(systemId), source);
+        if (entry != null && !MapFlag(entry, "pending"))
+            return false;
+        string[] stored = StoredFilesNamed(Root(systemId), records, path);
+        return stored.Length > 0 && !stored.Any(file => HoldsSameDocument(file, source, new PublicationHashCache()));
     }
 
     // recorded: a saved record names the waiting file. The next Commit then stores it under a name of its own.
@@ -58,7 +79,7 @@ internal sealed partial class PortableStorage
             );
     }
 
-    // The hashes that the saved records give for path. None when the records cannot be read.
+    // What the saved records at path give for a hash (SavedHashes). None when the records cannot be read.
     private string[] SavedHashesAt(string workspace, string path)
     {
         try
@@ -74,10 +95,9 @@ internal sealed partial class PortableStorage
                     ByPath = ObjectArray(ReadLocalWorkspaceDatabase(workspace)["users"])
                         .SelectMany(user => ObjectArray(ObjectDictionary(user)["artifacts"]))
                         .Select(ObjectDictionary)
-                        .Where(artifact => IsSha256(MapField(artifact, "sha256")))
                         .ToLookup(
                             artifact => (MapField(artifact, "path") ?? "").Replace('\\', '/'),
-                            artifact => MapField(artifact, "sha256"),
+                            artifact => MapField(artifact, "sha256") ?? "",
                             StringComparer.OrdinalIgnoreCase
                         ),
                 };

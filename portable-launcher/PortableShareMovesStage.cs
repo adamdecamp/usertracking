@@ -392,7 +392,11 @@ internal sealed partial class PortableStorage
             ForgetReceiptStamps(item.Entry);
             HashSet<string> identity = ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256);
             foreach (Dictionary<string, object> artifact in ArtifactsAt(database, item.Destination))
-                if (OwnArtifact(artifact, identity) && !SamePath(MapField(artifact, "sha256"), item.UploadedPdf))
+                if (
+                    OwnArtifact(artifact, identity)
+                    && !SamePath(MapField(artifact, "sha256"), item.UploadedPdf)
+                    && MayGetHash(database, artifact, item.Destination)
+                )
                     artifact["sha256"] = item.Sha256;
         }
         RecordShareMoveAudit(LocalWorkspaceRoot(systemId), plan);
@@ -402,7 +406,12 @@ internal sealed partial class PortableStorage
 
     // Receipts for each new name, so a later Full Rescan knows the file as committed. None for a file that is not the
     // one a stopped Commit put there (ShareMoveItem.Changed): the receipt would give it the moved file's hash.
-    private static IEnumerable<PublicationEvidence> ShareMoveReceipts(ShareMovePlan plan, string sharedRoot)
+    // database: the records that Commit writes.
+    private static IEnumerable<PublicationEvidence> ShareMoveReceipts(
+        ShareMovePlan plan,
+        string sharedRoot,
+        Dictionary<string, object> database
+    )
     {
         if (plan == null)
             return new PublicationEvidence[0];
@@ -416,6 +425,7 @@ internal sealed partial class PortableStorage
                 SourceSha256 = item.Sha256,
                 PdfSha256 = "",
                 OperationKey = ShareMoveOperationKey(item),
+                Unproven = !IsProvenMove(item, database),
             })
             .ToArray();
     }

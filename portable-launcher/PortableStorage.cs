@@ -365,6 +365,9 @@ internal sealed partial class PortableStorage : IDisposable
         // Stored under a _CONFLICT_ name, because another file has the one asked for (PreparePublicationDestination).
         public bool HasConflictName;
 
+        // Nothing proves that a moved file is the one its records mean (IsProvenMove).
+        public bool Unproven;
+
         // The local evidence map's entry of a file that an earlier Commit stored, else null.
         public Dictionary<string, object> Receipt;
     }
@@ -1952,7 +1955,9 @@ internal sealed partial class PortableStorage : IDisposable
                     // (left as recorded, warned and audited), even when R.A.P.T.O.R. registered
                     // it itself: it stays here unpublished as a deferred local PDF rather than
                     // failing every Commit.
-                    bool skippedSource = skips.Sources.Contains(Path.GetFullPath(source));
+                    bool skippedSource =
+                        skips.Sources.Contains(Path.GetFullPath(source))
+                        || skips.PassedOver.Contains(Path.GetFullPath(source));
                     if (associatedPaths.Contains(relative) && !skippedSource)
                         throw new InvalidDataException(
                             "A locally associated evidence PDF must be compressed before Commit: "
@@ -2014,10 +2019,12 @@ internal sealed partial class PortableStorage : IDisposable
                         && !localFile.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
                     )
                         continue;
+                    bool passedOver = skips.PassedOver.Contains(Path.GetFullPath(localFile));
                     if (localFile.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
                     {
                         if (
                             associatedPaths.Contains(relative)
+                            && !passedOver
                             && !skips.Sources.Contains(Path.GetFullPath(localFile))
                             && !skips.Kept.Contains(relative)
                         )
@@ -2028,6 +2035,9 @@ internal sealed partial class PortableStorage : IDisposable
                         deferredLocalPdfs++;
                         continue;
                     }
+                    if (passedOver)
+                        continue;
+                    string foundAt = relative;
                     try
                     {
                         relative = CanonicalPublicationRelative(
@@ -2044,6 +2054,7 @@ internal sealed partial class PortableStorage : IDisposable
                     // No record names a file here whose name the ledger holds: it stays in the local copy.
                     if (
                         IsLedgerOccupied(localEvidence, relative)
+                        || WaitsForSync(requestedDatabase, foundAt, relative, localFile)
                         || IsLeftAsRecorded(systemId, requestedDatabase, relative, localFile, hashCache, skips)
                     )
                         continue;
@@ -2105,8 +2116,8 @@ internal sealed partial class PortableStorage : IDisposable
             // A skipped artifact may still be pointed at an already-published copy of its
             // recorded version (same PDF SHA-256); its changed local file stays unpublished.
             ReconcilePublicationReferences(
+                systemId,
                 sharedRoot,
-                workspaceRoot,
                 requestedDatabase,
                 localEvidence,
                 staged,
@@ -2200,7 +2211,7 @@ internal sealed partial class PortableStorage : IDisposable
             preparationWarnings.AddRange(
                 RecordPublishedEvidence(
                     sharedRoot,
-                    successfulPublications.Concat(ShareMoveReceipts(movePlan, sharedRoot)).ToList(),
+                    successfulPublications.Concat(ShareMoveReceipts(movePlan, sharedRoot, requestedDatabase)).ToList(),
                     requestedDatabase
                 )
             );
@@ -8668,6 +8679,8 @@ internal sealed partial class PortableStorage : IDisposable
                     { "publishedAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
                     { "publishedBy", actor },
                 };
+                if (item.Unproven)
+                    records[relative]["recovered"] = true;
             }
             Dictionary<string, object> reference = WritePublishedEvidenceShard(directory, organization, records);
             shardReferences[organization] = reference;
@@ -9292,6 +9305,8 @@ internal sealed partial class PortableStorage : IDisposable
             bool recordsChanged = false;
             HashSet<string> held = LedgerNames(records);
             Dictionary<string, object>[] freeNamed = WaitingFreeNamedZips(records);
+            ILookup<string, RecordedName> names = RecordedNames(database);
+            Lazy<Dictionary<string, object>> written = RecordsOfStoppedCommit(systemId);
             foreach (object userValue in ObjectArray(database["users"]))
             {
                 Dictionary<string, object> user = ObjectDictionary(userValue);
@@ -9324,13 +9339,38 @@ internal sealed partial class PortableStorage : IDisposable
                     // The entry of a name that the ledger holds is the moved Document's (PortableShareMovesZipNames.cs).
                     string mappedName = held.Contains(zipCanonical) ? lookup : zipCanonical;
                     bool nameHeld = waitingName == null && (held.Contains(zipCanonical) || held.Contains(place));
-                    LocalPublicationSource found = FindLocalPublicationSource(root, organization, filename, expected);
-                    // Prefer a newly staged Incoming copy over an older Published Evidence
-                    // receipt. This lets an idempotent Session Commit verify and drain a
-                    // duplicate that was added after the original evidence was published.
-                    string source = found.Path ?? MappedPublicationSource(records, root, mappedName, lookup);
-                    if (recordedPdf && (String.IsNullOrWhiteSpace(source) || !File.Exists(source)))
-                        source = ZipOfRecordedPdf(records, root, lookup, expected, nameHeld);
+                    bool hashed = IsSha256(expected);
+                    LocalPublicationSource found = hashed
+                        ? FindLocalPublicationSource(root, organization, filename, expected)
+                        : new LocalPublicationSource
+                        {
+                            Path = LocalFileOfRecordWithoutHash(
+                                systemId,
+                                artifact,
+                                organization,
+                                lookup,
+                                zipCanonical,
+                                records,
+                                held,
+                                names,
+                                written,
+                                hashCache,
+                                skips
+                            ),
+                        };
+                    // With a hash, prefer a newly staged Incoming copy over an older Published
+                    // Evidence receipt. This lets an idempotent Session Commit verify and drain
+                    // a duplicate that was added after the original evidence was published.
+                    string source =
+                        found.Path ?? (hashed ? MappedPublicationSource(records, root, mappedName, lookup) : null);
+                    if (hashed && recordedPdf && (String.IsNullOrWhiteSpace(source) || !File.Exists(source)))
+                        source = ZipOfRecordedPdf(
+                            records,
+                            root,
+                            lookup,
+                            expected,
+                            () => nameHeld || !MayHaveLoosePdf(Root(systemId), lookup)
+                        );
                     // A record that names a New SAARs file never makes it a Commit source.
                     if (
                         String.IsNullOrWhiteSpace(source)
