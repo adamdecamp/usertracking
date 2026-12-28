@@ -99,7 +99,8 @@ import {
   organizationFromFolderPath,
   validOrganizationFolderName
 } from './document-renamer-utils';
-import {identityOrganizationKey} from './application/user-identity-duplicate';
+import {documentOnlyUsers} from './application/document-only-users';
+import {deletedUserScopes, identityOrganizationKey} from './application/user-identity-duplicate';
 import {errorAuditAction, errorDetail, oneLineText as oneLine} from './error-utils';
 import {changeDescription} from './domain/change-description';
 import {
@@ -142,7 +143,6 @@ import {
   canonicalValidatedSaarFilename,
   disabledSaarFilename,
   evidenceFilenamePassesStorageGate,
-  fileTokens,
   filenameIdentityMatches,
   filenameMatchesKind,
   identityFromFilename,
@@ -245,7 +245,6 @@ import {
   requiresSaarFormClassification,
   saarAccountMetadata,
   saarAccountMetadataUpdate,
-  sameYearSupportingEvidenceEligible,
   shouldDisableUserFromSaarState,
   type ReconciliationIssue
 } from './workflow-utils';
@@ -356,7 +355,8 @@ import {
   applyConfirmedUserMatches,
   editedUserEvidenceReconciliation,
   retryableSyncCandidates,
-  successfulMatchedProfileCount
+  successfulMatchedProfileCount,
+  dropMatchesBehindUnreworked
 } from './application/sync-user-match-application';
 
 import {
@@ -4971,7 +4971,8 @@ export default function Home() {
         if (group) group.push(item);
         else saarGroups.set(key, [item]);
       }
-      const newUsers: SyncNewUser[] = [];
+      const newUsers: SyncNewUser[] = [],
+        notProposedScopes = deletedUserScopes(sourceSystem);
       updateProcessing('Validating New-User SAARs', 0, saarGroups.size, undefined, 'SAARs');
       let groupIndex = 0;
       for (const [key, saarFiles] of saarGroups) {
@@ -4996,11 +4997,28 @@ export default function Home() {
                   .join(',')}`
             )
           );
+        const readNewUserSaar = async (evidence: ScannedEvidence) => {
+          const cached = saarReads.get(evidence.id),
+            read =
+              cached?.email || cached?.emailRecoveryAttempted
+                ? cached
+                : await readSaarOnce(evidence, controller.signal, true);
+          saarReads.set(evidence.id, read);
+          return read;
+        };
         if (organizations.size > 1 || roles.size > 1) {
+          // Another record with one of these Official Emails can be this person under a former name.
+          let emailTaken = false;
+          for (const {evidence} of saarFiles) {
+            const {email} = await readNewUserSaar(evidence);
+            if (existingEmailGroups.has(email.trim().toUpperCase())) emailTaken = true;
+          }
+          if (emailTaken) notProposedScopes.add(key);
           identityConflicts.push({
             identity: key,
-            detail:
-              'Multiple new-user SAAR files contain conflicting organizations, roles, or privileged types. No user record was proposed.',
+            detail: emailTaken
+              ? 'These SAARs name different roles or privileged types, and an Official Email on them belongs to another user record. Sync did not propose a new user.'
+              : 'These SAARs name different roles or privileged types, so Sync did not use them. If the person has supporting documents, they are proposed as a new user with SAAR Missing.',
             files: saarFiles.map(item => item.filename)
           });
           continue;
@@ -5008,12 +5026,7 @@ export default function Home() {
         const selected = newestMatch(saarFiles, 'SAAR', item => item.filename);
         if (!selected) continue;
         const source = selected.filename,
-          cachedEmailResult = saarReads.get(selected.evidence.id),
-          emailResult =
-            cachedEmailResult?.email || cachedEmailResult?.emailRecoveryAttempted
-              ? cachedEmailResult
-              : await readSaarOnce(selected.evidence, controller.signal, true);
-        saarReads.set(selected.evidence.id, emailResult);
+          emailResult = await readNewUserSaar(selected.evidence);
         const emailAdmission = saarEmailAdmission(emailResult);
         if (!emailAdmission.allowed) {
           newUserCorrections.push({evidence: selected.evidence, reason: emailAdmission.reason});
@@ -5040,6 +5053,7 @@ export default function Home() {
               )
             ]
           });
+          notProposedScopes.add(key);
           continue;
         }
         const formAffiliations = normalizeAffiliatedOrganizations([emailResult.organization ?? '']).filter(
@@ -5147,76 +5161,19 @@ export default function Home() {
         });
       }
       const proposedNewUserScopes = new Set(
-          newUsers.map(item => identityOrganizationKey(item.record.last, item.record.first, item.record.organization))
-        ),
-        supportingGroups = new Map<
-          string,
-          {identity: {last: string; first: string}; organization: string; items: ScannedEvidence[]}[]
-        >(),
-        scanDate = new Date();
-      for (const item of activeEvidence) {
-        if (!sameYearSupportingEvidenceEligible(item.filename, scanDate, complianceTimeZoneFor(sourceSystem.id)))
-          continue;
-        const identity = identityFromFilename(item.filename),
-          kind = artifactKinds.find(candidate => candidate !== 'SAAR' && filenameMatchesKind(item.filename, candidate));
-        if (!identity || !kind) continue;
-        const organization = organizationFromFolderPath(item.path, h.name, identity),
-          key = identityOrganizationKey(identity.last, identity.first, organization);
-        if (existingIdentityScopes.has(key) || proposedNewUserScopes.has(key) || collisionIdentityScopes.has(key))
-          continue;
-        const groups = supportingGroups.get(key) ?? [],
-          matching = groups.find(group => group.organization.toUpperCase() === organization.toUpperCase());
-        if (matching) matching.items.push(item);
-        else groups.push({identity, organization, items: [item]});
-        supportingGroups.set(key, groups);
-      }
-      for (const [key, groups] of supportingGroups) {
-        if (groups.length !== 1) {
-          identityConflicts.push({
-            identity: key,
-            detail:
-              'Supporting evidence for this new user appears in more than one organization folder. No user record was proposed.',
-            files: groups.flatMap(group => group.items.map(item => item.path))
-          });
-          continue;
-        }
-        const group = itemAt(groups, 0),
-          kinds = artifactKinds.filter(
-            kind => kind !== 'SAAR' && group.items.some(item => filenameMatchesKind(item.filename, kind))
-          ),
-          privileged =
-            kinds.some(kind => ['8140 Cert Memo', 'Privileged User Training Cert', 'DTA Training'].includes(kind)) ||
-            group.items.some(item => fileTokens(item.filename).has('PRIV') || fileTokens(item.filename).has('DTA')),
-          privilegedTypes = group.items.some(item => fileTokens(item.filename).has('DTA')) ? ['DTA'] : [],
-          record: UserRecord = {
-            id: uid(),
-            systemId: sourceSystem.id,
-            organization: group.organization,
-            affiliatedOrganizations: [],
-            last: group.identity.last,
-            first: group.identity.first,
-            middle: '',
-            email: '',
-            disabled: false,
-            roles: [privileged ? 'Privileged' : 'General'],
-            privilegedUsernames: [],
-            privilegedTypes,
-            artifacts: [],
-            extractionProvenance: filenameExtractionProvenance(group.items[0]?.filename ?? ''),
-            changes: [],
-            exceptions: []
-          };
-        record.artifacts = kinds.flatMap(kind => {
-          const newest = newestMatch(group.items, kind, item => item.filename);
-          return newest ? [{kind, filename: newest.filename, path: newest.path}] : [];
-        });
-        newUsers.push({
-          id: record.id,
-          record,
-          source: `Supporting evidence: ${record.artifacts.map(artifact => artifact.filename).join('; ')}`,
-          emailRequired: false
-        });
-      }
+        newUsers.map(item => identityOrganizationKey(item.record.last, item.record.first, item.record.organization))
+      );
+      newUsers.push(
+        ...documentOnlyUsers(activeEvidence, {
+          systemId: sourceSystem.id,
+          newId: uid,
+          organizationOf: (item, identity) => organizationFromFolderPath(item.path, h.name, identity),
+          excluded: key =>
+            [existingIdentityScopes, proposedNewUserScopes, collisionIdentityScopes, notProposedScopes].some(scopes =>
+              scopes.has(key)
+            )
+        })
+      );
       for (const item of newUsers) {
         const possibleMatches = possibleExistingUserMatches(item.record, sourceUsers);
         if (possibleMatches.length) item.possibleMatches = possibleMatches;
@@ -5684,6 +5641,8 @@ export default function Home() {
       const matchedResult = await applyConfirmedUserMatches({
           items: matchedDiscoveries,
           users: pendingSync.users,
+          approved: [...byUser.values()].flat(),
+          reworkPaths: selectedRework.map(candidate => candidate.path),
           emailAccepted: validEmail,
           relabel: (previous, next) => relabelUserArtifacts(pendingSync.handle, previous, next),
           onProgress: (item, target) => {
@@ -5861,6 +5820,9 @@ export default function Home() {
       const successfulArchives = selectedArchives.filter(candidate => archivedIds.has(candidate.id)),
         successfulRework = selectedRework.filter(candidate => reworkedIds.has(candidate.id)),
         reworkedPathKeys = new Set(successfulRework.map(candidate => scanPathKey(candidate.path))),
+        unreworkedPaths = selectedRework
+          .filter(candidate => !reworkedIds.has(candidate.id))
+          .map(candidate => candidate.path),
         queuedReworkKeys = new Set([...queuedRework].map(scanPathKey)),
         baseUsers = [
           ...pendingSync.users,
@@ -5899,6 +5861,9 @@ export default function Home() {
           };
         }),
         touchedArtifactKeys = new Set<string>();
+      matchedResult.older.push(
+        ...dropMatchesBehindUnreworked(byUser, matchedResult.candidates, pendingSync.users, unreworkedPaths)
+      );
       for (const [userId, matches] of byUser)
         for (const match of matches) touchedArtifactKeys.add(`${userId}:${match.kind}`);
       for (const item of newDiscoveries)
@@ -6295,7 +6260,7 @@ export default function Home() {
       ).length;
       warnAuditFailure(
         await appendAudit(
-          `${syncModeLabel(pendingSync.mode).toUpperCase()} APPLY: applied ${appliedCandidateCount} independently verified artifact updates, ${appliedExistingMatchCount} operator-confirmed existing profile matches, and ${appliedNewUserCount} discovered users; ${missingEmailUsers} successfully committed discovered user${missingEmailUsers === 1 ? ' requires' : 's require'} manual Official Email entry; deferred ${remainingUpdateCount} update${remainingUpdateCount === 1 ? '' : 's'} after per-file verification failure; operator approved ${successfulReactivationIds.size} account reactivation${successfulReactivationIds.size === 1 ? '' : 's'} backed by a newer verified active SAAR; resolved ${collisionResolvedIds.size} evidence filename collisions; applied ${pendingSync.disabledStatusUpdates.length} disabled account status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'} from the newest dated SAAR; moved ${reworked.length} correction evidence file${reworked.length === 1 ? '' : 's'} to REWORK filenames in their organization folders${queuedAtCommit(queuedRework.size, reworked.length)}, extracting invalid ZIPs to loose PDFs; compressed ${compressed.length} verified loose PDFs selected by the operator or required for database ingestion and removed their source PDFs after ZIP verification; moved ${moved.length} operator-selected duplicate or superseded files to organization Archive folders${queuedArchives.size ? ` (${queuedArchives.size} committed file${queuedArchives.size === 1 ? '' : 's'} on the system folder at Commit)` : ''}; automatically re-evaluated first-scan evidence after user ingestion; deferred ${remainingCount} cleanup actions; ${pendingSync.unmatched.length} unmatched and ${pendingSync.rejected.length} rejected evidence files; scanned ${pendingSync.scanned} files in ${pendingSync.scanDurationMs} milliseconds`,
+          `${syncModeLabel(pendingSync.mode).toUpperCase()} APPLY: applied ${appliedCandidateCount} independently verified artifact updates, ${appliedExistingMatchCount} operator-confirmed existing profile matches${matchedResult.older.length ? ` (${matchedResult.older.length} matched document(s) renamed for their user and not recorded: the user has one as new or newer)` : ''}, and ${appliedNewUserCount} discovered users; ${missingEmailUsers} successfully committed discovered user${missingEmailUsers === 1 ? ' requires' : 's require'} manual Official Email entry; deferred ${remainingUpdateCount} update${remainingUpdateCount === 1 ? '' : 's'} after per-file verification failure; operator approved ${successfulReactivationIds.size} account reactivation${successfulReactivationIds.size === 1 ? '' : 's'} backed by a newer verified active SAAR; resolved ${collisionResolvedIds.size} evidence filename collisions; applied ${pendingSync.disabledStatusUpdates.length} disabled account status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'} from the newest dated SAAR; moved ${reworked.length} correction evidence file${reworked.length === 1 ? '' : 's'} to REWORK filenames in their organization folders${queuedAtCommit(queuedRework.size, reworked.length)}, extracting invalid ZIPs to loose PDFs; compressed ${compressed.length} verified loose PDFs selected by the operator or required for database ingestion and removed their source PDFs after ZIP verification; moved ${moved.length} operator-selected duplicate or superseded files to organization Archive folders${queuedArchives.size ? ` (${queuedArchives.size} committed file${queuedArchives.size === 1 ? '' : 's'} on the system folder at Commit)` : ''}; automatically re-evaluated first-scan evidence after user ingestion; deferred ${remainingCount} cleanup actions; ${pendingSync.unmatched.length} unmatched and ${pendingSync.rejected.length} rejected evidence files; scanned ${pendingSync.scanned} files in ${pendingSync.scanDurationMs} milliseconds`,
           pendingSync.systemId
         )
       );
@@ -6346,7 +6311,7 @@ export default function Home() {
         completionPhase,
         processedActions,
         actionTotal,
-        `${appliedCandidateCount} document update${appliedCandidateCount === 1 ? '' : 's'}, ${appliedExistingMatchCount} confirmed user record match${appliedExistingMatchCount === 1 ? '' : 'es'}, ${appliedNewUserCount} new user${appliedNewUserCount === 1 ? '' : 's'}, ${pendingSync.disabledStatusUpdates.length} disabled status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'}, ${successfulReactivationIds.size} user${successfulReactivationIds.size === 1 ? '' : 's'} re-enabled, and ${completedCleanUp} Clean Up action${completedCleanUp === 1 ? '' : 's'} completed.${remainingUpdateCount ? ` ${remainingUpdateCount} failed evidence update${remainingUpdateCount === 1 ? ' remains' : 's remain'} available for retry without rescanning.` : ''}${continueToCleanup ? ` ${remainingCount} Clean Up action${remainingCount === 1 ? ' is' : 's are'} ready from the main Clean Up button.` : ''}${failures.length ? ` ${failures.length} action${failures.length === 1 ? ' needs' : 's need'} review.` : ''}`
+        `${appliedCandidateCount} document update${appliedCandidateCount === 1 ? '' : 's'}, ${appliedExistingMatchCount} confirmed user record match${appliedExistingMatchCount === 1 ? '' : 'es'}, ${appliedNewUserCount} new user${appliedNewUserCount === 1 ? '' : 's'}, ${pendingSync.disabledStatusUpdates.length} disabled status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'}, ${successfulReactivationIds.size} user${successfulReactivationIds.size === 1 ? '' : 's'} re-enabled, and ${completedCleanUp} Clean Up action${completedCleanUp === 1 ? '' : 's'} completed.${matchedResult.older.length ? ` ${matchedResult.older.length} matched document${matchedResult.older.length === 1 ? ' was' : 's were'} renamed but not recorded, because the user has one that is as new or newer.` : ''}${remainingUpdateCount ? ` ${remainingUpdateCount} failed evidence update${remainingUpdateCount === 1 ? ' remains' : 's remain'} available for retry without rescanning.` : ''}${continueToCleanup ? ` ${remainingCount} Clean Up action${remainingCount === 1 ? ' is' : 's are'} ready from the main Clean Up button.` : ''}${failures.length ? ` ${failures.length} action${failures.length === 1 ? ' needs' : 's need'} review.` : ''}`
       );
       if (failures.length)
         notify(

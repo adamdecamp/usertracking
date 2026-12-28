@@ -24,7 +24,6 @@ import {
   requiresSaarFormClassification,
   saarAccountMetadata,
   saarAccountMetadataChanged,
-  sameYearSupportingEvidenceEligible,
   shouldDisableUserFromSaarState,
   type NotificationHistoryChange,
   type SyncProvenanceUser
@@ -653,44 +652,6 @@ test('normalizes and detects account metadata from a privileged SAAR', () => {
       true
     );
   }
-});
-
-test('permits SAAR-missing user discovery only from same-calendar-year supporting evidence', () => {
-  const scanDate = new Date('2026-10-07T18:00:00.000Z');
-  assert.equal(
-    sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_Privileged_User_Training_Cert_06OCT2026.pdf.zip', scanDate),
-    true
-  );
-  assert.equal(sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_8140_Cert_Memo_31DEC2025.pdf', scanDate), false);
-  assert.equal(sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_GEN_SAAR_06OCT2026.pdf', scanDate), false);
-  assert.equal(sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_User_Agreement_2026.pdf', scanDate), false);
-});
-
-test('judges the same year by the system’s calendar, not UTC, around New Year', () => {
-  const newYearsEveInDenver = new Date('2027-01-01T03:00:00.000Z'),
-    newYearsDayInTokyo = new Date('2026-12-31T20:00:00.000Z');
-  assert.equal(
-    sameYearSupportingEvidenceEligible(
-      'Brown_Jacob_(LM)_DTA_Training_15DEC2026.pdf',
-      newYearsEveInDenver,
-      'America/Denver'
-    ),
-    true,
-    'it is still 2026 in Denver'
-  );
-  assert.equal(
-    sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_DTA_Training_15DEC2026.pdf', newYearsEveInDenver, 'UTC'),
-    false
-  );
-  assert.equal(
-    sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_DTA_Training_01JAN2027.pdf', newYearsDayInTokyo, 'Asia/Tokyo'),
-    true,
-    'it is already 2027 in Tokyo'
-  );
-  assert.equal(
-    sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_DTA_Training_31DEC2026.pdf', newYearsDayInTokyo, 'Asia/Tokyo'),
-    false
-  );
 });
 
 test('scopes supporting evidence for a new SAAR user to the same organization', () => {

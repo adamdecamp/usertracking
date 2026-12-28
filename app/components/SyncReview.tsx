@@ -363,7 +363,7 @@ export function SyncReview({
       <details className="hint sync-rules">
         <summary>How Sync Checked These Files</summary>Sync checked loose files at the top level of each organization it
         covered, plus the active document-type folders and REWORK files. It accepts only readable PDFs and ZIPs that
-        hold exactly one readable PDF. A supporting document from the same year can propose a new user, with SAAR and
+        hold exactly one readable PDF. A supporting document of any past date can propose a new user, with SAAR and
         Official Email marked Missing.{' '}
         {legacyMode
           ? 'Legacy Import also accepted looser filenames, read SAAR fields from the PDF when a filename fell short, and rechecked every REWORK file.'
@@ -961,8 +961,8 @@ export function SyncReview({
         <>
           <h3>Identity Conflicts</h3>
           <p className="hint">
-            Sync does not create users or match documents for these names. Fix the duplicate or conflicting records,
-            then run Sync again.
+            Sync could not settle who these records or files belong to, so it did not use them. Each item says what was
+            found. Fix the duplicate or conflicting records, then run Sync again.
           </p>
           <div className="reconciliation-list">
             {identityIssuePage.items.map((conflict, index) => (
@@ -1086,8 +1086,10 @@ export function SyncReview({
         <>
           <h3>Unmatched Supporting Documents</h3>
           <p className="hint">
-            These files could not seed a user because a valid Last_First identity, recognized document type, date, or
-            unambiguous organization folder was unavailable.
+            These files match no user record, and Sync did not propose a new user for one of these reasons: a file for
+            the same person is in File Collisions, the Official Email on the person&apos;s SAAR is in Identity
+            Conflicts, or the person was deleted and Commit has not archived the files yet. Settle the item or Commit,
+            then run the same kind of Sync again.
           </p>
           <div className="unmatched-list">
             {unmatchedIssuePage.items.map((filename, index) => {
@@ -1096,7 +1098,7 @@ export function SyncReview({
                 <small key={`${filename}:${issuePage}:${index}`}>
                   {filename}
                   {identity
-                    ? ` · No Single User Record Matches Last Name: ${identity.last}; First Name: ${identity.first}`
+                    ? ` · No User Record for Last Name: ${identity.last}; First Name: ${identity.first}`
                     : ' · Last_First Identity Could Not Be Read'}
                 </small>
               );
