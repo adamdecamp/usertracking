@@ -2,6 +2,7 @@ import {readSource} from './support/read-source.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {applyConfirmedUserMatches} from '../app/application/sync-user-match-application.ts';
+import {documentOnlyUsers} from '../app/application/document-only-users.ts';
 import {deletedUserScopes, identityOrganizationKey} from '../app/application/user-identity-duplicate.ts';
 import {evidenceFilenamePassesStorageGate} from '../app/filename-utils.ts';
 import {statusFor} from '../app/user-status-utils.ts';
@@ -37,11 +38,17 @@ const proposal = (id: string, date: string): SyncNewUser => ({
   emailRequired: false,
   matchToUserId: 'u1'
 });
-const match = (recorded: Artifact[], items: SyncNewUser[], approved: SyncCandidate[] = []) =>
+const match = (
+  recorded: Artifact[],
+  items: SyncNewUser[],
+  approved: SyncCandidate[] = [],
+  reworkPaths: string[] = []
+) =>
   applyConfirmedUserMatches({
     items,
     users: [person('u1', 'Jacob', recorded)],
     approved,
+    reworkPaths,
     emailAccepted: () => true,
     relabel: async previous => ({
       moves: previous.artifacts.map(before => ({
@@ -73,6 +80,7 @@ test('a matched older document never replaces a newer one on the record', async 
   assert.deepEqual(older.candidates, []);
   assert.equal(older.moves.length, 1, 'the file still gets the name of the user it belongs to');
   assert.deepEqual(older.failures, []);
+  assert.deepEqual(older.older, [cert('Jacob', '05MAR2023').filename], 'the completion message counts it');
   const same = await match([cert('Jacob', '05MAR2026')], [proposal('n1', '05MAR2026')]);
   assert.deepEqual(same.candidates, []);
 });
@@ -126,6 +134,57 @@ test('a person deleted since the last Commit, or whose SAAR was refused, is not 
   assert.deepEqual([...deletedUserScopes(system)], [identityOrganizationKey('BROWN', 'jacob', 'lm')]);
   assert.deepEqual([...deletedUserScopes({})], []);
   assert.match(page, /notProposedScopes=deletedUserScopes\(sourceSystem\)/);
-  assert.equal(page.split('notProposedScopes.add(key)').length - 1, 2);
-  assert.match(page, /collisionIdentityScopes\.has\(key\)\|\|notProposedScopes\.has\(key\)/);
+  assert.equal(page.split('notProposedScopes.add(key)').length - 1, 1, 'only an Official Email of another record');
+  assert.match(
+    page,
+    /\[existingIdentityScopes,proposedNewUserScopes,collisionIdentityScopes,notProposedScopes\]\.some\(/
+  );
+});
+
+const propose = (documents: Artifact[], excluded: string[] = []) => {
+  let next = 0;
+  return documentOnlyUsers(
+    documents.map(({filename, path}) => ({filename, path: path ?? ''})),
+    {
+      systemId: 'sys-1',
+      newId: () => `n${next++}`,
+      organizationOf: item => item.path.split('/')[1] ?? '',
+      excluded: key => excluded.includes(key)
+    }
+  );
+};
+
+test('documents of any age propose one user per person, with the newest of each type and no SAAR', () => {
+  const [found, ...others] = propose([cert('Jacob', '05MAR2019'), cert('Jacob', '05MAR2021')]);
+  assert.deepEqual(others, []);
+  assert.deepEqual(
+    found?.record.artifacts.map(item => item.filename),
+    [cert('Jacob', '05MAR2021').filename]
+  );
+  assert.equal(found.record.email, '');
+  assert.equal(found.emailRequired, false);
+  assert.deepEqual(found.record.roles, ['General']);
+  assert.equal(statusFor(found.record, 'SAAR'), 'Missing');
+  assert.equal(propose([cert('Jacob', '05MAR2019'), cert('Anna', '05MAR2019')]).length, 2);
+});
+
+test('a SAAR alone or an excluded person proposes nobody', () => {
+  assert.deepEqual(propose([{kind: 'SAAR', filename: 'Brown_Jacob_(LM)_GEN_SAAR_05MAR2025.pdf', path: 'a/LM/b'}]), []);
+  assert.deepEqual(propose([cert('Jacob', '05MAR2019')], [identityOrganizationKey('Brown', 'Jacob', 'LM')]), []);
+});
+
+test('a file the record still holds under its old name is recorded again under the new one', async () => {
+  const result = await match([cert('Jake', '05MAR2026')], [proposal('n1', '05MAR2026')]);
+  assert.deepEqual(
+    result.candidates.map(item => item.filename),
+    [cert('Jacob', '05MAR2026').filename]
+  );
+});
+
+test('a newer recorded document that the same review marks REWORK does not hold back a matched one', async () => {
+  const recorded = cert('Jacob', '05MAR2026');
+  assert.equal(
+    (await match([recorded], [proposal('n1', '05MAR2025')], [], [recorded.path ?? ''])).candidates.length,
+    1
+  );
 });

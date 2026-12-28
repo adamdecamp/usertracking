@@ -1087,8 +1087,9 @@ export function SyncReview({
           <h3>Unmatched Supporting Documents</h3>
           <p className="hint">
             These files match no user record, and Sync did not propose a new user for one of these reasons: a file for
-            the same person is in File Collisions, the person&apos;s SAAR is in Identity Conflicts, or the person was
-            deleted and Commit has not archived the files yet. Settle the item or Commit, then run Sync again.
+            the same person is in File Collisions, the Official Email on the person&apos;s SAAR is in Identity
+            Conflicts, or the person was deleted and Commit has not archived the files yet. Settle the item or Commit,
+            then run the same kind of Sync again.
           </p>
           <div className="unmatched-list">
             {unmatchedIssuePage.items.map((filename, index) => {

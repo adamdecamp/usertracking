@@ -93,11 +93,7 @@ test('Daily Sync retains renaming while supporting discovery applies to both mod
     /syncRenamerCandidates=scanResult\.evidence\.filter\(item=>shouldReadPdfForFilenameNormalization\(syncMode,item\.unchanged\)/
   );
   assert.match(syncFlow, /saarPreparations=legacyImport\?/);
-  // No date limit: the filename gate that activeEvidence passed already needs a date that is not in the future.
-  assert.match(
-    syncFlow,
-    /for\(const item of activeEvidence\)\{const identity=identityFromFilename\(item\.filename\),kind=artifactKinds\.find/
-  );
+  assert.match(syncFlow, /newUsers\.push\(\.\.\.documentOnlyUsers\(activeEvidence,/);
   assert.doesNotMatch(syncFlow, /if\(legacyImport\)\{for\(const item of activeEvidence\)/);
   assert.match(syncFlow, /requiresSaarFormClassification\(item\.filename\)&&\(legacyImport\|\|!item\.unchanged/);
 });

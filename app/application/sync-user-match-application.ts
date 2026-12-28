@@ -65,17 +65,20 @@ export function successfulMatchedProfileCount(candidates: SyncCandidate[], verif
   ).size;
 }
 
+// As scanPathKey in system-storage.ts, which the tests cannot load on its own.
+const pathKey = (path: string) => path.replaceAll('\\', '/').toUpperCase();
 const documentTime = (filename: string) => parseDate(filename)?.getTime() ?? -Infinity;
 
 /**
  * Renames each matched person's files to the chosen user and returns them as document updates. A file is recorded only
  * when it is newer than the document of its type that the user has, that `approved` is about to record, or that another
- * match brought. An older one keeps its new name, and Clean Up offers it as superseded.
+ * match brought; `older` lists the others, which only get their new name.
  */
 export async function applyConfirmedUserMatches({
   items,
   users,
   approved,
+  reworkPaths,
   relabel,
   emailAccepted,
   onProgress
@@ -84,6 +87,8 @@ export async function applyConfirmedUserMatches({
   users: UserRecord[];
   /** The document updates approved in the same review. */
   approved: readonly SyncCandidate[];
+  /** The files the same review marks REWORK, which leave the record. */
+  reworkPaths: readonly string[];
   relabel: (
     previous: UserRecord,
     next: UserRecord
@@ -94,7 +99,9 @@ export async function applyConfirmedUserMatches({
   const failures: string[] = [],
     remaining: SyncNewUser[] = [],
     moves: RelabeledArtifactMove[] = [],
-    candidates: SyncCandidate[] = [];
+    candidates: SyncCandidate[] = [],
+    older: string[] = [],
+    reworked = new Set(reworkPaths.map(pathKey));
   for (const item of items) {
     const target = users.find(user => user.id === item.matchToUserId);
     if (!target) {
@@ -120,13 +127,23 @@ export async function applyConfirmedUserMatches({
         isSaar = kind === 'SAAR',
         sameDocument = (candidate: SyncCandidate) => candidate.userId === target.id && candidate.kind === kind,
         rivals = [
-          ...target.artifacts.filter(artifact => canonicalArtifactKind(artifact.kind) === kind),
+          // The record may still hold this very file under its old name.
+          ...target.artifacts.filter(
+            artifact =>
+              canonicalArtifactKind(artifact.kind) === kind &&
+              !(artifact.path
+                ? reworked.has(pathKey(artifact.path)) || pathKey(artifact.path) === pathKey(move.before.path ?? '')
+                : artifact.filename.toUpperCase() === move.before.filename.toUpperCase())
+          ),
           ...approved.filter(sameDocument),
           ...candidates.filter(sameDocument)
         ];
-      if (rivals.some(rival => documentTime(rival.filename) >= documentTime(move.after.filename))) continue;
+      if (rivals.some(rival => documentTime(rival.filename) >= documentTime(move.after.filename))) {
+        older.push(move.after.filename);
+        continue;
+      }
       const replaced = candidates.findIndex(sameDocument);
-      if (replaced >= 0) candidates.splice(replaced, 1);
+      if (replaced >= 0) older.push(...candidates.splice(replaced, 1).map(candidate => candidate.filename));
       candidates.push({
         id: `identity-match:${item.id}:${kind}`,
         userId: target.id,
@@ -161,5 +178,5 @@ export async function applyConfirmedUserMatches({
     }
     onProgress?.(item, target);
   }
-  return {failures, remaining, moves, candidates};
+  return {failures, remaining, moves, candidates, older};
 }

@@ -975,9 +975,10 @@ export default function Guide() {
           <li>New SAARs create users before supporting evidence is matched.</li>
           <li>
             Correctly named supporting evidence for a person with no user record proposes a new user with the SAAR and
-            Official Email marked Missing. An older document counts too; one that has expired shows as Overdue. DTA
-            Training stays Missing until you enter its completion date. Clear the check box for anyone you do not want
-            to add; the next Full Rescan lists them again while their files are in the active folders.
+            Official Email marked Missing. An older document counts too, and a Full Rescan finds the ones already in the
+            system folder; one that has expired shows as Overdue. DTA Training stays Missing until you enter its
+            completion date. Clear the check box for anyone you do not want to add; the next Full Rescan lists them
+            again while their files are in the active folders.
           </li>
           <li>
             When a discovered identity resembles an existing user, Sync shows possible matches based on reversed names,
