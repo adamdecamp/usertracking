@@ -71,12 +71,9 @@ export function shouldReopenCleanupReview(requestedActionCount: number, remainin
   return requestedActionCount > 0 && remainingCleanupCount > 0;
 }
 
+/** Rework rows that start ticked. A PDF with an incomplete name starts unticked: Sync may propose its person instead. */
 export function shouldPreselectRework(reason: string) {
-  return (
-    reason.startsWith('Unidentified PDF:') ||
-    reason.startsWith('Recognized as ') ||
-    reason.startsWith('Invalid ZIP filename:')
-  );
+  return reason.startsWith('Invalid ZIP filename:');
 }
 
 export type EvidenceCollisionClassification = 'Exact Duplicate' | 'Same-Name Conflict' | 'Hash Unavailable';

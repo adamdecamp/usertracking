@@ -772,8 +772,9 @@ export default function Guide() {
             completion date recorded on the User Record.
           </li>
           <li>
-            Ambiguous, unidentified, incomplete, or invalid active files are marked REWORK in their organization folder.
-            Files in unaccepted formats are marked the same way.
+            Ambiguous, unidentified, incomplete, or invalid active files are listed under Rework Corrections in the Sync
+            review and are marked REWORK in their organization folder when you select them there. Files in unaccepted
+            formats are marked the same way.
           </li>
           <li>
             Ambiguous dates, multiple possible document types, identity conflicts, duplicate content under another
@@ -979,6 +980,17 @@ export default function Guide() {
             system folder; one that has expired shows as Overdue. DTA Training stays Missing until you enter its
             completion date. Clear the check box for anyone you do not want to add; the next Full Rescan lists them
             again while their files are in the active folders.
+          </li>
+          <li>
+            A PDF in an organization folder whose name is not complete, but begins with a Last and First Name, proposes
+            that person too when a Sync lists the file and the person has no user record in that organization. The SAAR,
+            Official Email and every document are Missing: the file itself is not recorded until its name follows{' '}
+            <code>Last_First_(ORG)_Document_DDMMMYYYY</code>. This covers a file marked <code>REWORK_</code> whose name
+            is still incomplete. One person gives one proposal, however many such files there are. No proposal comes
+            from a name with digits, a document word, a month or the organization in the name position, from a
+            one-letter name, or from a name that resembles another person proposed in the same Sync. If you change the
+            name in the review, or choose an existing user record, rename the file to match; otherwise a later Sync that
+            lists the file proposes the person again. Rework Corrections rows for an incomplete PDF name start unticked.
           </li>
           <li>
             When a discovered identity resembles an existing user, Sync shows possible matches based on reversed names,

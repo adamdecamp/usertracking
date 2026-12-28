@@ -1,28 +1,54 @@
 import type {UserRecord} from '../domain/tracker-models.ts';
 import type {SyncNewUser} from '../tracker-workflow-types.ts';
-import {artifactKinds, filenameMatchesKind, fileTokens, identityFromFilename} from '../filename-utils.ts';
+import {validOrganizationFolderName} from '../document-renamer-utils.ts';
+import {
+  artifactKinds,
+  filenameMatchesKind,
+  fileTokens,
+  identityFromFilename,
+  organizationFrom,
+  personFromIncompleteFilename
+} from '../filename-utils.ts';
 import {filenameExtractionProvenance} from './extraction-provenance.ts';
 import {newestMatch} from '../user-status-utils.ts';
 import {identityOrganizationKey} from './user-identity-duplicate.ts';
+import {possibleExistingUserMatches, type MatchableUser} from './user-match-service.ts';
 
 type Document = {filename: string; path: string};
+type Identity = {last: string; first: string};
+type Person<T> = {identity: Identity; organization: string; items: T[]};
+
+/** How many file names the source line of a person proposed from file names shows before it counts the rest. */
+const shownFilenames = 3;
+const compactName = (value: string) => value.toUpperCase().replace(/[^\p{L}\p{N}]/gu, '');
+const pathSegments = (path: string) => path.replaceAll('\\', '/').split('/');
 
 /**
- * New users proposed from supporting documents alone, one for each person and organization folder. The record holds the
- * newest document of each type, whatever its date, and no SAAR or Official Email, so both show as Missing. `evidence`
- * has passed the filename gate, which refuses a future date.
+ * New users proposed without a SAAR, one for each person and organization folder.
+ *
+ * From supporting documents: the record holds the newest document of each type, whatever its date, and no SAAR or
+ * Official Email, so both show as Missing. `evidence` has passed the filename gate, which refuses a future date.
+ *
+ * From file names alone (`nameOnly`): the record holds no document at all, because those files fail the filename gate
+ * and are not recorded. A person is proposed this way only when the name reads as a Last and First Name, the
+ * organization is a folder on the file's path, no document-based proposal exists for the same person, and the name
+ * does not resemble another person proposed in this Sync.
  */
 export function documentOnlyUsers<T extends Document>(
   evidence: readonly T[],
   options: {
     systemId: string;
     newId: () => string;
-    organizationOf: (item: T, identity: {last: string; first: string}) => string;
+    organizationOf: (item: T, identity: Identity) => string;
     /** Whether Sync must not propose the person with this identityOrganizationKey. */
     excluded: (key: string) => boolean;
+    /** Readable PDFs whose names fail the filename gate (REWORK-marked ones included, under their unmarked name). */
+    nameOnly?: readonly T[];
+    /** Records already proposed in this Sync, so a look-alike read from a file name is held back. */
+    proposed?: readonly Pick<UserRecord, 'last' | 'first' | 'email' | 'organization'>[];
   }
 ): SyncNewUser[] {
-  const people = new Map<string, {identity: {last: string; first: string}; organization: string; items: T[]}>();
+  const people = new Map<string, Person<T>>();
   for (const item of evidence) {
     const identity = identityFromFilename(item.filename);
     if (!identity || !artifactKinds.some(kind => kind !== 'SAAR' && filenameMatchesKind(item.filename, kind))) continue;
@@ -33,7 +59,28 @@ export function documentOnlyUsers<T extends Document>(
     if (person) person.items.push(item);
     else people.set(key, {identity, organization, items: [item]});
   }
-  return [...people.values()].map(({identity, organization, items}) => {
+  const named = new Map<string, Person<T>>();
+  for (const item of options.nameOnly ?? []) {
+    const identity = personFromIncompleteFilename(item.filename);
+    if (!identity) continue;
+    const organization = options.organizationOf(item, identity),
+      folder = compactName(organization),
+      tags = [folder, compactName(organizationFrom(item.filename) ?? '')];
+    if (
+      !validOrganizationFolderName(organization) ||
+      !pathSegments(item.path)
+        .slice(0, -1)
+        .some(segment => segment.trim().toUpperCase() === organization.toUpperCase()) ||
+      [identity.last, identity.first].some(name => tags.includes(compactName(name)))
+    )
+      continue;
+    const key = identityOrganizationKey(identity.last, identity.first, organization),
+      person = named.get(key);
+    if (options.excluded(key) || people.has(key)) continue;
+    if (person) person.items.push(item);
+    else named.set(key, {identity, organization, items: [item]});
+  }
+  const record = ({identity, organization, items}: Person<T>, recorded: boolean): UserRecord => {
     const kinds = artifactKinds.filter(
         kind => kind !== 'SAAR' && items.some(item => filenameMatchesKind(item.filename, kind))
       ),
@@ -42,32 +89,63 @@ export function documentOnlyUsers<T extends Document>(
         kinds.some(kind => ['8140 Cert Memo', 'Privileged User Training Cert', 'DTA Training'].includes(kind)) ||
         hasToken('PRIV') ||
         hasToken('DTA'),
-      record: UserRecord = {
-        id: options.newId(),
-        systemId: options.systemId,
-        organization,
-        affiliatedOrganizations: [],
-        last: identity.last,
-        first: identity.first,
-        middle: '',
-        email: '',
-        disabled: false,
-        roles: [privileged ? 'Privileged' : 'General'],
-        privilegedUsernames: [],
-        privilegedTypes: hasToken('DTA') ? ['DTA'] : [],
-        artifacts: kinds.flatMap(kind => {
-          const newest = newestMatch(items, kind, item => item.filename);
-          return newest ? [{kind, filename: newest.filename, path: newest.path}] : [];
-        }),
-        extractionProvenance: filenameExtractionProvenance(items[0]?.filename ?? ''),
-        changes: [],
-        exceptions: []
-      };
+      firstFilename = items[0]?.filename ?? '';
     return {
-      id: record.id,
-      record,
-      source: `Supporting evidence: ${record.artifacts.map(artifact => artifact.filename).join('; ')}`,
+      id: options.newId(),
+      systemId: options.systemId,
+      organization,
+      affiliatedOrganizations: [],
+      last: identity.last,
+      first: identity.first,
+      middle: '',
+      email: '',
+      disabled: false,
+      roles: [privileged ? 'Privileged' : 'General'],
+      privilegedUsernames: [],
+      privilegedTypes: hasToken('DTA') ? ['DTA'] : [],
+      artifacts: recorded
+        ? kinds.flatMap(kind => {
+            const newest = newestMatch(items, kind, item => item.filename);
+            return newest ? [{kind, filename: newest.filename, path: newest.path}] : [];
+          })
+        : [],
+      extractionProvenance: recorded
+        ? filenameExtractionProvenance(firstFilename)
+        : filenameExtractionProvenance(
+            firstFilename,
+            'Last and First Name read from a file name that does not follow the required format; the file is not recorded.',
+            'Account role inferred from that file name.'
+          ),
+      changes: [],
+      exceptions: []
+    };
+  };
+  const fromDocuments = [...people.values()].map((person): SyncNewUser => {
+    const user = record(person, true);
+    return {
+      id: user.id,
+      record: user,
+      source: `Supporting evidence: ${user.artifacts.map(artifact => artifact.filename).join('; ')}`,
       emailRequired: false
     };
   });
+  const lookAlikes: MatchableUser[] = [...(options.proposed ?? []), ...fromDocuments.map(item => item.record)].map(
+      (user, index) => ({...user, id: `proposed-${String(index)}`, disabled: false, accountStatus: undefined})
+    ),
+    fromNames: SyncNewUser[] = [];
+  for (const person of named.values()) {
+    const user = record(person, false);
+    if (possibleExistingUserMatches(user, lookAlikes, 1).length) continue;
+    lookAlikes.push(user);
+    const names = person.items.map(item => pathSegments(item.path).pop() ?? item.filename),
+      more = names.length - shownFilenames;
+    fromNames.push({
+      id: user.id,
+      record: user,
+      source: `File name only, no document recorded: ${names.slice(0, shownFilenames).join('; ')}${more > 0 ? ` and ${String(more)} more` : ''}`,
+      emailRequired: false,
+      filenameOnly: true
+    });
+  }
+  return [...fromDocuments, ...fromNames];
 }

@@ -18,6 +18,7 @@ import {
   filenameIdentityMatches,
   filenameMatchesKind,
   identityFromFilename,
+  personFromIncompleteFilename,
   legacy8570MemoFilename,
   looksLikeEvidenceFilename,
   normalizeFilenameDate,
@@ -109,6 +110,7 @@ test('fuzzes filename parsing without uncaught parser failures', () => {
       normalizeFilenameDate(filename);
       organizationFrom(filename);
       identityFromFilename(filename);
+      personFromIncompleteFilename(filename);
       looksLikeEvidenceFilename(filename);
       canonicalEvidenceFilename(filename, 'Fuzz Organization');
       validateNewUserSaarFilename(filename);

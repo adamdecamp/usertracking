@@ -201,14 +201,14 @@ test('closes Finish Review while retaining deferred cleanup for the main Clean U
   assert.equal(shouldReopenCleanupReview(3, 0), false);
 });
 
-test('preselects unidentified and incomplete readable PDFs for Rework', () => {
+test('preselects an invalid ZIP for Rework, and leaves unidentified and incomplete readable PDFs unticked', () => {
   assert.equal(
     shouldPreselectRework('Unidentified PDF: no supported artifact type could be determined from the filename.'),
-    true
+    false
   );
   assert.equal(
     shouldPreselectRework('Recognized as Privileged User Training Cert, but the filename is incomplete.'),
-    true
+    false
   );
   assert.equal(shouldPreselectRework('Invalid ZIP filename: extract its PDF for correction.'), true);
   assert.equal(shouldPreselectRework('The PDF is encrypted or unreadable.'), false);

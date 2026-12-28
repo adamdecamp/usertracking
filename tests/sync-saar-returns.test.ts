@@ -54,19 +54,19 @@ const run = (
     formsChecked
   });
 
-test('RAPTOR copy names of an open request leave the REWORK list; an unmatched copy name stays REWORK, ticked', () => {
+test('RAPTOR copy names of an open request leave the REWORK list; an unmatched copy name stays REWORK, unticked', () => {
   const returns = run(
     [at('Doe_Jane_(ABC)_SAAR_copy_02.pdf'), at('Roe_Rick_(ABC)_SAAR_copy_02.pdf')],
     [request('r1', 'jane.doe@example.test')]
   );
   assert.deepEqual([...returns.keys()], ['ORGANIZATIONS/ABC/DOE_JANE_(ABC)_SAAR_COPY_02.PDF']);
   assert.equal([...returns.values()][0]?.requests[0], 'Doe, Jane (ABC)');
-  // The unmatched copy name keeps today's REWORK reason, which is preselected.
+  // The unmatched copy name keeps today's REWORK reason, which is no longer preselected.
   assert.equal(
     shouldPreselectRework(
       'Recognized as SAAR, but the filename does not follow the required format Last_First_(ORG)_Document_DDMMMYYYY.'
     ),
-    true
+    false
   );
 });
 

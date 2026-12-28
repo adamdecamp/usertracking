@@ -33,6 +33,7 @@ import {
   inProgressSaarLabel
 } from '../application/sync-changed-evidence';
 import {preflightArchivedProposalFilenames} from '../application/sync-saar-account';
+import {reworkNameOnlyRejection} from '../application/scan-rejection';
 import {isInProgressUser} from '../domain/user-account-status';
 import {
   reworkMarkedSaarReturns,
@@ -117,6 +118,7 @@ export function SyncReview({
     [cleanupPage, setCleanupPage] = useState(0),
     [issueView, setIssueView] = useState<SyncIssueView>('menu'),
     [issuePage, setIssuePage] = useState(0),
+    [reworkNamePage, setReworkNamePage] = useState(0),
     [matchedListPage, setMatchedListPage] = useState(0),
     [movingToNewSaars, setMovingToNewSaars] = useState(false);
   // Lookups built once per change instead of a search of every user and selection for each row.
@@ -182,7 +184,10 @@ export function SyncReview({
     saarIssuePage = paginateItems(newUserSaarCorrections, issuePage),
     unmatchedIssuePage = paginateItems(pending.unmatched, issuePage),
     bypassedIssuePage = paginateItems(timedOutFiles, issuePage),
-    rejectedIssuePage = paginateItems(rejectedFiles, issuePage),
+    reworkNameFiles = rejectedFiles.filter(item => reworkNameOnlyRejection(item.reason)),
+    otherRejectedFiles = rejectedFiles.filter(item => !reworkNameOnlyRejection(item.reason)),
+    rejectedIssuePage = paginateItems(otherRejectedFiles, issuePage),
+    reworkNameIssuePage = paginateItems(reworkNameFiles, reworkNamePage),
     reworkPageIds = reworkPage.items.map(candidate => candidate.id),
     archivePageIds = archivePage.items
       .filter(candidate => !candidate.requiresCandidateId || approvedSet.has(candidate.requiresCandidateId))
@@ -1127,18 +1132,40 @@ export function SyncReview({
       {issueView === 'rejected' && rejectedFiles.length > 0 && (
         <>
           <h3>Rejected Files</h3>
-          <p className="hint">
-            Rejected files are not added to the records. Replace them with a readable PDF or a safe ZIP containing
-            exactly one PDF.
-          </p>
-          <div className="unmatched-list">
-            {rejectedIssuePage.items.map((item, index) => (
-              <small key={`${item.filename}:${item.reason}:${issuePage}:${index}`}>
-                {item.filename} · {item.reason}
-              </small>
-            ))}
-          </div>
-          <CleanupPagination {...rejectedIssuePage} onPage={setIssuePage} />
+          {otherRejectedFiles.length > 0 && (
+            <>
+              <p className="hint">
+                Rejected files are not added to the records. Replace them with a readable PDF or a safe ZIP containing
+                exactly one PDF.
+              </p>
+              <div className="unmatched-list">
+                {rejectedIssuePage.items.map((item, index) => (
+                  <small key={`${item.filename}:${item.reason}:${issuePage}:${index}`}>
+                    {item.filename} · {item.reason}
+                  </small>
+                ))}
+              </div>
+              <CleanupPagination {...rejectedIssuePage} onPage={setIssuePage} />
+            </>
+          )}
+          {reworkNameFiles.length > 0 && (
+            <>
+              <h4>REWORK Files With Incomplete Names</h4>
+              <p className="hint">
+                These files were refused for their names, not their contents. Each keeps REWORK_ and is not added to the
+                records until the name after REWORK_ follows Last_First_(ORG)_Document_DDMMMYYYY. Rename the file, then
+                run Sync again.
+              </p>
+              <div className="unmatched-list">
+                {reworkNameIssuePage.items.map((item, index) => (
+                  <small key={`${item.filename}:${reworkNamePage}:${index}`}>
+                    {item.path?.replaceAll('\\', '/').split('/').pop() ?? item.filename} · {item.reason}
+                  </small>
+                ))}
+              </div>
+              <CleanupPagination {...reworkNameIssuePage} onPage={setReworkNamePage} />
+            </>
+          )}
         </>
       )}
       <div className="dialog-actions">

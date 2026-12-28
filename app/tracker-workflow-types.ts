@@ -120,6 +120,8 @@ export type SyncNewUser = {
   record: UserRecord;
   source: string;
   emailRequired?: boolean | undefined;
+  /** Proposed from a file name alone: the record holds no document, because the named file fails the filename gate. */
+  filenameOnly?: boolean | undefined;
   missingOfficialEmail?: boolean | undefined;
   encryptedFilenameOverride?: boolean | undefined;
   possibleMatches?: PossibleExistingUserMatch[] | undefined;

@@ -667,6 +667,44 @@ export function plausiblePersonIdentity(last: string, first: string) {
   if (!lastToken || !firstToken || (lastToken === 'LAST' && firstToken === 'FIRST')) return false;
   return !(documentTitleIdentityWords.has(lastToken) && documentTitleIdentityWords.has(firstToken));
 }
+/** Words that are never a person's name when a file name is the only source for the person. */
+const notPersonNameWords = new Set(
+  (
+    'CERT CERTIFICATION MEMO MEMORANDUM SAAR FORM AUP DTA PRIV GEN RESPONSIBILITIES ACCEPTABLE USE POLICY ACCOUNT ' +
+    'ANNUAL DATA TRANSFER AGENT SIGNED UNSIGNED SCAN SCANNED COPY OF NEW OLD FINAL DRAFT VERSION DOCUMENT DOC DOCS ' +
+    'FILE FILES PDF IMG IMAGE UNTITLED UNKNOWN TEST TEMPLATE BLANK REWORK INCOMPLETE DISABLED LAST FIRST MIDDLE ORG ' +
+    'ORGANIZATION TYPE DATE AND THE FOR COMPLETED COMPLETE UPDATED CURRENT EXPIRED MEETING SUMMARY NOTES REPORT ' +
+    'LETTER ROSTER LIST PAGE PAGES RECORD RECORDS BACKUP ARCHIVE INCOMING EMAIL ATTACHMENT DOWNLOAD SCREENSHOT ' +
+    'JR SR II III IV'
+  ).split(' ')
+);
+const personNameWord = /^\p{L}+(?:['’-]\p{L}+)*$/u;
+
+/**
+ * Last and First Name from a PDF file name that fails the storage gate, or undefined unless both are plainly a
+ * person's name: letters only (an inner apostrophe or hyphen is allowed), at least two letters in each word, and no
+ * word that is a document word, a month or a name suffix. `filename` is the name without a REWORK marker.
+ */
+export function personFromIncompleteFilename(filename: string): {last: string; first: string} | undefined {
+  const stem = (filename.split(/[\\/]/).pop() ?? filename).replace(/\.pdf$/i, ''),
+    identity = stem.length <= 500 ? identityFromFilename(stem) : undefined;
+  if (!identity) return undefined;
+  const compact = (value: string) => value.toUpperCase().replace(/[^\p{L}]/gu, ''),
+    words = [identity.last, identity.first].flatMap(value => value.split(' '));
+  if (compact(identity.last) === compact(identity.first)) return undefined;
+  for (const word of words) {
+    const key = compact(word);
+    if (
+      !personNameWord.test(word) ||
+      key.length < 2 ||
+      documentTitleIdentityWords.has(key) ||
+      notPersonNameWords.has(key) ||
+      monthAliases.has(key)
+    )
+      return undefined;
+  }
+  return identity;
+}
 export type NewUserSaarFilenameValidation =
   | {
       valid: true;

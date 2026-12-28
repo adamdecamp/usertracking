@@ -37,7 +37,7 @@ import {atCommitCheck, atCommitSuffix, retargetArtifactPath, retargetInSystem} f
 import {queuedAtCommit, reworkHistory} from './application/rework-queue';
 import {retargetQueuedRenames} from './application/queued-renames';
 import {compressedRecord, missingHashAudit} from './application/record-hashes';
-import {unusablePathReason} from './application/scan-rejection';
+import {reworkNotFiledReason, unusablePathReason} from './application/scan-rejection';
 import {AccessModeGate, OperatorIdentityGate, SessionLock} from './components/SessionPanels';
 import {LastLogonNotice} from './components/LastLogonNotice';
 import {useLastLogonNotice} from './components/useLastLogonNotice';
@@ -4562,14 +4562,15 @@ export default function Home() {
         item => insideOrganizationRework(item.path) && !collisionReviewPaths.has(scanPathKey(item.path))
       ))
         if (!rejectedKeys.has(scanPathKey(item.path))) {
-          const folderOrganization = organizationFromFolderPath(item.path, h.name, identityFromFilename(item.filename)),
-            reason = evidenceFilenamePassesStorageGate(item.filename, folderOrganization)
-              ? 'The corrected evidence keeps its REWORK marker because it could not be filed during this Sync.'
-              : 'The corrected evidence keeps its REWORK marker because its filename does not follow the required naming format.';
           scanResult.rejected.push({
             filename: item.filename,
             path: item.path,
-            reason: `REWORK correction not filed: ${reason}`
+            reason: reworkNotFiledReason(
+              evidenceFilenamePassesStorageGate(
+                item.filename,
+                organizationFromFolderPath(item.path, h.name, identityFromFilename(item.filename))
+              )
+            )
           });
           rejectedKeys.add(scanPathKey(item.path));
         }
@@ -5163,8 +5164,20 @@ export default function Home() {
       const proposedNewUserScopes = new Set(
         newUsers.map(item => identityOrganizationKey(item.record.last, item.record.first, item.record.organization))
       );
+      // Readable PDFs whose names fail the filename gate, REWORK-marked ones included.
+      const incompletePdfs = scanResult.evidence.filter(
+        item =>
+          !insidePermanentSaarArchive(item.path) &&
+          !normalizationCollisionPaths.has(scanPathKey(item.path)) &&
+          pdfFilenameNeedsRework(
+            item.filename,
+            organizationFromFolderPath(item.path, h.name, identityFromFilename(item.filename))
+          )
+      );
       newUsers.push(
         ...documentOnlyUsers(activeEvidence, {
+          nameOnly: incompletePdfs.filter(item => !saarReturns.has(scanPathKey(item.path))),
+          proposed: newUsers.map(item => item.record),
           systemId: sourceSystem.id,
           newId: uid,
           organizationOf: (item, identity) => organizationFromFolderPath(item.path, h.name, identity),
@@ -5202,17 +5215,8 @@ export default function Home() {
           candidates,
           h.name
         ).filter(notSaarReturn),
-        incompleteActivePdfCorrections = scanResult.evidence
-          .filter(
-            item =>
-              !insidePermanentSaarArchive(item.path) &&
-              !insideOrganizationRework(item.path) &&
-              !normalizationCollisionPaths.has(scanPathKey(item.path)) &&
-              pdfFilenameNeedsRework(
-                item.filename,
-                organizationFromFolderPath(item.path, h.name, identityFromFilename(item.filename))
-              )
-          )
+        incompleteActivePdfCorrections = incompletePdfs
+          .filter(item => !insideOrganizationRework(item.path))
           .map(item => {
             const kind = artifactKinds.find(candidate => filenameMatchesKind(item.filename, candidate));
             return {
