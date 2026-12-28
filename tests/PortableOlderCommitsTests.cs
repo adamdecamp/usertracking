@@ -14,6 +14,13 @@ internal static partial class PortableStorageTests
         RunCsvBackupRows();
         RunCsvBackupOfRenamedFile(parent);
         RunRootZipAfterStop(parent);
+        RunRootZipsOfOnePdf(parent, "publication-prepared", true, false);
+        RunRootZipsOfOnePdf(parent, "publication-prepared", false, false);
+        RunRootZipsOfOnePdf(parent, "publication-evidence-copy", false, false);
+        RunRootZipsOfOnePdf(parent, "publication-prepared", true, true);
+        RunRootZipsOfOnePdf(parent, "publication-evidence-copy", true, true);
+        RunRootZipOfNoRecord(parent);
+        RunConflictNames();
         RunReviewedRecordWithoutHash(parent, true);
         RunReviewedRecordWithoutHash(parent, false);
         RunRenamedAfterCompletionFailure(parent, "", false);
@@ -187,12 +194,7 @@ internal static partial class PortableStorageTests
                 PortableStorage.FailAfterStageForTests = stage == "uploaded" ? "publication-prepared" : stage;
                 string stopped = CommitFailure(fixture);
                 Assert(stopped != null, "The Commit of a ZIP in the organization folder stops at " + stage + ".");
-                Dictionary<string, object> page = Decode(fixture.Storage.VerifyLatest(fixture.SystemId, "system-1"));
-                Dictionary<string, object> reopened = Decode(Json.Serialize(page["manifest"]));
-                object[] records = (object[])
-                    ((Dictionary<string, object>)((object[])reopened["users"])[0])["artifacts"];
-                fixture.Artifacts.Clear();
-                fixture.Artifacts.AddRange(records.Cast<Dictionary<string, object>>());
+                ReopenOlderCommit(fixture);
                 string[] paths = fixture.Artifacts.Select(item => (string)item["path"]).ToArray(),
                     published = null;
                 string failure = RefusalMessage(() => Publish(fixture));
@@ -216,6 +218,167 @@ internal static partial class PortableStorageTests
                 );
             }
         }
+    }
+
+    // The page takes its records from the system it opens again.
+    private static void ReopenOlderCommit(MoveFixture fixture)
+    {
+        Dictionary<string, object> page = Decode(fixture.Storage.VerifyLatest(fixture.SystemId, "system-1")),
+            reopened = Decode(Json.Serialize(page["manifest"]));
+        var records = (object[])((Dictionary<string, object>)((object[])reopened["users"])[0])["artifacts"];
+        fixture.Artifacts.Clear();
+        fixture.Artifacts.AddRange(records.Cast<Dictionary<string, object>>());
+    }
+
+    // A ZIP in the organization folder of the local copy, recorded as a Document of the kind.
+    private static byte[] AddRootZip(MoveFixture fixture, string name, string tag, int day, string kind)
+    {
+        byte[] zip = TimestampedEvidenceZip(name.Replace(".pdf.zip", ".pdf"), TaggedPdf(tag), day);
+        File.WriteAllBytes(
+            Path.Combine(fixture.Storage.LocalWorkspacePath(fixture.SystemId), "Organizations", "GOV", name),
+            zip
+        );
+        Dictionary<string, object> artifact = ReferenceRecord("Organizations/GOV/" + name, Sha256(zip));
+        artifact["kind"] = kind;
+        fixture.Artifacts.Add(artifact);
+        return zip;
+    }
+
+    // As RunRootZipAfterStop, with two Documents that hold the same PDF: each ZIP goes to the _CONFLICT_ name made of
+    // its own name (IsConflictNameOf). committed: the first is on the system folder before the second is added, else
+    // the Commit that stops has both. sameName: they have the same name too, and are of different kinds.
+    private static void RunRootZipsOfOnePdf(string parent, string stage, bool committed, bool sameName)
+    {
+        MoveFixture fixture = NewMoveFixture(
+            parent,
+            "oc-2" + (committed ? "c" : "n") + (sameName ? "s" : "d") + stage.Length
+        );
+        using (fixture.Storage)
+        {
+            string first = DocumentPath("One"),
+                second = sameName
+                    ? "Organizations/GOV/GOV DTA Training/" + Path.GetFileName(first)
+                    : DocumentPath("Two"),
+                name = Path.GetFileName(second);
+            byte[] pdf = TaggedPdf("own Twin"),
+                takenFirst = AddSharedFile(fixture, first, "a file nobody here recorded"),
+                takenSecond = AddSharedFile(fixture, second, "another file nobody here recorded");
+            byte[] one = AddRootZip(fixture, Path.GetFileName(first), "own Twin", 7, "DoD Cyber Cert");
+            if (committed)
+            {
+                Publish(fixture);
+                ReopenOlderCommit(fixture);
+            }
+            // With the same name, the same ZIP too: then only the system folder tells the two records apart.
+            byte[] two = AddRootZip(
+                fixture,
+                name,
+                "own Twin",
+                sameName ? 7 : 8,
+                sameName ? "DTA Training" : "DoD Cyber Cert"
+            );
+            PortableStorage.FailAfterStageForTests = stage;
+            string stopped = CommitFailure(fixture);
+            Assert(stopped != null, "The Commit of two ZIPs of one PDF stops at " + stage + ".");
+            ReopenOlderCommit(fixture);
+            string[] opened = fixture.Artifacts.Select(item => (string)item["path"]).ToArray(),
+                places = { ConflictPath(first, pdf), ConflictPath(second, pdf) };
+            string failure = RefusalMessage(() => Publish(fixture));
+            Assert(
+                failure == null
+                    && ReadOnlyPaths(fixture).SequenceEqual(places)
+                    && File.ReadAllBytes(SharePath(fixture, places[0])).SequenceEqual(one)
+                    && File.ReadAllBytes(SharePath(fixture, places[1])).SequenceEqual(two)
+                    && File.ReadAllBytes(SharePath(fixture, first)).SequenceEqual(takenFirst)
+                    && File.ReadAllBytes(SharePath(fixture, second)).SequenceEqual(takenSecond)
+                    && !MoveLedgerMap(fixture.Storage, fixture.SystemId)
+                        .Values.Any(entry => Equals(entry["pending"], true)),
+                "A Commit that stopped with ZIPs of one PDF in the organization folder is finished ("
+                    + fixture.SystemId
+                    + "): "
+                    + failure
+                    + " | opened with "
+                    + String.Join(", ", opened)
+                    + " | published "
+                    + String.Join(", ", ReadOnlyPaths(fixture))
+            );
+        }
+    }
+
+    // A Commit stopped with a ZIP of the organization folder, and its record was removed since. The ZIP is not stored
+    // under the _CONFLICT_ name of another Document, whether it has that Document's first name or not: the Commit is
+    // refused.
+    private static void RunRootZipOfNoRecord(string parent)
+    {
+        foreach (string tag in new[] { "One", "Two" })
+        {
+            MoveFixture fixture = NewMoveFixture(parent, "oc-none" + tag[0]);
+            using (fixture.Storage)
+            {
+                string stored = DocumentPath("One"),
+                    conflict = ConflictPath(stored, TaggedPdf("own One"));
+                AddSharedFile(fixture, stored, "a file nobody here recorded");
+                byte[] one = AddRootZip(fixture, Path.GetFileName(stored), "own One", 7, "DoD Cyber Cert");
+                Publish(fixture);
+                ReopenOlderCommit(fixture);
+                string records = Json.Serialize(fixture.Artifacts),
+                    name = Path.GetFileName(DocumentPath(tag));
+                byte[] waiting = AddRootZip(fixture, name, "own waiting", 8, "DoD Cyber Cert");
+                PortableStorage.FailAfterStageForTests = "publication-prepared";
+                string stopped = CommitFailure(fixture);
+                Assert(stopped != null, "The Commit of the second ZIP stops.");
+                ReopenOlderCommit(fixture);
+                fixture.Artifacts.RemoveAt(1);
+                string failure = CommitFailure(fixture);
+                Assert(
+                    failure != null
+                        && failure.Contains("is not associated with a Document in the user records")
+                        && ReadOnlyPaths(fixture).SequenceEqual(new[] { conflict })
+                        && Json.Serialize(fixture.Artifacts) == records
+                        && File.ReadAllBytes(SharePath(fixture, conflict)).SequenceEqual(one)
+                        && Directory.GetFiles(Path.GetDirectoryName(SharePath(fixture, conflict))).Length == 2
+                        && File.ReadAllBytes(
+                                Path.Combine(
+                                    fixture.Storage.LocalWorkspacePath(fixture.SystemId),
+                                    "Organizations",
+                                    "GOV",
+                                    name
+                                )
+                            )
+                            .SequenceEqual(waiting),
+                    "A ZIP that no record names does not take the place of another Document ("
+                        + tag
+                        + "): "
+                        + failure
+                        + " | "
+                        + Json.Serialize(fixture.Artifacts)
+                );
+            }
+        }
+    }
+
+    // A _CONFLICT_ name is known by the name it was made of, also when it was shortened to fit its folder.
+    private static void RunConflictNames()
+    {
+        Func<string, object[], object> call = (method, values) =>
+            typeof(PortableStorage)
+                .GetMethod(method, BindingFlags.NonPublic | BindingFlags.Static)
+                .Invoke(null, values);
+        string stem = "Sample_" + new string('a', 60) + "_One_(GOV)_DoD_Cyber_Cert_02JAN2026",
+            name = stem + ".pdf.zip",
+            other = name.Replace("_One_", "_Two_");
+        foreach (string suffix in new[] { "_CONFLICT_8D927246", "_CONFLICT_" + new string('A', 64) + "_2" })
+            foreach (int length in new[] { 0, 110, 120 })
+            {
+                string candidate = stem + suffix + ".pdf.zip";
+                if (length > 0)
+                    candidate = (string)call("ShortenFilename", new object[] { candidate, ".pdf.zip", length });
+                Assert(
+                    Equals(call("IsConflictNameOf", new object[] { candidate, name }), true)
+                        && Equals(call("IsConflictNameOf", new object[] { candidate, other }), false),
+                    candidate + " is known as the name made of " + name + " only."
+                );
+            }
     }
 
     private static string EvidencePdfOf(string path)

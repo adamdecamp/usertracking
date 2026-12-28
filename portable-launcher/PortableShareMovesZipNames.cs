@@ -76,35 +76,53 @@ internal sealed partial class PortableStorage
     // Where Commit puts source, a ZIP that waits as relative. One in the organization folder itself is found by the
     // name its record gives (CanonicalPublicationRelative). When another file has that name on the system folder,
     // Commit gives the ZIP a _CONFLICT_ name (PreparePublicationDestination), and the records have it before the ZIP
-    // leaves the local copy. If that Commit stops, the ZIP still waits under its first name, which no record gives any
-    // more once the system was opened: it then goes to the _CONFLICT_ name of the one record that is its own
-    // (NamesConflictOf).
+    // leaves the local copy. If that Commit stops, the ZIP still waits under its first name, which no record of it
+    // gives any more once the system was opened: it then goes to the _CONFLICT_ name of its own record. Other Documents
+    // of the organization can hold the same PDF under such a name (NamesConflictOf), so a record with the _CONFLICT_
+    // name made of this ZIP's name comes first, then one with the ZIP's hash, then one whose file is not on the system
+    // folder yet. Records that are still alike all have their file there, with this PDF, or the ZIP has no place.
     private static string CommitPlaceOfWaitingZip(
         Dictionary<string, object> database,
         string relative,
         string source,
+        string sharedRoot,
         PublicationHashCache hashCache
     )
     {
-        string[] parts = relative.Split('/'),
-            places =
-                parts.Length != 3 || HasFreeZipName(relative) || ArtifactsAt(database, relative).Any()
-                    ? new string[0]
-                    : ObjectArray(database["users"])
-                        .Select(ObjectDictionary)
-                        .Where(user => SamePath(MapField(user, "organization"), parts[1]))
-                        .SelectMany(user => ObjectArray(user["artifacts"]).Select(ObjectDictionary))
-                        .Where(artifact => NamesConflictOf(artifact, parts[1], source, hashCache))
-                        .Select(artifact => MapField(artifact, "path").Replace('\\', '/'))
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .ToArray();
-        return places.Length == 1
-            ? places[0]
-            : CanonicalPublicationRelative(
-                database,
-                relative,
-                Path.GetFileName(HasFreeZipName(relative) ? relative : source)
-            );
+        string[] parts = relative.Split('/');
+        bool free = HasFreeZipName(relative);
+        string name = Path.GetFileName(free ? relative : source);
+        if (parts.Length == 3 && !free && !ArtifactsAt(database, relative).Any())
+        {
+            Func<Dictionary<string, object>, string> place = artifact =>
+                MapField(artifact, "path").Replace('\\', '/');
+            IGrouping<int, string> best = ObjectArray(database["users"])
+                .Select(ObjectDictionary)
+                .Where(user => SamePath(MapField(user, "organization"), parts[1]))
+                .SelectMany(user => ObjectArray(user["artifacts"]).Select(ObjectDictionary))
+                .Where(artifact => NamesConflictOf(artifact, parts[1], source, hashCache))
+                .GroupBy(
+                    artifact =>
+                        (IsConflictNameOf(Path.GetFileName(place(artifact)), name) ? 0 : 4)
+                        + (SamePath(MapField(artifact, "sha256"), hashCache.Container(source)) ? 0 : 2)
+                        + (File.Exists(RecordedPathUnder(sharedRoot, place(artifact))) ? 1 : 0),
+                    place
+                )
+                .OrderBy(group => group.Key)
+                .FirstOrDefault();
+            if (best != null && (best.Key % 2 == 1 || best.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1))
+                return best.First();
+        }
+        return CanonicalPublicationRelative(database, relative, name);
+    }
+
+    // True when candidate is the _CONFLICT_ name that Commit makes of name, or that name shortened (ShortenFilename).
+    private static bool IsConflictNameOf(string candidate, string name)
+    {
+        string extension = ArchiveExtension(name),
+            stem = candidate.Substring(0, candidate.Length - ArchiveExtension(candidate).Length),
+            whole = name.Substring(0, name.Length - extension.Length) + ConflictSuffix.Match(stem).Value + extension;
+        return SamePath(candidate, whole) || SamePath(candidate, ShortenFilename(whole, extension, candidate.Length));
     }
 
     // True when the record has a _CONFLICT_ name in a document-type folder of the organization, and is that of the ZIP

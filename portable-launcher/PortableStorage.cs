@@ -1970,7 +1970,7 @@ internal sealed partial class PortableStorage : IDisposable
                     throw new InvalidDataException(
                         "A locally prepared evidence file changed before Commit. The local changes were preserved."
                     );
-                relative = CommitPlaceOfWaitingZip(requestedDatabase, relative, source, hashCache);
+                relative = CommitPlaceOfWaitingZip(requestedDatabase, relative, source, sharedRoot, hashCache);
                 // A name that the ledger holds is another Document's.
                 if (IsLedgerOccupied(localEvidence, relative))
                     relative = originalRelative;
