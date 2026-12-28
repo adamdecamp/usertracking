@@ -234,16 +234,4 @@ internal sealed partial class PortableStorage
         FailAfterStageForTests = null;
         throw new IOException("Injected failure at " + stage + ".");
     }
-
-    // True when candidate is name with _N before its extension, in the same folder (ReserveArchiveName's free name).
-    private static bool IsGivenUpName(string name, string candidate)
-    {
-        string extension = name.EndsWith(".pdf.zip", StringComparison.OrdinalIgnoreCase) ? ".pdf.zip" : ".zip",
-            stem = name.Substring(0, name.Length - extension.Length) + "_";
-        return candidate != null
-            && candidate.Length > stem.Length + extension.Length
-            && candidate.StartsWith(stem, StringComparison.OrdinalIgnoreCase)
-            && candidate.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
-            && candidate.Substring(stem.Length, candidate.Length - stem.Length - extension.Length).All(char.IsDigit);
-    }
 }
