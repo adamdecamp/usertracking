@@ -975,8 +975,9 @@ export default function Guide() {
           <li>New SAARs create users before supporting evidence is matched.</li>
           <li>
             Correctly named supporting evidence for a person with no user record proposes a new user with the SAAR and
-            Official Email marked Missing. An older document counts too; one that has expired shows as Overdue. Clear{' '}
-            <b>Include New User</b> for anyone you do not want to add.
+            Official Email marked Missing. An older document counts too; one that has expired shows as Overdue. DTA
+            Training stays Missing until you enter its completion date. Clear the check box for anyone you do not want
+            to add; the next Full Rescan lists them again while their files are in the active folders.
           </li>
           <li>
             When a discovered identity resembles an existing user, Sync shows possible matches based on reversed names,
@@ -986,7 +987,10 @@ export default function Guide() {
             The operator must select the correct existing user record or explicitly confirm a new user. R.A.P.T.O.R.
             never merges a possible match automatically.
           </li>
-          <li>Each confirmed evidence match displays the destination user record before changes are applied.</li>
+          <li>
+            Each confirmed evidence match displays the destination user record before changes are applied. A matched
+            document never replaces a newer one of the same type on that record.
+          </li>
           <li>
             A SAAR matched to an In Progress user starts unchecked, because the user&apos;s SAAR belongs to the open
             SAAR request. Check it only for the completed SAAR, then choose <b>Close Out</b> in SAAR Requests. The

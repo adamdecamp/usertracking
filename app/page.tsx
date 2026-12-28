@@ -99,7 +99,7 @@ import {
   organizationFromFolderPath,
   validOrganizationFolderName
 } from './document-renamer-utils';
-import {identityOrganizationKey} from './application/user-identity-duplicate';
+import {deletedUserScopes, identityOrganizationKey} from './application/user-identity-duplicate';
 import {errorAuditAction, errorDetail, oneLineText as oneLine} from './error-utils';
 import {changeDescription} from './domain/change-description';
 import {
@@ -245,7 +245,6 @@ import {
   requiresSaarFormClassification,
   saarAccountMetadata,
   saarAccountMetadataUpdate,
-  newUserSupportingEvidenceEligible,
   shouldDisableUserFromSaarState,
   type ReconciliationIssue
 } from './workflow-utils';
@@ -4971,7 +4970,8 @@ export default function Home() {
         if (group) group.push(item);
         else saarGroups.set(key, [item]);
       }
-      const newUsers: SyncNewUser[] = [];
+      const newUsers: SyncNewUser[] = [],
+        notProposedScopes = deletedUserScopes(sourceSystem);
       updateProcessing('Validating New-User SAARs', 0, saarGroups.size, undefined, 'SAARs');
       let groupIndex = 0;
       for (const [key, saarFiles] of saarGroups) {
@@ -5003,6 +5003,7 @@ export default function Home() {
               'Multiple new-user SAAR files contain conflicting organizations, roles, or privileged types. No user record was proposed.',
             files: saarFiles.map(item => item.filename)
           });
+          notProposedScopes.add(key);
           continue;
         }
         const selected = newestMatch(saarFiles, 'SAAR', item => item.filename);
@@ -5040,6 +5041,7 @@ export default function Home() {
               )
             ]
           });
+          notProposedScopes.add(key);
           continue;
         }
         const formAffiliations = normalizeAffiliatedOrganizations([emailResult.organization ?? '']).filter(
@@ -5152,17 +5154,19 @@ export default function Home() {
         supportingGroups = new Map<
           string,
           {identity: {last: string; first: string}; organization: string; items: ScannedEvidence[]}[]
-        >(),
-        scanDate = new Date();
+        >();
       for (const item of activeEvidence) {
-        if (!newUserSupportingEvidenceEligible(item.filename, scanDate, complianceTimeZoneFor(sourceSystem.id)))
-          continue;
         const identity = identityFromFilename(item.filename),
           kind = artifactKinds.find(candidate => candidate !== 'SAAR' && filenameMatchesKind(item.filename, candidate));
         if (!identity || !kind) continue;
         const organization = organizationFromFolderPath(item.path, h.name, identity),
           key = identityOrganizationKey(identity.last, identity.first, organization);
-        if (existingIdentityScopes.has(key) || proposedNewUserScopes.has(key) || collisionIdentityScopes.has(key))
+        if (
+          existingIdentityScopes.has(key) ||
+          proposedNewUserScopes.has(key) ||
+          collisionIdentityScopes.has(key) ||
+          notProposedScopes.has(key)
+        )
           continue;
         const groups = supportingGroups.get(key) ?? [],
           matching = groups.find(group => group.organization.toUpperCase() === organization.toUpperCase());
@@ -5684,6 +5688,7 @@ export default function Home() {
       const matchedResult = await applyConfirmedUserMatches({
           items: matchedDiscoveries,
           users: pendingSync.users,
+          approved: [...byUser.values()].flat(),
           emailAccepted: validEmail,
           relabel: (previous, next) => relabelUserArtifacts(pendingSync.handle, previous, next),
           onProgress: (item, target) => {

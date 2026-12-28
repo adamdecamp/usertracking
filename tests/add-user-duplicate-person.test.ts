@@ -50,6 +50,9 @@ test('Add User checks the person before any evidence is stored, and Sync uses th
   assert.ok(check > 0, 'the duplicate person check is present');
   assert.ok(check < addUser.indexOf('storeEvidenceArtifact(root,'), 'it runs before any evidence is stored');
   const page = readPageSource();
-  assert.match(page, /import \{identityOrganizationKey\} from '\.\/application\/user-identity-duplicate';/);
+  assert.match(
+    page,
+    /import \{deletedUserScopes,identityOrganizationKey\} from '\.\/application\/user-identity-duplicate';/
+  );
   assert.doesNotMatch(page, /function identityOrganizationKey\(/);
 });

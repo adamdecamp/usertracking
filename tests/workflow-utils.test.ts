@@ -24,7 +24,6 @@ import {
   requiresSaarFormClassification,
   saarAccountMetadata,
   saarAccountMetadataChanged,
-  newUserSupportingEvidenceEligible,
   shouldDisableUserFromSaarState,
   type NotificationHistoryChange,
   type SyncProvenanceUser
@@ -653,45 +652,6 @@ test('normalizes and detects account metadata from a privileged SAAR', () => {
       true
     );
   }
-});
-
-test('permits SAAR-missing user discovery from supporting evidence of this year or an earlier one', () => {
-  const scanDate = new Date('2026-10-07T18:00:00.000Z');
-  assert.equal(
-    newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_Privileged_User_Training_Cert_06OCT2026.pdf.zip', scanDate),
-    true
-  );
-  assert.equal(newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_8140_Cert_Memo_31DEC2025.pdf', scanDate), true);
-  assert.equal(newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_8140_Cert_Memo_01JAN2027.pdf', scanDate), false);
-  assert.equal(newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_GEN_SAAR_06OCT2026.pdf', scanDate), false);
-  assert.equal(newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_User_Agreement_2026.pdf', scanDate), false);
-});
-
-test('judges a later year by the system’s calendar, not UTC, around New Year', () => {
-  const newYearsEveInDenver = new Date('2027-01-01T03:00:00.000Z'),
-    newYearsDayInTokyo = new Date('2026-12-31T20:00:00.000Z');
-  assert.equal(
-    newUserSupportingEvidenceEligible(
-      'Brown_Jacob_(LM)_DTA_Training_01JAN2027.pdf',
-      newYearsEveInDenver,
-      'America/Denver'
-    ),
-    false,
-    'it is still 2026 in Denver'
-  );
-  assert.equal(
-    newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_DTA_Training_01JAN2027.pdf', newYearsEveInDenver, 'UTC'),
-    true
-  );
-  assert.equal(
-    newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_DTA_Training_01JAN2027.pdf', newYearsDayInTokyo, 'Asia/Tokyo'),
-    true,
-    'it is already 2027 in Tokyo'
-  );
-  assert.equal(
-    newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_DTA_Training_01JAN2027.pdf', newYearsDayInTokyo, 'UTC'),
-    false
-  );
 });
 
 test('scopes supporting evidence for a new SAAR user to the same organization', () => {

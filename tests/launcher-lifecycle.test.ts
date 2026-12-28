@@ -258,9 +258,10 @@ test('evidence that fails canonical folder routing cannot enter database matchin
 
 test('supporting evidence can propose a missing-SAAR user in either Sync mode', () => {
   const sync = page.slice(page.indexOf('async function syncMapped'), page.indexOf('async function sync(forceFull'));
+  // No date limit: the filename gate that activeEvidence passed already needs a date that is not in the future.
   assert.match(
     sync,
-    /newUserSupportingEvidenceEligible\(item\.filename,scanDate,complianceTimeZoneFor\(sourceSystem\.id\)\)/
+    /for\(const item of activeEvidence\)\{const identity=identityFromFilename\(item\.filename\),kind=artifactKinds\.find/
   );
   assert.doesNotMatch(sync, /if\(legacyImport\)\{for\(const item of activeEvidence\)/);
 });

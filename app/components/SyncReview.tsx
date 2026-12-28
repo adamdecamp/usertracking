@@ -363,8 +363,8 @@ export function SyncReview({
       <details className="hint sync-rules">
         <summary>How Sync Checked These Files</summary>Sync checked loose files at the top level of each organization it
         covered, plus the active document-type folders and REWORK files. It accepts only readable PDFs and ZIPs that
-        hold exactly one readable PDF. A supporting document from this year or earlier can propose a new user, with SAAR
-        and Official Email marked Missing.{' '}
+        hold exactly one readable PDF. A supporting document of any past date can propose a new user, with SAAR and
+        Official Email marked Missing.{' '}
         {legacyMode
           ? 'Legacy Import also accepted looser filenames, read SAAR fields from the PDF when a filename fell short, and rechecked every REWORK file.'
           : pending.fullRescan
@@ -1086,9 +1086,9 @@ export function SyncReview({
         <>
           <h3>Unmatched Supporting Documents</h3>
           <p className="hint">
-            These files match no user record and could not propose a new user. Either the date in the filename is in a
-            later year, or another file for the same person has a filename conflict to settle first. Correct the date or
-            settle the conflict, then run Sync again.
+            These files match no user record, and Sync did not propose a new user for one of these reasons: a file for
+            the same person is in File Collisions, the person&apos;s SAAR is in Identity Conflicts, or the person was
+            deleted and Commit has not archived the files yet. Settle the item or Commit, then run Sync again.
           </p>
           <div className="unmatched-list">
             {unmatchedIssuePage.items.map((filename, index) => {
@@ -1097,7 +1097,7 @@ export function SyncReview({
                 <small key={`${filename}:${issuePage}:${index}`}>
                   {filename}
                   {identity
-                    ? ` · No Single User Record Matches Last Name: ${identity.last}; First Name: ${identity.first}`
+                    ? ` · No User Record for Last Name: ${identity.last}; First Name: ${identity.first}`
                     : ' · Last_First Identity Could Not Be Read'}
                 </small>
               );

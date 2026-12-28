@@ -1,8 +1,8 @@
 import type {Artifact, ChangeRecord, UserRecord} from '../domain/tracker-models';
 import type {SyncCandidate, SyncNewUser} from '../tracker-workflow-types';
-import {canonicalArtifactKind} from '../filename-utils';
-import {normalizeAffiliatedOrganizations} from '../affiliated-organization-utils';
-import {statusFor} from '../user-status-utils';
+import {canonicalArtifactKind, parseDate} from '../filename-utils.ts';
+import {normalizeAffiliatedOrganizations} from '../affiliated-organization-utils.ts';
+import {statusFor} from '../user-status-utils.ts';
 
 export type RelabeledArtifactMove = {before: Artifact; after: Artifact};
 export type RelabeledArtifactIssue = {artifact: Artifact; reason: string};
@@ -65,15 +65,25 @@ export function successfulMatchedProfileCount(candidates: SyncCandidate[], verif
   ).size;
 }
 
+const documentTime = (filename: string) => parseDate(filename)?.getTime() ?? -Infinity;
+
+/**
+ * Renames each matched person's files to the chosen user and returns them as document updates. A file is recorded only
+ * when it is newer than the document of its type that the user has, that `approved` is about to record, or that another
+ * match brought. An older one keeps its new name, and Clean Up offers it as superseded.
+ */
 export async function applyConfirmedUserMatches({
   items,
   users,
+  approved,
   relabel,
   emailAccepted,
   onProgress
 }: {
   items: SyncNewUser[];
   users: UserRecord[];
+  /** The document updates approved in the same review. */
+  approved: readonly SyncCandidate[];
   relabel: (
     previous: UserRecord,
     next: UserRecord
@@ -107,7 +117,16 @@ export async function applyConfirmedUserMatches({
           ...target,
           artifacts: [...target.artifacts.filter(artifact => canonicalArtifactKind(artifact.kind) !== kind), move.after]
         },
-        isSaar = kind === 'SAAR';
+        isSaar = kind === 'SAAR',
+        sameDocument = (candidate: SyncCandidate) => candidate.userId === target.id && candidate.kind === kind,
+        rivals = [
+          ...target.artifacts.filter(artifact => canonicalArtifactKind(artifact.kind) === kind),
+          ...approved.filter(sameDocument),
+          ...candidates.filter(sameDocument)
+        ];
+      if (rivals.some(rival => documentTime(rival.filename) >= documentTime(move.after.filename))) continue;
+      const replaced = candidates.findIndex(sameDocument);
+      if (replaced >= 0) candidates.splice(replaced, 1);
       candidates.push({
         id: `identity-match:${item.id}:${kind}`,
         userId: target.id,
