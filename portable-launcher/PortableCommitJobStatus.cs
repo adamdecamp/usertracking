@@ -138,6 +138,10 @@ internal sealed partial class CommitJobRunner
             )
                 if (value.ContainsKey(key) && (value[key] is string || value[key] is bool || value[key] is int))
                     picked[key] = value[key];
+            // How many file moves wait for the open Sync review (ShareMoveResult), under the name the page uses.
+            var moves = value.ContainsKey("moves") ? value["moves"] as Dictionary<string, object> : null;
+            if (moves != null && moves.ContainsKey("held") && moves["held"] is int)
+                picked["heldMoves"] = moves["held"];
             return picked;
         }
         catch

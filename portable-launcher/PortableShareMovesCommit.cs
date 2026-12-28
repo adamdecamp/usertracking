@@ -5,10 +5,11 @@ using System.IO;
 using System.Linq;
 
 // Commit applies the move ledger (PortableShareMoves.cs) inside PublishWorkspace, for the foreground Commit and the
-// background job alike. This file plans the moves: the records check, then what the system folder holds, which
-// decides how each move is done or whether it is left for review. PortableShareMovesStage.cs writes the moves-staging
-// journal, copies each file to its new name before the records file is written, and turns a move that cannot be done
-// back to its old name. PortableShareMovesRetire.cs removes the old copies after the records file and finishes the map.
+// background job alike. This file plans the moves: the records check (PortableShareMovesPlanRules.cs), then what the
+// system folder holds, which decides how each move is done or whether it is left for review.
+// PortableShareMovesStage.cs writes the moves-staging journal, copies each file to its new name before the records file
+// is written, and turns a move that cannot be done back to its old name. PortableShareMovesRetire.cs removes the old
+// copies after the records file and finishes the map.
 internal sealed partial class PortableStorage
 {
     private sealed class ShareMoveItem
@@ -45,6 +46,12 @@ internal sealed partial class PortableStorage
     {
         public readonly List<ShareMoveItem> Moves = new List<ShareMoveItem>();
         public readonly List<ShareMoveItem> Reviews = new List<ShareMoveItem>();
+
+        // The entries of the moves that this Commit leaves waiting (PortableShareMovesPlanRules.cs).
+        public readonly List<Dictionary<string, object>> Left = new List<Dictionary<string, object>>();
+
+        // How many of them the open Sync review holds.
+        public int Held;
         public readonly List<Dictionary<string, object>> Orphans = new List<Dictionary<string, object>>();
         public readonly List<ShareMoveAuditLine> AuditLines = new List<ShareMoveAuditLine>();
 
@@ -69,11 +76,12 @@ internal sealed partial class PortableStorage
         public int Retired;
         public int OldCopies;
 
-        // key: what the line describes (ShareMoveAuditLine.Key, PortableShareMovesAudit.cs).
-        public void Audit(string key, string line)
+        // key: what the line describes (ShareMoveAuditLine.Key, PortableShareMovesAudit.cs). moveId: the move whose
+        // outcome it is, else null.
+        public void Audit(string key, string line, string moveId = null)
         {
             AuditLines.RemoveAll(item => item.Key == key);
-            AuditLines.Add(NewShareMoveAuditLine(key, line));
+            AuditLines.Add(NewShareMoveAuditLine(key, line, moveId));
         }
     }
 
@@ -198,6 +206,8 @@ internal sealed partial class PortableStorage
         if (entries.Count > 0)
             RecoverTransactions(sharedRoot);
         HashSet<string> named = RecordPaths(database);
+        Func<Dictionary<string, object>, bool> held = LiveHolds(systemId),
+            waits = baseCurrent ? held : entry => entry.ContainsKey(ShareMoveHeldField);
         foreach (Dictionary<string, object> entry in entries)
         {
             var item = new ShareMoveItem
@@ -209,36 +219,9 @@ internal sealed partial class PortableStorage
                 Action = MapField(entry, "shareMoveAction"),
                 Expected = MapField(entry, "shareMoveSha256"),
             };
-            // 3a. The records about to be published are the truth; the ledger never moves a file they name at P.
-            // A request built before the queue (or before an archive took a free _N) may name an old name of this
-            // Document; only this Document's own artifacts follow (PointRecordsAtMove).
-            bool sourceNamed = named.Contains(item.Source),
-                destinationNamed = named.Contains(item.Destination);
-            HashSet<string> identity = ShareMoveIdentity(entry, plan.Committed, item.Source);
-            destinationNamed |= PointRecordsAtMove(records, plan.Committed, database, entry, named, renamed);
-            // A move that a stopped Commit did after it wrote its records (DoneEarlier) has its file at Q, and P may be
-            // gone: a record at P does not cancel it or turn it back. This Document's records follow the file to Q;
-            // a record of another Document or of another file at P stays, and P is then left in place for it.
-            if (sourceNamed && IsMoveIn(plan.DoneEarlier, entry))
-            {
-                item.Followed = FollowMoveOfStoppedCommit(sharedRoot, database, item, renamed, identity);
-                destinationNamed |= item.Followed;
-                sourceNamed = false;
-                named = RecordPaths(database);
-            }
-            if (sourceNamed && !destinationNamed)
-            {
-                RevertLedgerEntry(records, entry, null, null);
-                plan.MapChanged = true;
-                plan.Audit("move:" + item.Source, "COMMIT FILE MOVE CANCELLED: records still name " + item.Source);
+            // 3a. What the records name (PortableShareMovesPlanRules.cs).
+            if (!IsMoveOfRecords(plan, item, sharedRoot, records, database, renamed, waits, ref named))
                 continue;
-            }
-            if (sourceNamed)
-                item.Reason = "records still name the old path";
-            else if (!destinationNamed && MapFlag(entry, "shareMoveRecordsNamedSource"))
-                item.Reason = ShareMoveUnnamedReason;
-            else if (!destinationNamed && !AppliesWithoutRecord(entry))
-                item.Reason = ShareMoveNeverNamedReason;
             List<Dictionary<string, object>> earlier = previous
                 .Where(move => MapField(move, "moveId") == item.MoveId)
                 .ToList();
@@ -278,6 +261,7 @@ internal sealed partial class PortableStorage
                 }
             (item.Reason == null ? plan.Moves : plan.Reviews).Add(item);
         }
+        plan.Held = plan.Left.Count(held);
         var current = new HashSet<string>(plan.Moves.Select(item => ShareMoveMarker(item.MoveId, item.Destination)));
         foreach (Dictionary<string, object> move in previous)
         {
@@ -429,5 +413,23 @@ internal sealed partial class PortableStorage
         item.Sha256 = MapField(written, "sha256");
         item.Changed = taken ? "another file has that name now" : "no file has that name now";
         return true;
+    }
+
+    // The result's counts of what this Commit did. Null when it had no file moves or old copies to handle.
+    private static Dictionary<string, object> ShareMoveResult(ShareMovePlan plan)
+    {
+        if (!plan.Active && plan.Retired == 0 && plan.OldCopies == 0)
+            return null;
+        int retirePending = plan.Moves.Count(item => item.RetireFailed);
+        return new Dictionary<string, object>
+        {
+            { "applied", plan.Moves.Count(item => item.Changed == null) },
+            { "healed", plan.Moves.Count(item => item.Uploaded) },
+            { "reviewed", plan.Reviews.Count },
+            { "held", plan.Held },
+            { "retired", plan.Retired },
+            { "retirePending", retirePending },
+            { "oldCopies", plan.OldCopies + retirePending },
+        };
     }
 }

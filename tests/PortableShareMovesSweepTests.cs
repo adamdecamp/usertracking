@@ -25,7 +25,8 @@ using System.Text.RegularExpressions;
 // archive-unarchive and unarchive-relabel unarchive the archived file (PortableShareMovesSweepUnarchiveTests.cs);
 // rework-pdf, rework-chain, rework-unsaved, rework-fixed, rework-same, rework-same-back, rework-zip-waiting,
 // rework-zip-relabel, rework-zip-fixed and rework-zip-back are reworks (PortableShareMovesSweepReworkTests.cs); all made
-// through the launcher's routes). All names and files are synthetic.
+// through the launcher's routes. held-organize, held-rename and held-with-receipt are moves of a Full Rescan run whose
+// review is open (PortableShareMovesSweepHeldTests.cs)). All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private const string SweepStop = "Sweep stop";
@@ -577,7 +578,7 @@ internal static partial class PortableStorageTests
             SweepQueue(run, document);
             if (scenario.TooLong)
                 SweepTooLong(run, document);
-            if (document.Recorded)
+            if (document.Recorded && !(document == run.Main && SweepHeldKinds.Contains(item.Kind)))
                 PointArtifact(SweepArtifact(run.Page, name), document.Middle ?? document.Target);
         }
         string source = SharePath(fixture, run.Main.Source);
@@ -649,6 +650,11 @@ internal static partial class PortableStorageTests
         if (SweepReworks.Contains(kind))
         {
             SweepRework(run, document);
+            return;
+        }
+        if (SweepHeldKinds.Contains(kind))
+        {
+            SweepHeld(run, document);
             return;
         }
         if (SweepRecordedRelabels.Contains(kind) && kind != "relabel")
@@ -1222,6 +1228,11 @@ internal static partial class PortableStorageTests
         string style = run.Case.Style;
         run.Where = "resume";
         SweepKeepsMoveDoneElsewhere(run);
+        if (SweepHeldKinds.Contains(run.Case.Kind))
+        {
+            SweepHeldResume(run);
+            return;
+        }
         if (SweepAgainStyles.Contains(style))
         {
             SweepAgain(run);
@@ -1593,7 +1604,7 @@ internal static partial class PortableStorageTests
                     Style = style,
                     Other = other,
                 };
-            foreach (string style in SweepStyles)
+            foreach (string style in SweepHeldKinds.Contains(kind) ? SweepHeldStyles : SweepStyles)
                 if (
                     !(kill && style == "same")
                     && (scenario.Reviews || (style != "dismiss" && style != "retry"))
@@ -1608,7 +1619,10 @@ internal static partial class PortableStorageTests
             if (scenario.Others)
                 foreach (string other in scenario.Taken ? new[] { "take" } : SweepOthers)
                 foreach (string style in scenario.Taken ? new[] { "retry" } : new[] { "same", "reopen" })
-                    if (!SweepNeedsReconciling(scenario, kind, style, other))
+                    if (
+                        !SweepNeedsReconciling(scenario, kind, style, other)
+                        && !SweepHeldNeedsReconciling(scenario, kind, stop, kill, other)
+                    )
                         yield return item(style, other);
         }
     }
@@ -1687,6 +1701,7 @@ internal static partial class PortableStorageTests
                 )
                 .Concat(scenario.Main != "Released" ? SweepRecordedUnarchives : new string[0])
                 .Concat(SweepReworkKinds(scenario))
+                .Concat(SweepHeldKindsOf(scenario))
                 .Select(kind => new KeyValuePair<SweepScenario, string>(scenario, kind))
         );
     }
@@ -1747,6 +1762,7 @@ internal static partial class PortableStorageTests
                 .Concat(SweepShippedOrganizes)
                 .Concat(SweepShippedUnarchives)
                 .Concat(SweepShippedReworks)
+                .Concat(SweepShippedHeld)
         )
             yield return new KeyValuePair<SweepScenario, string>(
                 SweepScenarios.Single(scenario => scenario.Name == pair[0]),
@@ -1765,7 +1781,9 @@ internal static partial class PortableStorageTests
                 "stop " + item.Stop,
                 "scenario " + item.Scenario.Name,
                 "kind " + item.Kind + (item.Scenario.Main == "Released" ? " released" : ""),
-                (item.Kill ? "kill " : "throw ") + item.Style,
+                !SweepHeldKinds.Contains(item.Kind) ? (item.Kill ? "kill " : "throw ") + item.Style
+                : SweepStyles.Contains(item.Style) ? ""
+                : "held " + item.Style,
                 "other " + item.Other + " " + item.Style,
                 // Stopped with the review in the map: the request sent again still names the path that is too long.
                 item.Scenario.TooLong

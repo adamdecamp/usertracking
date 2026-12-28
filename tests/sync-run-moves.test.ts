@@ -1,0 +1,274 @@
+import {readSource} from './support/read-source.ts';
+import {defined} from './support/defined.ts';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  heldMovesNote,
+  queuedMoveGoneMessage,
+  queuedMovesStand,
+  recordedQueuedPaths,
+  syncReviewNotCleared,
+  syncReviewNotClearedMessage,
+  withoutStaleSyncReview
+} from '../app/application/sync-run-moves.ts';
+import {decodeSavedSyncReview, type SavedLastResults, type SavedSyncReview} from '../app/application/last-results.ts';
+import {CommitInProgressError, PortableStorageBusyError, SessionLeaseLostError} from '../app/portable-request-utils.ts';
+import {decodePublishResponse} from '../app/infrastructure/portable-contracts.ts';
+import type {UserRecord} from '../app/domain/tracker-models.ts';
+import type {CollisionCandidate, SyncCandidate, SyncNewUser} from '../app/tracker-workflow-types.ts';
+
+// Held moves of a Full Rescan run (local-first PR 9d): the page's part. The launcher's is tested in
+// tests/PortableSyncRunTests.cs. All names are synthetic.
+const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8');
+const folder = 'Organizations/ORG/ORG DTA Training/';
+const user = (id: string, path?: string) =>
+  ({id, systemId: 'sys-1', artifacts: path ? [{kind: 'SAAR', filename: 'a.pdf', path}] : []}) as unknown as UserRecord;
+const answered = (results: unknown[]) => {
+  const bodies: unknown[] = [];
+  return {
+    bodies,
+    request: async (action: string, init?: RequestInit) => {
+      assert.equal(action, 'evidence-batch');
+      const items: unknown = JSON.parse(String(init?.body));
+      assert.ok(Array.isArray(items));
+      bodies.push(items);
+      return new Response(JSON.stringify(results.splice(0, items.length)));
+    }
+  };
+};
+const confirmed = (value: boolean) => ({ok: true, result: {confirmed: value}});
+
+/** The source of one page function, up to the next one named. */
+const section = (from: string, to: string) => {
+  const start = page.indexOf(from),
+    end = page.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `${from} … ${to}`);
+  return page.slice(start, end);
+};
+
+test('Apply asks only about queued paths that it is about to record, whatever their case or slashes', () => {
+  const candidate = (id: string, path: string) => ({id, path}) as unknown as SyncCandidate,
+    collision = (id: string, incoming: string, existing: string) =>
+      ({id, incoming: {path: incoming}, existing: {path: existing}}) as unknown as CollisionCandidate,
+    review = {
+      queuedMoves: ['recorded', 'approved', 'declined', 'added', 'decided', 'undecided'].map(
+        name => `${folder}${name}.pdf`
+      ),
+      users: [user('u1', `Organizations\\ORG\\ORG DTA Training\\RECORDED.pdf`), user('u2')],
+      candidates: [candidate('c1', `${folder}approved.pdf`), candidate('c2', `${folder}declined.pdf`)],
+      collisionCandidates: [
+        collision('x1', `${folder}decided.pdf`, `${folder}other.pdf`),
+        collision('x2', `${folder}undecided.pdf`, `${folder}other.pdf`)
+      ]
+    },
+    added = [{id: 'n1', record: user('u3', `${folder}added.pdf`)}] as unknown as SyncNewUser[];
+  assert.deepEqual(
+    recordedQueuedPaths(review, new Set(['c1']), added, new Map([['x1', 'incoming']])),
+    ['recorded', 'approved', 'added', 'decided'].map(name => `${folder}${name}.pdf`)
+  );
+  assert.deepEqual(
+    recordedQueuedPaths({...review, queuedMoves: undefined}, new Set(['c1']), added, new Map()),
+    [],
+    'a review with no queued move asks nothing'
+  );
+});
+
+test('Apply refuses when a queued path has nothing behind it, and stops when one cannot be checked', async () => {
+  const none = answered([]);
+  assert.equal(await queuedMovesStand(none.request, []), true);
+  assert.deepEqual(none.bodies, [], 'no request without a queued path');
+  assert.equal(await queuedMovesStand(undefined, ['a']), true, 'a browser folder has no waiting moves');
+  const paths = Array.from({length: 12}, (_, index) => `${folder}${index}.pdf`),
+    all = answered(paths.map(() => confirmed(true)));
+  assert.equal(await queuedMovesStand(all.request, paths), true);
+  assert.deepEqual(all.bodies, [
+    paths.slice(0, 10).map(path => ({action: 'confirm-move', path})),
+    paths.slice(10).map(path => ({action: 'confirm-move', path}))
+  ]);
+  assert.equal(await queuedMovesStand(answered([confirmed(true), confirmed(false)]).request, ['a', 'b']), false);
+  assert.equal(await queuedMovesStand(answered([{ok: true, result: {}}]).request, ['a']), false);
+  await assert.rejects(
+    queuedMovesStand(answered([{ok: false, error: 'The system folder could not be read.'}]).request, ['a']),
+    /could not be read/
+  );
+  assert.match(queuedMoveGoneMessage, /no longer waiting\. The review was discarded without changing anything\./);
+});
+
+test('Apply checks its queued paths before any action, and treats the review as stale when one is gone', () => {
+  const apply = section('async function applyVerifiedSync(', 'function resetFilters('),
+    check = apply.indexOf('await queuedMovesStand(outlookRequest(pendingSync.systemId),recorded)');
+  assert.ok(check > 0);
+  for (const action of ['applyConfirmedUserMatches(', 'resolveEvidenceCollision(', 'writeSystemManifest('])
+    assert.ok(apply.indexOf(action) > check, `${action} comes after the check`);
+  assert.match(
+    apply.slice(check),
+    /^await queuedMovesStand\(outlookRequest\(pendingSync\.systemId\),recorded\)\)\)\{dropSyncReview\(pendingSync\.systemId\);setModal\(null\);failProcessing\([^;]*;notify\(queuedMoveGoneMessage,'warning',staleSyncReviewTitle\);return;?\}/
+  );
+});
+
+test('every place that drops a Sync review clears its saved copy, which ends the hold on its moves', () => {
+  assert.match(
+    page,
+    /const dropSyncReview=\(systemId:string\)=>\{pendingSyncBySystem\.current\.delete\(systemId\);setPendingSync\(current=>\(?current\?\.systemId===systemId\?null:current\)?\);void rememberSyncReview\(systemId,null\);?\};/
+  );
+  const drops = {
+    'a stale review at Apply': section('async function applyVerifiedSync(', 'const matchedDiscoveries='),
+    'a user deleted with SAAR requests': section('async function saveSaarRequests(', 'async function auditSaarBatch('),
+    'a user deleted': section('async function deleteUserRecord(', 'async function openEvidenceLocation(')
+  };
+  for (const [name, source] of Object.entries(drops)) assert.match(source, /dropSyncReview\(/, name);
+  assert.match(
+    page,
+    /\);dropSyncReview\(previous\.systemId\);const notice=userInformationEditNotice\(/,
+    'a user edited'
+  );
+  // The other places are a finished Apply, a Sync and a change of the system folder, which clear it themselves.
+  const memoryOnly = [...page.matchAll(/pendingSyncBySystem\.current\.delete\(([^)]*)\)/g)].map(match =>
+    defined(match[1], 'the system id')
+  );
+  assert.deepEqual(memoryOnly, [
+    'systemId', // dropSyncReview
+    'replaced.id', // another system folder, after its clear
+    'systemId', // a Sync starts, after its clear
+    'sourceSystem.id', // a Sync with nothing to review, cleared when it started
+    'pendingSync.systemId' // Apply finished, after rememberSyncReview(…, null)
+  ]);
+});
+
+test('a Sync clears the saved review before its first request and does not start when that fails', () => {
+  const start = section('async function syncMapped(', 'await persistSyncJob(h,syncJob);');
+  assert.match(
+    start,
+    /const uncleared=await rememberSyncReview\(systemId,null\);if\(uncleared\)throw syncReviewNotCleared\(uncleared\.error\);const prior=/
+  );
+  assert.equal(syncReviewNotClearedMessage, 'The saved Sync review could not be cleared. Try again.');
+  assert.ok(!start.slice(0, start.indexOf('const uncleared')).includes('commitSyncRuns('));
+  const finish = section('const saving=rememberSyncReview(', "setModal('sync-review')");
+  assert.match(
+    finish,
+    /unsaved=forceFull&&\(await saving\);if\(unsaved\)await showOperationalError\(reviewNotSavedMessage/
+  );
+});
+
+test('a Sync whose clear failed keeps the error that says what to do', () => {
+  for (const cause of [
+    new SessionLeaseLostError('Another operator has Full Access.'),
+    new CommitInProgressError('Commit in progress.'),
+    new PortableStorageBusyError('The launcher is busy.')
+  ])
+    assert.equal(syncReviewNotCleared(cause), cause, 'a lost lease still blocks the session');
+  const cause = new Error('The file is locked.'),
+    other = syncReviewNotCleared(cause);
+  assert.equal(other.message, syncReviewNotClearedMessage);
+  assert.equal(other.cause, cause);
+});
+
+test('a change of the system folder ends the open review while the old folder and its lease are still held', () => {
+  const change = section('async function mapFolder(', 'async function scan(');
+  assert.match(
+    change,
+    /await confirmFolder\(\);if\(replaced\)\{(?:\/\/[^\n]*\n)?if\(!readOnly\)await rememberSyncReview\(replaced\.id,null\);pendingSyncBySystem\.current\.delete\(replaced\.id\);setPendingSync\(null\);?\}/
+  );
+  const clear = change.indexOf('await rememberSyncReview(replaced.id,null)');
+  for (const later of ['releaseLease(replacedRoot', 'releaseLease(leavingRoot', 'systemRoots().delete(replaced.id)'])
+    assert.ok(clear > 0 && change.indexOf(later) > clear, later);
+  assert.match(change, /pendingSyncBySystem\.current\.has\(leaving\.id\)\?\['Its open Sync review is discarded\./);
+});
+
+test('saves and clears of the review keep their order, and a clear that fails is reported', () => {
+  const remember = section('const rememberSyncReview=', 'const dropSyncReview=');
+  assert.match(remember, /return syncReviewWrites\(systemId,async\(\)=>\{/);
+  assert.match(remember, /\.catch\(\(error:unknown\)=>\{/);
+  assert.match(remember, /return\{error\};?\}\)/);
+  assert.match(
+    section('async function discardLastResult(', 'useEffect('),
+    /catch\(error\)\{await showOperationalError\('The saved results could not be discarded\.'/
+  );
+});
+
+const saved = {
+  sync: {savedAtUtc: '2026-12-20T10:00:00.000Z', review: {fullRescan: true}} as unknown as SavedSyncReview,
+  reconciliation: null
+} satisfies SavedLastResults;
+
+test('a saved review that no longer matches the records is cleared when the saved results are read', async () => {
+  const calls: string[] = [],
+    request = async (action: string, init?: RequestInit) => {
+      calls.push(`${init?.method} ${action}`);
+      return new Response('{}');
+    },
+    cleared = await withoutStaleSyncReview(request, saved);
+  assert.deepEqual(calls, ['DELETE last-results?kind=sync']);
+  assert.equal(cleared.saved.sync, null);
+  assert.match(cleared.notice, /^The saved Full Rescan Review from .* was discarded because records changed after/);
+  const kept = await withoutStaleSyncReview(async () => {
+    throw new Error('locked');
+  }, saved);
+  assert.deepEqual(kept, {saved, notice: ''}, 'one that cannot be cleared stays listed');
+  assert.deepEqual(await withoutStaleSyncReview(request, {sync: null, reconciliation: null}), {
+    saved: {sync: null, reconciliation: null},
+    notice: ''
+  });
+  assert.equal(calls.length, 1);
+  assert.match(
+    section('async function loadLastResults(', 'const rememberSyncReview='),
+    /if\(!syncCurrent&&accessModeCanWrite\(accessMode\)&&systems\.some\(item=>item\.id===systemId\)&&!syncInProgress\.current&&!pendingSyncBySystem\.current\.has\(systemId\)\)\(\{saved,notice:stale\}=await withoutStaleSyncReview\(request,saved\)\);/
+  );
+});
+
+test('a saved review keeps the queued paths and refuses a list that is not one', () => {
+  const lists = Object.fromEntries(
+      [
+        'syncRunIds',
+        'systems',
+        'users',
+        'evidence',
+        'externalSharedAdditions',
+        'candidates',
+        'archiveCandidates',
+        'zipCandidates',
+        'reworkCandidates',
+        'collisionCandidates',
+        'newUsers',
+        'disabledStatusUpdates',
+        'reactivationCandidates',
+        'unmatched',
+        'rejected',
+        'contentDuplicates',
+        'identityConflicts'
+      ].map(key => [key, []])
+    ),
+    wire = (queuedMoves?: unknown) => ({
+      version: 1,
+      kind: 'sync',
+      systemId: 'sys-1',
+      savedAtUtc: '2026-12-20T10:00:00.000Z',
+      savedBy: 'Synthetic Operator',
+      baseStateHash: 'a'.repeat(64),
+      review: {
+        ...lists,
+        systemId: 'sys-1',
+        fullRescan: true,
+        mode: 'full',
+        scanned: 1,
+        unchanged: 0,
+        validated: 1,
+        ignored: 0,
+        scanDurationMs: 1,
+        ...(queuedMoves === undefined ? {} : {queuedMoves})
+      }
+    });
+  assert.ok(decodeSavedSyncReview(wire(), 'sys-1', 'storage-1'), 'older reviews without the field still decode');
+  assert.deepEqual(decodeSavedSyncReview(wire(['a.pdf']), 'sys-1', 'storage-1')?.review.queuedMoves, ['a.pdf']);
+  for (const bad of ['a.pdf', [7], {}]) assert.equal(decodeSavedSyncReview(wire(bad), 'sys-1', 'storage-1'), null);
+});
+
+test('a Commit says how many moves wait for the open review', () => {
+  const response = {saved: '2026-12-20T10:00:00.000Z', moves: {applied: 1, held: 2}};
+  assert.equal(decodePublishResponse(response).heldMoves, 2);
+  assert.equal(decodePublishResponse({saved: response.saved}).heldMoves, undefined);
+  assert.equal(heldMovesNote(2), ' 2 file moves wait for the open Sync review.');
+  assert.equal(heldMovesNote(1), ' 1 file move waits for the open Sync review.');
+  assert.equal(heldMovesNote(0) + heldMovesNote(), '');
+  assert.equal(page.split('${heldNote}').length, 3);
+});

@@ -382,6 +382,16 @@ import {
   savedSyncReview,
   type LastResultKind
 } from './application/last-results';
+import {createKeyedSerialQueue} from './application/keyed-serial-queue';
+import {
+  heldMovesNote,
+  queuedMoveGoneMessage,
+  queuedMovesStand,
+  recordedQueuedPaths,
+  reviewNotSavedMessage,
+  syncReviewNotCleared,
+  withoutStaleSyncReview
+} from './application/sync-run-moves';
 import {LastResultsPanel, type LastResultsState} from './components/LastResultsPanel';
 
 import {individualEmailCc} from './domain/organization-contacts';
@@ -788,7 +798,8 @@ export default function Home() {
     // systems whose lease a job holds.
     backgroundCommitOffered = useRef(new Set<string>()),
     commitHandedOff = useRef(new Set<string>()),
-    syncReviewBases = useRef(new Map<string, Promise<string>>()).current;
+    syncReviewBases = useRef(new Map<string, Promise<string>>()).current,
+    syncReviewWrites = useRef(createKeyedSerialQueue()).current;
   useEffect(
     () =>
       installGlobalErrorReporting(async (context, error) => {
@@ -915,8 +926,8 @@ export default function Home() {
     const root = rootFor(systemId),
       request = outlookRequest(systemId);
     if (!systemId || !root || !isPortableRoot(root) || !request) return;
-    const saved = await readLastResults(request, systemId, root.systemId),
-      inMemory = pendingSyncBySystem.current.has(systemId),
+    let saved = await readLastResults(request, systemId, root.systemId);
+    const inMemory = pendingSyncBySystem.current.has(systemId),
       syncCurrent =
         !!saved.sync &&
         (inMemory ||
@@ -928,7 +939,18 @@ export default function Home() {
       pendingSyncBySystem.current.set(systemId, review);
       setPendingSync(review);
     }
+    let stale = '';
+    // Only while the records the review was built from are loaded, and no Sync has started since.
+    if (
+      !syncCurrent &&
+      accessModeCanWrite(accessMode) &&
+      systems.some(item => item.id === systemId) &&
+      !syncInProgress.current &&
+      !pendingSyncBySystem.current.has(systemId)
+    )
+      ({saved, notice: stale} = await withoutStaleSyncReview(request, saved));
     setLastResults({...saved, syncCurrent, systemId});
+    if (stale) notify(stale, 'warning', staleSyncReviewTitle);
     const key = `${systemId}:${saved.sync?.savedAtUtc}:${saved.reconciliation?.savedAtUtc}`,
       message = announce && !inMemory ? lastResultsNotice(saved, syncCurrent) : '';
     if (message && !lastResultsNoticed.has(key)) {
@@ -938,6 +960,7 @@ export default function Home() {
   }
   // keepBase: save the open review again with the records fingerprint it was first saved with (a move to New SAARs
   // changes no records), never one of the current records, which may have changed since the review was built.
+  // Resolves to the error when that failed. Queued, so a review saved late never comes back after it was cleared.
   const rememberSyncReview = (
     systemId: string,
     review: PendingSync | null,
@@ -946,23 +969,30 @@ export default function Home() {
     keepBase = false
   ) => {
     const request = outlookRequest(systemId),
+      previous = syncReviewBases.get(systemId),
       base =
         request && review
-          ? (keepBase && syncReviewBases.get(systemId)) ||
+          ? (keepBase && previous) ||
             recordsFingerprint(baseSystems, baseUsers, recognitionAliases, systemId, sha256Hex)
           : undefined;
     if (base) syncReviewBases.set(systemId, base);
     else syncReviewBases.delete(systemId);
-    if (request)
-      void (async () => {
-        if (!review || !base) {
-          await clearLastResult(request, 'sync');
-          return;
-        }
-        const saved = savedSyncReview(review, await base, currentActor());
-        await saveLastResult(request, saved);
-        setLastResults(current => current && {...current, sync: saved, syncCurrent: true});
-      })().catch(() => undefined);
+    return syncReviewWrites(systemId, async () => {
+      if (!request) return;
+      if (!review || !base) return clearLastResult(request, 'sync');
+      const saved = savedSyncReview(review, await base, currentActor());
+      await saveLastResult(request, saved);
+      setLastResults(current => current && {...current, sync: saved, syncCurrent: true});
+    }).catch((error: unknown) => {
+      if (!review && previous && !syncReviewBases.has(systemId)) syncReviewBases.set(systemId, previous);
+      return {error};
+    });
+  };
+  // The review ends without Apply, and with its saved copy the hold on its run's file moves.
+  const dropSyncReview = (systemId: string) => {
+    pendingSyncBySystem.current.delete(systemId);
+    setPendingSync(current => (current?.systemId === systemId ? null : current));
+    void rememberSyncReview(systemId, null);
   };
   // Sync review's Move to New SAARs folder: local moves only; the moved rows leave the review and its saved copy.
   async function moveSaarReturnsToNewSaars(review: PendingSync, items: SyncSaarReturn[]) {
@@ -976,7 +1006,7 @@ export default function Home() {
         const next = {...review, saarRequestReturns: review.saarRequestReturns?.filter(item => !moved.has(item.id))};
         pendingSyncBySystem.current.set(review.systemId, next);
         setPendingSync(current => (current?.systemId === review.systemId ? next : current));
-        rememberSyncReview(review.systemId, next, review.systems, review.users, true);
+        void rememberSyncReview(review.systemId, next, review.systems, review.users, true);
       }
       notify(
         syncSaarMoveMessage(result),
@@ -993,7 +1023,12 @@ export default function Home() {
   }
   async function discardLastResult(kind: LastResultKind) {
     const request = outlookRequest(effectiveSelected);
-    if (request) await clearLastResult(request, kind).catch(() => undefined);
+    try {
+      if (request) await clearLastResult(request, kind);
+    } catch (error) {
+      await showOperationalError('The saved results could not be discarded.', error, effectiveSelected, {audit: false});
+      return;
+    }
     setLastResults(current => current && {...current, [kind]: null});
   }
   // A renewal that timed out or found the launcher busy ends Full Access once the grace period after the last lease
@@ -2693,7 +2728,10 @@ export default function Home() {
             readOnly || !leavingRoot
               ? `${leaving.name}'s system folder is not changed.`
               : `Pending changes to ${leaving.name} are committed to its system folder first; nothing else in it changes.`,
-            `${leaving.name} can be opened again later the same way.`
+            `${leaving.name} can be opened again later the same way.`,
+            ...(!readOnly && pendingSyncBySystem.current.has(leaving.id)
+              ? ['Its open Sync review is discarded. Run Sync again when you open it later.']
+              : [])
           ],
           confirmLabel: 'Choose Folder'
         }))
@@ -2815,13 +2853,17 @@ export default function Home() {
           ];
         }
         await confirmFolder();
+        if (replaced) {
+          // Its files carry this mapping's storage id and the system gets a new one, so the review cannot be reopened. Cleared while the lease is held.
+          if (!readOnly) await rememberSyncReview(replaced.id, null);
+          pendingSyncBySystem.current.delete(replaced.id);
+          setPendingSync(null);
+        }
         if (replaced && replaced.id !== stored.id) {
           if (replacedRoot) {
             if (!readOnly) await releaseLease(replacedRoot, sessionId).catch(() => undefined);
             systemRoots().delete(replaced.id);
           }
-          pendingSyncBySystem.current.delete(replaced.id);
-          setPendingSync(null);
           setFolderNames({});
           setStorageHealth({});
         } else if (leaving && leavingRoot && !readOnly)
@@ -3472,11 +3514,12 @@ export default function Home() {
     try {
       setFullRescanRun(forceFull);
       finishLauncherOperation = await startLauncherProtectedOperation();
+      const uncleared = await rememberSyncReview(systemId, null);
+      if (uncleared) throw syncReviewNotCleared(uncleared.error);
       const prior = pendingSyncBySystem.current.get(systemId);
       if (prior) await commitSyncRuns(h, prior.syncRunIds);
       pendingSyncBySystem.current.delete(systemId);
       setPendingSync(null);
-      rememberSyncReview(systemId, null);
       await persistSyncJob(h, syncJob);
       const shared = await readManifest(h, controller.signal, true);
       throwIfSyncCancelled(controller.signal);
@@ -5399,7 +5442,9 @@ export default function Home() {
       if (hasReviewItems) {
         pendingSyncBySystem.current.set(sourceSystem.id, review);
         setPendingSync(review);
-        rememberSyncReview(sourceSystem.id, review, baseSystems, baseUsers);
+        const saving = rememberSyncReview(sourceSystem.id, review, baseSystems, baseUsers),
+          unsaved = forceFull && (await saving);
+        if (unsaved) await showOperationalError(reviewNotSavedMessage, unsaved.error, sourceSystem.id, {audit: false});
         setSyncText('Sync');
         setModal('sync-review');
         const cleanUpCount =
@@ -5539,9 +5584,7 @@ export default function Home() {
   ) {
     if (!pendingSync) return;
     if (!syncReviewIsCurrent(pendingSync, saveGenerations.current(pendingSync.systemId))) {
-      pendingSyncBySystem.current.delete(pendingSync.systemId);
-      setPendingSync(null);
-      rememberSyncReview(pendingSync.systemId, null);
+      dropSyncReview(pendingSync.systemId);
       setModal(null);
       notify(staleSyncReviewMessage, 'warning', staleSyncReviewTitle);
       return;
@@ -5630,6 +5673,14 @@ export default function Home() {
     try {
       setFullRescanRun(pendingSync.fullRescan);
       finishLauncherOperation = await startLauncherProtectedOperation();
+      const recorded = recordedQueuedPaths(pendingSync, approved, discoveredUsers, collisionChoices);
+      if (!(await queuedMovesStand(outlookRequest(pendingSync.systemId), recorded))) {
+        dropSyncReview(pendingSync.systemId);
+        setModal(null);
+        failProcessing(staleSyncReviewTitle, queuedMoveGoneMessage);
+        notify(queuedMoveGoneMessage, 'warning', staleSyncReviewTitle);
+        return;
+      }
       const matchedResult = await applyConfirmedUserMatches({
           items: matchedDiscoveries,
           users: pendingSync.users,
@@ -6277,7 +6328,7 @@ export default function Home() {
           provenanceFailures.length > 0 ||
           matchedDiscoveryFailures.length > 0 ||
           shouldReopenCleanupReview(requestedActionCount, remainingCount);
-      rememberSyncReview(pendingSync.systemId, remainingSync, pendingSync.systems, nextUsers);
+      void rememberSyncReview(pendingSync.systemId, remainingSync, pendingSync.systems, nextUsers);
       if (remainingSync) pendingSyncBySystem.current.set(pendingSync.systemId, remainingSync);
       else pendingSyncBySystem.current.delete(pendingSync.systemId);
       setPendingSync(remainingSync);
@@ -6447,8 +6498,7 @@ export default function Home() {
     if (patch) setUsers(current => applySaarUserPatch(current, patch));
     if (patch?.remove) {
       setActiveUser(current => (current?.id === patch.remove ? null : current));
-      pendingSyncBySystem.current.delete(systemId);
-      if (pendingSync?.systemId === systemId) setPendingSync(null);
+      dropSyncReview(systemId);
     }
     // A user deletion's completion line follows the request's own line, in the batch when there is one.
     const lines = [audit, ...(patch?.auditAfter ? [patch.auditAfter] : [])];
@@ -6886,8 +6936,7 @@ export default function Home() {
         [],
         identityChanged ? [newPendingEvidenceMove('relabel-user', savedRecord, currentActor())] : []
       );
-      pendingSyncBySystem.current.delete(previous.systemId);
-      if (pendingSync?.systemId === previous.systemId) setPendingSync(null);
+      dropSyncReview(previous.systemId);
       const notice = userInformationEditNotice(0, '', conflictSummary, identityChanged);
       notify(notice.message, notice.tone, notice.title);
       return savedRecord;
@@ -6913,8 +6962,7 @@ export default function Home() {
     setSystems(nextSystems);
     setUsers(nextUsers);
     setActiveUser(null);
-    pendingSyncBySystem.current.delete(user.systemId);
-    if (pendingSync?.systemId === user.systemId) setPendingSync(null);
+    dropSyncReview(user.systemId);
     setModal(null);
     warnAuditFailure(
       await appendAudit(
@@ -7196,6 +7244,7 @@ export default function Home() {
         reportNote = reportFiles
           ? ` ${reportFiles} waiting report file${reportFiles === 1 ? ' was' : 's were'} copied to the system folder.`
           : '';
+      const heldNote = heldMovesNote(result.heldMoves);
       // Foreground only: the background job wrote its own COMMIT line, with the same counts and "job <id>".
       if (!result.noChanges && !handOff.started)
         warnAuditFailure(
@@ -7235,8 +7284,8 @@ export default function Home() {
         result.evidenceFastPath ? 1 : (result.publishedFiles ?? 0),
         result.evidenceFastPath ? 1 : (result.publishedFiles ?? 0),
         result.evidenceFastPath
-          ? `${result.unchanged && reportFiles ? 'The records in the system folder were already up to date.' : 'The records were updated in the system folder.'} No evidence files had changed.${reportNote}${warning}`
-          : `The records and evidence in the system folder are up to date.${reportNote}${warning}`,
+          ? `${result.unchanged && reportFiles ? 'The records in the system folder were already up to date.' : 'The records were updated in the system folder.'} No evidence files had changed.${reportNote}${heldNote}${warning}`
+          : `The records and evidence in the system folder are up to date.${reportNote}${heldNote}${warning}`,
         result.evidenceFastPath ? 'changes' : 'files'
       );
     } catch (error) {

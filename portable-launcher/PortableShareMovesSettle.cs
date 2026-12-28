@@ -332,7 +332,8 @@ internal sealed partial class PortableStorage
             Dictionary<string, object> review = waiting ? null : ObjectDictionary(entry["shareMoveReview"]);
             string source = MapField(entry, waiting ? "shareSource" : "destination"),
                 destination = waiting ? MapField(entry, "destination") : MapField(review, "intended"),
-                action = waiting ? MapField(entry, "shareMoveAction") : MapField(review, "action");
+                action = waiting ? MapField(entry, "shareMoveAction") : MapField(review, "action"),
+                moveId = MapField(entry, "shareMoveId");
             string done = destination;
             // The old name of a review that follows a record. One without the field is taken for one, as Try Again does.
             string followed =
@@ -399,6 +400,8 @@ internal sealed partial class PortableStorage
             }
             else
             {
+                // A review does not keep the id of its move, but its line does while it waits.
+                moveId = KeptReviewMove(systemId, source);
                 entry.Remove("shareMoveReview");
                 records.Remove(source);
                 // Another entry may have the new name by now; this one then stays at the old name, which no record gives.
@@ -418,7 +421,7 @@ internal sealed partial class PortableStorage
                 entry["publishedSha256"] = entry["sha256"];
             plan.Audit(
                 "move:" + source,
-                "COMMIT FILE MOVE ALREADY DONE: "
+                ShareMoveDoneLine
                     + source
                     + " → "
                     + done
@@ -429,7 +432,8 @@ internal sealed partial class PortableStorage
                         recorded
                             ? "the records in the system folder name the new path"
                             : "a Commit that stopped had moved the file there"
-                    )
+                    ),
+                moveId
             );
         }
         if (plan.AuditLines.Count == 0)

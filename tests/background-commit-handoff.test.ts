@@ -185,12 +185,13 @@ test('a completed job gives the Commit summary its counts; any other end throws 
       publishedFiles: 4,
       completedFiles: 4,
       warnings: ['One Incoming file was left in place.'],
-      summary: {saved: '2026-12-17T10:00:00Z', noChanges: false}
+      summary: {saved: '2026-12-17T10:00:00Z', noChanges: false, heldMoves: 5}
     })
   );
   assert.ok(commitJobEnded(done, 'job-1'));
   const response = completedCommitResponse(done);
   assert.equal(response.publishedFiles, 4);
+  assert.equal(response.heldMoves, 5, 'the moves that wait for the open Sync review');
   assert.deepEqual(response.completionErrors, ['One Incoming file was left in place.']);
   assert.equal(response.manifestSha256, hash);
   const stopped = decodeCommitJobStatus(

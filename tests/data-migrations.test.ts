@@ -224,6 +224,8 @@ test('enforces the persisted minimum client version policy', () => {
   assert.equal(compareApplicationVersions('1.3.18', '1.3.17'), 1);
   assert.equal(compareApplicationVersions('1.3.16', '1.3.17'), -1);
   assert.equal(compareApplicationVersions('invalid', '1.3.17'), undefined);
+  assert.equal(compareApplicationVersions('1.9.10', '1.9.9'), 1, 'numbers, not text');
+  assert.equal(compareApplicationVersions('1.9.9', '1.9.10'), -1);
   assert.equal(
     migrateManifestPayload({
       version: currentManifestVersion,

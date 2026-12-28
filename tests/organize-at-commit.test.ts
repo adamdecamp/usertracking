@@ -27,7 +27,7 @@ const evidence = read('../app/evidence-storage.ts'),
 
 test('the launcher queues an organize or rename of a file no record names too, and says so (PR 9a)', () => {
   const organize = read('../portable-launcher/PortableShareMovesOrganize.cs'),
-    commit = read('../portable-launcher/PortableShareMovesCommit.cs');
+    rules = read('../portable-launcher/PortableShareMovesPlanRules.cs');
   assert.match(organize, /if \(!named\)\s+LastCommittedRecordsMayName\(workspace, source, out named\);/);
   assert.match(
     organize,
@@ -45,8 +45,8 @@ test('the launcher queues an organize or rename of a file no record names too, a
   );
   assert.match(organize, /result\.ContainsKey\("queued"\) && AppliesWithoutRecord\(entry\)/);
   assert.match(
-    commit,
-    /else if \(!destinationNamed && !AppliesWithoutRecord\(entry\)\)\s+item\.Reason = ShareMoveNeverNamedReason;/
+    rules,
+    /else if \(!destinationNamed && !AppliesWithoutRecord\(entry\)\)\s+reason = ShareMoveNeverNamedReason;/
   );
   assert.equal(
     decodePathMutationResponse('renamed', 'x')({renamed: 'G/a.pdf', queued: true, unrecorded: true}).unrecorded,

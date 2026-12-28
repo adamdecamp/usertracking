@@ -8592,7 +8592,9 @@ internal static partial class PortableStorageTests
         );
         Assert(
             PortableStorage.ValidApplicationVersion(PortableStorage.CurrentApplicationVersion)
-                && PortableStorage.CompareApplicationVersions("1.3.17", "1.3.16") > 0,
+                && PortableStorage.CompareApplicationVersions("1.3.17", "1.3.16") > 0
+                && PortableStorage.CompareApplicationVersions("1.9.10", "1.9.9") > 0
+                && PortableStorage.CompareApplicationVersions("1.9.9", "1.9.10") < 0,
             "The launcher must enforce a deterministic semantic client-version policy before allowing an older editor to overwrite a newer database."
         );
         string root = Path.GetFullPath(args[0]);
@@ -8706,6 +8708,7 @@ internal static partial class PortableStorageTests
         RunShareMoveOrganize(Path.GetDirectoryName(root));
         RunShareMoveOrganizeCases(Path.GetDirectoryName(root));
         RunShareMoveListing(Path.GetDirectoryName(root));
+        RunSyncRun(Path.GetDirectoryName(root));
         RunUnarchiveLocal(Path.GetDirectoryName(root));
         RunUnarchiveCases(Path.GetDirectoryName(root));
         RunOlderCommits(Path.GetDirectoryName(root));

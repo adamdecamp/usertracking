@@ -2288,7 +2288,7 @@ internal sealed partial class PortableStorage : IDisposable
                 sharedRoot,
                 workspaceRoot,
                 localEvidence,
-                movePlan.Names,
+                movePlan,
                 requireLease,
                 commitFileWarnings
             );
@@ -5548,6 +5548,9 @@ internal sealed partial class PortableStorage : IDisposable
     {
         if (forceFull)
             RefuseFullRescanWhileMovesWait(systemId);
+        else
+            // A daily Sync ends the Full Rescan run whose review was open, and the holds on its moves.
+            EndSyncRun(systemId);
         lock (RootLock(systemId))
         {
             string root = SyncOperationRoot(systemId, forceFull, legacyImport),
@@ -9581,7 +9584,7 @@ internal sealed partial class PortableStorage : IDisposable
             json.DeserializeObject(ReadProtectedLocalJson(path, "workspace-evidence", ManifestLimit))
         );
         int version = Convert.ToInt32(envelope["version"], CultureInfo.InvariantCulture);
-        if (version < 1 || version > 3)
+        if (version < 1 || version > 4)
             throw new InvalidDataException("The local evidence map version is unsupported.");
         foreach (object value in ObjectArray(envelope["items"]))
         {
@@ -9677,27 +9680,6 @@ internal sealed partial class PortableStorage : IDisposable
             state.PendingEvidenceCount = pending;
             WriteLocalWorkspaceState(workspaceRoot, WithShareMoveCounts(state, records.Values));
         }
-    }
-
-    private Dictionary<string, Dictionary<string, object>> LocalEvidenceAliases(string systemId)
-    {
-        return ReadLocalEvidenceMap(systemId)
-            .Values.Where(item => !IsMoveOnlyEntry(item))
-            .ToDictionary(
-                item => Convert.ToString(item["localPath"], CultureInfo.InvariantCulture),
-                item => item,
-                StringComparer.OrdinalIgnoreCase
-            );
-    }
-
-    private string LocalPublicEvidencePath(string systemId, string physicalPath)
-    {
-        string relative = Relative(LocalWorkspaceRoot(systemId), physicalPath)
-            .Replace(Path.DirectorySeparatorChar, '/');
-        Dictionary<string, object> item;
-        return LocalEvidenceAliases(systemId).TryGetValue(relative, out item)
-            ? Convert.ToString(item["destination"], CultureInfo.InvariantCulture)
-            : relative;
     }
 
     private void RegisterLocalEvidence(

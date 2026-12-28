@@ -10,7 +10,9 @@ import type {ReconciliationIssue} from '../workflow-utils.ts';
  * A saved Sync review carries a snapshot of the user records it was built
  * from. Applying it after any later save would write those older records back,
  * so it is only reopened for action while the records still match the
- * fingerprint taken when the review was made. Otherwise it is summary-only.
+ * fingerprint taken when the review was made. Otherwise it is discarded when
+ * the saved results are read (sync-run-moves.ts, withoutStaleSyncReview); one
+ * that could not be removed then is listed as summary-only.
  */
 export const lastResultsVersion = 1 as const;
 export const lastResultsMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
@@ -141,6 +143,8 @@ function isSavedSyncReview(saved: unknown, systemId: string, storageId: string):
     return false;
   // Optional: reviews saved before files could be left for SAAR Requests do not have it.
   if (review.saarRequestReturns !== undefined && !Array.isArray(review.saarRequestReturns)) return false;
+  if (review.queuedMoves !== undefined && !Array.isArray(review.queuedMoves)) return false;
+  if (!items(review.queuedMoves).every(path => text(path, 2000))) return false;
   if (!items(review.syncRunIds).every(id => text(id, 100))) return false;
   if (
     items(review.systems).some(item => record(item)?.id !== systemId) ||
@@ -275,6 +279,8 @@ export const syncReviewItemCount = (review: SavedSyncReviewBody) =>
 export const savedResultLabel = (review: SavedSyncReviewBody) =>
   review.fullRescan ? 'Full Rescan Review' : 'Sync Review';
 const savedTime = (value: string) => new Date(value).toLocaleString([], {dateStyle: 'short', timeStyle: 'short'});
+export const savedReviewLabel = (saved: SavedSyncReview) =>
+  `${savedResultLabel(saved.review)} from ${savedTime(saved.savedAtUtc)}`;
 
 /** One logon notice describing what can be reopened; empty when nothing is saved. */
 export function lastResultsNotice(saved: SavedLastResults, syncCurrent: boolean) {
@@ -282,7 +288,7 @@ export function lastResultsNotice(saved: SavedLastResults, syncCurrent: boolean)
   if (saved.sync) {
     const items = syncReviewItemCount(saved.sync.review);
     parts.push(
-      `${savedResultLabel(saved.sync.review)} from ${savedTime(saved.sync.savedAtUtc)} (${items} item${items === 1 ? '' : 's'})${syncCurrent ? '' : ', summary only because records changed after it was saved'}`
+      `${savedReviewLabel(saved.sync)} (${items} item${items === 1 ? '' : 's'})${syncCurrent ? '' : ', summary only because records changed after it was saved'}`
     );
   }
   if (saved.reconciliation) {

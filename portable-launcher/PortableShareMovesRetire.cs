@@ -13,10 +13,11 @@ internal sealed partial class PortableStorage
     private const int ShareMoveRetireAttempts = 5;
 
     // holder: the entry or one of its parked old copies (PortableShareMovesRecords.cs). A review the entry already has
-    // is never replaced: the new one is parked in oldCopies instead.
+    // is never replaced: the new one is parked in oldCopies instead. kept: where the Document is.
     private static void SetOldCopyReview(
         Dictionary<string, object> entry,
         Dictionary<string, object> holder,
+        string kept,
         string oldCopy,
         string kind,
         string reason
@@ -25,13 +26,13 @@ internal sealed partial class PortableStorage
         if (holder == entry && entry.ContainsKey("shareMoveReview"))
         {
             holder = new Dictionary<string, object>();
-            SetOldCopyReview(entry, holder, oldCopy, kind, reason);
+            SetOldCopyReview(entry, holder, kept, oldCopy, kind, reason);
             SetOldCopies(entry, OldCopyHolders(entry).Skip(1).Concat(new[] { holder }));
             return;
         }
         holder["shareMoveReview"] = new Dictionary<string, object>
         {
-            { "intended", MapField(entry, "destination") },
+            { "intended", kept },
             { "source", oldCopy },
             { "action", kind },
             { "reason", reason },
@@ -143,6 +144,7 @@ internal sealed partial class PortableStorage
         string reason = null;
         foreach (Dictionary<string, object> entry in records.Values.Where(item => OldCopySources(item).Any()).ToArray())
         {
+            string kept = PlaceAfterCommit(plan, entry);
             foreach (
                 Dictionary<string, object> holder in OldCopyHolders(entry)
                     .Where(item => item.ContainsKey("retireSource"))
@@ -157,7 +159,7 @@ internal sealed partial class PortableStorage
                         MapField(holder, "retireSha256")
                             ?? MapField(entry, "publishedSha256")
                             ?? MapField(entry, "sha256"),
-                        MapField(entry, "destination"),
+                        kept,
                         false,
                         false,
                         named,
@@ -194,7 +196,7 @@ internal sealed partial class PortableStorage
                 if (status == "failed")
                     reason =
                         "could not be removed after " + attempts.ToString(CultureInfo.InvariantCulture) + " attempts";
-                SetOldCopyReview(entry, holder, oldCopy, status == "failed" ? "old-copy-left" : status, reason);
+                SetOldCopyReview(entry, holder, kept, oldCopy, status == "failed" ? "old-copy-left" : status, reason);
                 plan.OldCopies++;
                 plan.Audit("old-copy:" + oldCopy, "COMMIT FILE MOVE RETIRE: " + oldCopy + " left in place: " + reason);
             }
@@ -287,7 +289,7 @@ internal sealed partial class PortableStorage
             entry["retireSha256"] = item.Sha256;
         }
         else if (item.RetireReason != null)
-            SetOldCopyReview(entry, entry, item.Source, item.RetireReason, reason);
+            SetOldCopyReview(entry, entry, item.Destination, item.Source, item.RetireReason, reason);
         if (IsMoveOnlyEntry(entry))
         {
             if (!HasShareLedgerFields(entry))
@@ -409,6 +411,7 @@ internal sealed partial class PortableStorage
                 WriteLocalEvidenceMap(systemId, records);
                 throw;
             }
+            PassReviewLineToRetry(systemId, key, destination);
             // The answer gives the hash the move is queued with: for a file that was read again, the one it has now.
             if (IsMoveOnlyEntry(entry) && IsSha256(sha256))
                 entry["sha256"] = sha256.ToLowerInvariant();

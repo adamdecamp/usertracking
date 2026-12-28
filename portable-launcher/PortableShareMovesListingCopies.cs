@@ -117,8 +117,8 @@ internal sealed partial class PortableStorage
 
     // The rule of RetireOldCopy: a name that a record or a waiting local file has stays, and so does a file that is not
     // the old copy, or whose Document is not where its entry says. When a move of the Document waits, it is looked for
-    // at the old name, and at the new one unless Commit turns the move back (EndsAtOldName). One that cannot be read
-    // now is tried again by Commit.
+    // at the old name, and at the new one when Commit does the move (StaysAtOldName). One that cannot be read now is
+    // tried again by Commit.
     private bool IsCopyToRemove(
         ShareListing view,
         string relative,
@@ -136,15 +136,15 @@ internal sealed partial class PortableStorage
             if (followed.Length == 0)
                 return false;
         }
-        if (HasPendingShareMove(copy.Entry) && EndsAtOldName(view, copy.Entry, followed, working))
+        if (HasPendingShareMove(copy.Entry) && StaysAtOldName(view, copy.Entry, followed, working))
             places = new[] { MapField(copy.Entry, "shareSource") };
         return places.Any(place => IsOldCopyOf(view, copy, place));
     }
 
-    // The records checks of PlanShareMoves: true when Commit cancels the waiting move or leaves it for review because of
-    // what the records name, so its entry goes back to the old name. followed: names that a record at the old copy's
-    // name gets first. A move that a stopped Commit did is never turned back by a record at the old name.
-    private static bool EndsAtOldName(
+    // The records check of Commit (IsMoveOfRecords): true when it cancels the waiting move, leaves it waiting or leaves
+    // it for review because of what the records name, so its Document stays at the old name. followed: names that a
+    // record at the old copy's name gets first. A record at the old name follows a move that a stopped Commit did.
+    private static bool StaysAtOldName(
         ShareListing view,
         Dictionary<string, object> entry,
         string[] followed,
@@ -154,9 +154,11 @@ internal sealed partial class PortableStorage
         Func<string, bool> named = field =>
             ArtifactsAt(working, MapField(entry, field)).Any()
             || followed.Contains(MapField(entry, field), StringComparer.OrdinalIgnoreCase);
-        return named("shareSource")
-            ? !IsMoveIn(CommittedMoveMarkers(view.Journal), entry)
-            : !named("destination") && !AppliesWithoutRecord(entry);
+        bool source = named("shareSource"),
+            done = source && IsMoveIn(CommittedMoveMarkers(view.Journal), entry);
+        string reason;
+        return RuleOfRecords(entry, source && !done, done || named("destination"), () => true, out reason)
+            != RecordsRule.Apply;
     }
 
     // True when copy is the old copy of the Document, and the Document is at place.

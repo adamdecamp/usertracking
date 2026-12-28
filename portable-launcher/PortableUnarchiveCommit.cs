@@ -21,7 +21,7 @@ internal sealed partial class PortableStorage
         string sharedRoot,
         string workspaceRoot,
         Dictionary<string, Dictionary<string, object>> records,
-        List<ShareMoveName> names,
+        ShareMovePlan plan,
         Action requireLease,
         List<string> warnings
     )
@@ -36,6 +36,8 @@ internal sealed partial class PortableStorage
         {
             if (error is OutOfMemoryException)
                 throw;
+            // Which names the PDFs need is not known, so all of them stay.
+            plan.Names.ForEach(name => name.Used = true);
             warnings.Add(
                 "The unarchived PDFs in the local copy were not read; the next Commit tries again. " + error.Message
             );
@@ -61,7 +63,7 @@ internal sealed partial class PortableStorage
                         sharedRoot,
                         workspaceRoot,
                         records,
-                        names,
+                        plan,
                         requireLease,
                         sidecar,
                         pdf,
@@ -82,7 +84,7 @@ internal sealed partial class PortableStorage
         string sharedRoot,
         string workspaceRoot,
         Dictionary<string, Dictionary<string, object>> records,
-        List<ShareMoveName> names,
+        ShareMovePlan plan,
         Action requireLease,
         string sidecar,
         string pdf,
@@ -93,6 +95,8 @@ internal sealed partial class PortableStorage
         string zip,
             published = null;
         bool reused = false;
+        // A PDF that stays for the next Commit still needs the name kept for its ZIP: its sidecar has the old one.
+        List<ShareMoveName> kept = plan.Names.Where(name => IsKeptNameOfZip(name, item)).ToList();
         try
         {
             published = item.CopyingBeside == null ? null : FindUnarchivedCopy(sharedRoot, item.CopyingBeside, item);
@@ -101,6 +105,7 @@ internal sealed partial class PortableStorage
         {
             if (error is OutOfMemoryException)
                 throw;
+            kept.ForEach(name => name.Used = true);
             UnarchiveNotDone(
                 workspaceRoot,
                 item,
@@ -124,7 +129,13 @@ internal sealed partial class PortableStorage
         try
         {
             bool another;
-            zip = FinalUnarchiveZip(sharedRoot, workspaceRoot, records, names, item, out another);
+            zip = FinalUnarchiveZip(sharedRoot, workspaceRoot, records, plan.Names, item, out another);
+            // Where the ZIP will be is not decided yet: the PDF waits with its move (PortableShareMovesPlanRules.cs).
+            if (plan.Left.Any(entry => SamePath(MapField(entry, "destination"), zip)))
+            {
+                kept.ForEach(name => name.Used = true);
+                return false;
+            }
             if (!SamePath(zip, item.Zip))
             {
                 // The ZIP's final name is kept, so a later Commit finds it after the move fields are gone.
@@ -173,6 +184,7 @@ internal sealed partial class PortableStorage
         {
             if (error is OutOfMemoryException)
                 throw;
+            kept.ForEach(name => name.Used = true);
             UnarchiveNotDone(workspaceRoot, item, pdf, error, warnings);
             return false;
         }

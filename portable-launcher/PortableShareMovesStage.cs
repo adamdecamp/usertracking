@@ -161,7 +161,7 @@ internal sealed partial class PortableStorage
         foreach (Dictionary<string, object> orphan in plan.Orphans.ToArray())
         {
             requireLease();
-            if (IsRedundantCopy(orphan, sharedRoot, named, records, committed))
+            if (IsRedundantCopy(orphan, sharedRoot, named, WithoutLeftMoves(plan, records), committed))
             {
                 string path = SafeRelativePath(sharedRoot, MapField(orphan, "destination"));
                 TryDelete(path);
@@ -379,7 +379,8 @@ internal sealed partial class PortableStorage
                     item.Action,
                     item.Reason,
                     ArtifactsAt(database, item.Source).Any()
-                )
+                ),
+                item.MoveId
             );
             plan.MapChanged = true;
         }

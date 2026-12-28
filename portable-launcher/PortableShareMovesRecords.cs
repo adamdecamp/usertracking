@@ -301,6 +301,7 @@ internal sealed partial class PortableStorage
             )
                 continue;
             RetargetRecordPaths(merged, destination, source, renamed, identity);
+            string moveId = MapField(entry, "shareMoveId");
             RevertLedgerEntry(records, entry, action, "changed by another Commit");
             plan.Audit(
                 "move:" + source,
@@ -310,7 +311,8 @@ internal sealed partial class PortableStorage
                     action,
                     "changed by another Commit",
                     ArtifactsAt(merged, source).Any()
-                )
+                ),
+                moveId
             );
         }
         if (plan.AuditLines.Count == 0)

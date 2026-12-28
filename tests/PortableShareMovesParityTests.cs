@@ -470,6 +470,42 @@ internal static partial class PortableStorageTests
                     );
                 },
             },
+            // A Commit while the Sync review of a Full Rescan run is open: the run's organize waits with its record at the
+            // old name, another move is done, and once the review is cleared the next Commit cancels the organize. The same
+            // with a stop in between is held-stop-rerun (PortableSyncRunCasesTests.cs).
+            new ParityRow
+            {
+                Name = "held",
+                Arrange = (fixture, state) =>
+                {
+                    Dictionary<string, object> held = ParityDocument(fixture, state, "ParityHeld"),
+                        moved = ParityDocument(fixture, state, "ParityBeside");
+                    PointArtifact(moved, ParityArchive(fixture, (string)moved["path"], (string)moved["sha256"]));
+                    QueueHeldOrganize(fixture, (string)held["path"], (string)held["sha256"]);
+                    SaveSyncReview(fixture);
+                    return null;
+                },
+                Check = (fixture, state, again) =>
+                {
+                    string source = state.Sources["ParityHeld"];
+                    Assert(
+                        WaitsHeld(fixture, source, OrganizeTraining + Path.GetFileName(source))
+                            && ReadOnlyPaths(fixture).Contains(source)
+                            && ArchiveFiles(fixture).Length == 1
+                            && Logged(fixture, "COMMIT FILE MOVES APPLIED: 1 ") == 1
+                            && Logged(fixture, "COMMIT FILE MOVE ") == 0,
+                        "held: the run's move waits, the other is done: " + ParitySnapshot(fixture, state)
+                    );
+                    ClearSyncReview(fixture);
+                    again();
+                    Assert(
+                        LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                            && File.Exists(SharePath(fixture, source))
+                            && Logged(fixture, "COMMIT FILE MOVE CANCELLED: records still name " + source) == 1,
+                        "held: cancelled once the review is cleared: " + ParitySnapshot(fixture, state)
+                    );
+                },
+            },
             // A released file (archive-file, with the hash its release kept) and a deleted user's file
             // (archive-deleted-user, no hash): no record names either; the deleted user's old copy cannot be removed
             // (pinned), so it waits as an old copy for the next Commit.
