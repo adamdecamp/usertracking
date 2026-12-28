@@ -114,21 +114,21 @@ internal sealed partial class PortableStorage
         UnarchivedPdf item
     )
     {
-        string kept = names
-            .Where(name =>
-                SamePath(name.From, item.Zip)
-                && !SamePath(name.To, item.Zip)
-                && name.To.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                && name.Identity.Any(hash => SamePath(hash, item.ZipSha256) || SamePath(hash, item.Sha256))
-            )
-            .Select(name => name.To)
-            .FirstOrDefault();
+        string kept = names.Where(name => IsKeptNameOfZip(name, item)).Select(name => name.To).FirstOrDefault();
         if (kept == null)
             return null;
         Dictionary<string, object> moving = records.Values.FirstOrDefault(entry =>
             HasPendingShareMove(entry) && SamePath(MapField(entry, "shareSource"), kept)
         );
         return moving == null ? kept : MapField(moving, "destination");
+    }
+
+    private static bool IsKeptNameOfZip(ShareMoveName name, UnarchivedPdf item)
+    {
+        return SamePath(name.From, item.Zip)
+            && !SamePath(name.To, item.Zip)
+            && name.To.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+            && name.Identity.Any(hash => SamePath(hash, item.ZipSha256) || SamePath(hash, item.Sha256));
     }
 
     // True when candidate is name with _N before its extension, in the same folder (ReserveArchiveName's free name).

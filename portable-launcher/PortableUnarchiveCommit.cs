@@ -126,8 +126,13 @@ internal sealed partial class PortableStorage
             bool another;
             zip = FinalUnarchiveZip(sharedRoot, workspaceRoot, records, plan.Names, item, out another);
             // Where the ZIP will be is not decided yet: the PDF waits with its move (PortableShareMovesPlanRules.cs).
+            // Its sidecar keeps the ZIP's old name, so the name kept for the ZIP stays for the Commit that decides.
             if (plan.Left.Any(entry => SamePath(MapField(entry, "destination"), zip)))
+            {
+                foreach (ShareMoveName name in plan.Names.Where(name => IsKeptNameOfZip(name, item)))
+                    name.Used = true;
                 return false;
+            }
             if (!SamePath(zip, item.Zip))
             {
                 // The ZIP's final name is kept, so a later Commit finds it after the move fields are gone.

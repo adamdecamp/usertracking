@@ -21,6 +21,8 @@ internal static partial class PortableStorageTests
         RunHeldLeftoverCopy(parent);
         RunHeldRecordWithoutHash(parent);
         RunHeldUnarchive(parent);
+        RunHeldUnarchiveKeptName(parent, true);
+        RunHeldUnarchiveKeptName(parent, false);
     }
 
     // Parity row "held-stop-rerun": a Commit with the review open stops, the review ends, and the same request runs again,
@@ -560,6 +562,86 @@ internal static partial class PortableStorageTests
                     && LocalUnarchiveFiles(fixture, false).Length == 0
                     && UnarchiveLines(fixture, "COMMIT UNARCHIVE: " + pdf).Length == 1,
                 "The PDF is copied beside the ZIP once that is moved: " + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // A Commit gave the ZIP of an unarchived PDF a _1 name, because another file had the archive name, and stopped, so
+    // only a kept name says where the ZIP is. While the ZIP's next move is held, every Commit keeps that name: the PDF
+    // waits, and is copied beside the ZIP once the move is applied, or cancelled when the review ends without it.
+    private static void RunHeldUnarchiveKeptName(string parent, bool apply)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, apply ? "sh-uk-a" : "sh-uk-c");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitDocument(fixture, "HeldKept");
+            string archived = ArchivePath(fixture, artifact),
+                given = ArchivePath(fixture, artifact, "_1"),
+                target = given.Replace("HeldKept", "HeldNext").Replace("_1.pdf.zip", ".pdf.zip");
+            Queue(fixture, (string)artifact["path"], archived, "archive", null);
+            UnarchiveRoute(fixture, archived);
+            PointArtifact(artifact, archived);
+            byte[] other = AddSharedFile(fixture, archived, "another file");
+            string failure = StopAfterRecords(fixture, "publication-manifest-committed");
+            ReopenOlderCommit(fixture);
+            artifact = fixture.Artifacts.Single();
+            Assert(
+                failure != null && (string)artifact["path"] == given && LocalUnarchiveFiles(fixture, false).Length > 0,
+                "The stopped Commit gave the ZIP another name and left its PDF waiting: " + artifact["path"]
+            );
+            int local = LocalUnarchiveFiles(fixture, false).Length;
+            Queue(fixture, given, target, "rename", null);
+            HoldMove(fixture, target);
+            SaveSyncReview(fixture);
+            foreach (string stage in new[] { null, "publication-manifest-committed", "move-names-kept", "reopened" })
+            {
+                if (stage != null)
+                    Assert(
+                        StopAfterRecords(fixture, stage == "reopened" ? "move-names-kept" : stage) != null,
+                        "The Commit stops: " + stage
+                    );
+                if (stage == "reopened")
+                {
+                    ReopenOlderCommit(fixture);
+                    artifact = fixture.Artifacts.Single();
+                }
+                Publish(fixture);
+                Assert(
+                    WaitsHeld(fixture, given, target)
+                        && LocalUnarchiveFiles(fixture, false).Length == local
+                        && UnarchiveReviews(fixture).Length == 0
+                        && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 0,
+                    "The PDF waits with the held move of its ZIP, "
+                        + (stage ?? "no stop")
+                        + ": "
+                        + String.Join(" | ", UnarchiveLines(fixture, "COMMIT UNARCHIVE"))
+                        + LoggedMoves(fixture)
+                );
+            }
+            string place = apply ? target : given,
+                pdf = UnarchivedPdfPath(place);
+            PointArtifact(artifact, place);
+            ClearSyncReview(fixture);
+            Publish(fixture);
+            Publish(fixture);
+            Assert(
+                File.Exists(SharePath(fixture, place))
+                    && File.Exists(SharePath(fixture, pdf))
+                    && File.ReadAllBytes(SharePath(fixture, archived)).SequenceEqual(other)
+                    && LocalUnarchiveFiles(fixture, false).Length == 0
+                    && UnarchiveReviews(fixture).Length == 0
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 1
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE: " + pdf).Length == 1
+                    && !File.Exists(
+                        Path.Combine(
+                            fixture.Storage.LocalWorkspacePath(fixture.SystemId),
+                            "System",
+                            "workspace-move-names.json"
+                        )
+                    ),
+                "The PDF is copied beside the ZIP once the hold has ended, and the name is not kept any more: "
+                    + String.Join(" | ", UnarchiveLines(fixture, "COMMIT UNARCHIVE"))
+                    + LoggedMoves(fixture)
             );
         }
     }

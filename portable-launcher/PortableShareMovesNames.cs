@@ -13,7 +13,7 @@ using System.Linq;
 //
 // Each change is kept in a protected file in the local copy, written before the local evidence map write that drops the
 // ledger fields. PlanShareMoves applies it to this Document's own artifacts before the records hash is computed. Once a
-// Commit has written its records, only the changes its own request still needed, and those of its own moves, are kept.
+// Commit has written its records, only those its own request or a waiting PDF needed, and its own moves', are kept.
 internal sealed partial class PortableStorage
 {
     private const string ShareMoveNamesFilename = "workspace-move-names.json";
@@ -31,7 +31,7 @@ internal sealed partial class PortableStorage
         public string Sha256;
         public string PdfSha256;
 
-        // The request of this Commit still had the old name or hash.
+        // The request of this Commit had the old name or hash, or a PDF waits (CopyUnarchivedOrSetAside).
         public bool Used;
 
         // No record named the file when Commit moved it from From to To. A record made at From since follows the
