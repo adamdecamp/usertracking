@@ -16,7 +16,7 @@ using System.Text;
 // Center, so no loose PDF lands in an active folder. A copy that is already there with the same SHA-256 is not made
 // again, a different file under the name gives _1, _2 and so on, and a Commit that stopped is finished by the next one.
 // A ZIP whose final place is outside an Archive folder is refused here, since Commit would never publish its PDF. A ZIP
-// the local copy holds as a waiting local file, or one outside Organizations/, is unarchived beside itself at once.
+// the local copy holds as a waiting local file is unarchived beside itself, in the local copy.
 internal sealed partial class PortableStorage
 {
     private const string UnarchiveSidecarSuffix = ".unarchive";

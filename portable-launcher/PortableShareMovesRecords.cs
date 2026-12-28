@@ -283,11 +283,11 @@ internal sealed partial class PortableStorage
             if (!before.Contains(source) || after.Contains(source))
                 continue;
             HashSet<string> identity = ShareMoveIdentity(entry, baseDatabase, source);
-            // A rework, or an archive of a dropped file, needs no record: Commit decides it from the files alone, unless a
-            // record names the file still. One with another hash, or of a new local file with that name, does not, also
-            // when a Commit that stopped had made that file's ZIP already (ZipOfRecordedPdf).
+            // A rework needs no record, so Commit decides it from the files alone, unless a record names the file
+            // still. One with another hash, or of a new local file with that name, does not, also when a Commit that
+            // stopped had made that file's ZIP already (ZipOfRecordedPdf).
             if (
-                (action == "rework" || action == "archive")
+                action == "rework"
                 && AppliesWithoutRecord(entry)
                 && !Aliases(entry)
                     .Concat(new[] { destination })

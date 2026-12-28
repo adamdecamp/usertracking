@@ -4773,6 +4773,22 @@ internal static partial class PortableStorageTests
         }
     }
 
+    // Cancels a waiting move, so that none waits when the next Full Rescan starts.
+    private static void TakeBackMove(PortableStorage storage, string target, string source, string action)
+    {
+        InvokePrivate(
+            storage,
+            "QueueShareMove",
+            "mapping-key",
+            target.Replace('\\', '/'),
+            source.Replace('\\', '/'),
+            action,
+            null,
+            null,
+            true
+        );
+    }
+
     private static byte[] TimestampedEvidenceZip(string entry, byte[] pdf, int day)
     {
         using (var memory = new MemoryStream())
@@ -10095,8 +10111,7 @@ internal static partial class PortableStorageTests
             archivedEditPhysical,
             EvidenceZip(archivedEditName.Substring(0, archivedEditName.Length - 4), PdfBytes())
         );
-        // A Full Rescan run moves system-folder files at once (until PR 9); outside one the relabel is queued for Commit
-        // (PortableShareMovesRelabelTests.cs).
+        // In a Full Rescan run too, the relabel is queued for Commit (PortableShareMovesRelabelTests.cs).
         var archivedEdit =
             (Dictionary<string, object>)
                 Json.DeserializeObject(
@@ -10111,12 +10126,14 @@ internal static partial class PortableStorageTests
                     )
                 );
         Assert(
-            !File.Exists(archivedEditPhysical)
-                && File.Exists(archivedEditTargetPhysical)
+            File.Exists(archivedEditPhysical)
+                && !File.Exists(archivedEditTargetPhysical)
+                && Convert.ToBoolean(archivedEdit["queued"])
                 && Convert.ToString(archivedEdit["path"]).Replace('\\', '/')
                     == archivedEditTargetRelative.Replace('\\', '/'),
-            "Editing user information should relabel Archive evidence while preserving its Archive bucket and user association."
+            "Editing user information should queue the relabel of Archive evidence while preserving its Archive bucket and user association."
         );
+        TakeBackMove(storage, archivedEditTargetRelative, archivedEditRelative, "relabel");
         string reworkEditName = "Oldrework_Alex_(GOV)_User_Agreement_24AUG2026.pdf.zip",
             reworkEditTargetName = "Newrework_Alex_(EDITORG)_User_Agreement_24AUG2026.pdf.zip",
             reworkEditRelative = Path.Combine("Organizations", "GOV", "GOV Rework", reworkEditName),
@@ -10172,12 +10189,14 @@ internal static partial class PortableStorageTests
             "Evidence missing from its recorded path must be reported as a result for Reconciliation, not as a launcher error on every save."
         );
         Assert(
-            !File.Exists(reworkEditPhysical)
-                && File.Exists(reworkEditTargetPhysical)
+            File.Exists(reworkEditPhysical)
+                && !File.Exists(reworkEditTargetPhysical)
+                && Convert.ToBoolean(reworkEdit["queued"])
                 && Convert.ToString(reworkEdit["path"]).Replace('\\', '/')
                     == reworkEditTargetRelative.Replace('\\', '/'),
-            "Editing user information should relabel Rework evidence while preserving its Rework status and user association."
+            "Editing user information should queue the relabel of Rework evidence while preserving its Rework status and user association."
         );
+        TakeBackMove(storage, reworkEditTargetRelative, reworkEditRelative, "relabel");
         string localGovIncoming = Path.Combine(localEvidenceRoot, "Organizations", "GOV");
         File.WriteAllText(
             Path.Combine(localGovIncoming, "operator-notes.txt"),
@@ -10646,18 +10665,7 @@ internal static partial class PortableStorageTests
                 ),
             "Operator-approved collision cleanup should queue the archive of a REWORK-marked loser for Commit."
         );
-        // Taken back, so that no move waits when the Full Rescans below start.
-        InvokePrivate(
-            storage,
-            "QueueShareMove",
-            "mapping-key",
-            reworkCollisionArchivedRelative,
-            reworkCollisionRelative.Replace('\\', '/'),
-            "archive",
-            null,
-            null,
-            true
-        );
+        TakeBackMove(storage, reworkCollisionArchivedRelative, reworkCollisionRelative, "archive");
         string protectedSupportDirectory = Path.Combine(root, "System", "Reports");
         Directory.CreateDirectory(protectedSupportDirectory);
         string protectedSupportName = "support.pdf",
@@ -11174,18 +11182,16 @@ internal static partial class PortableStorageTests
             "Bulk Unarchive should discover ZIP evidence recursively beneath the selected mapped-system folder."
         );
         string bulkRelativeOne = Path.Combine("Bulk Unarchive", Path.GetFileName(bulkZipOne));
-        // A ZIP outside Organizations/ is extracted in place (one there: PortableUnarchiveLocalTests.cs).
-        var unarchiveResponse =
-            (Dictionary<string, object>)
-                Json.DeserializeObject(storage.UnarchiveEvidence("mapping-key", bulkRelativeOne));
-        string unarchivedRelative = Convert.ToString(unarchiveResponse["unarchived"]),
-            unarchivedPath = Path.Combine(root, unarchivedRelative.Replace('/', Path.DirectorySeparatorChar));
+        // Never extracted in place, in a Full Rescan run either (one in an Archive folder:
+        // PortableUnarchiveLocalTests.cs).
+        string unarchiveRefusal = RefusalMessage(() => storage.UnarchiveEvidence("mapping-key", bulkRelativeOne));
         Assert(
-            File.Exists(bulkZipOne)
-                && File.Exists(unarchivedPath)
-                && File.ReadAllBytes(unarchivedPath).SequenceEqual(PdfBytes())
-                && !Convert.ToBoolean(unarchiveResponse["sourceRemoved"]),
-            "Unarchive should preserve its source ZIP after the extracted PDF is validated and SHA-256 verified."
+            unarchiveRefusal
+                == "InvalidDataException: This ZIP is not in an Archive folder. Only a ZIP in an Archive folder is unarchived, so that Commit can copy its PDF beside it."
+                && File.Exists(bulkZipOne)
+                && Directory.GetFiles(bulkUnarchiveDirectory).Length == 1,
+            "Unarchive should refuse a ZIP outside an Archive folder and leave the system folder as it is: "
+                + unarchiveRefusal
         );
         string reworkDirectory = Path.Combine(root, "NGC"),
             archiveDate = DateTime

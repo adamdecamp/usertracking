@@ -22,8 +22,7 @@ internal static partial class PortableStorageTests
             RunMovesOntoTakenNames(parent);
             RunMoveOfLeftoverCopy(parent);
             RunMovesWhileLocalZipWaits(parent);
-            RunRetryWhileReviewIsOpen(parent, true);
-            RunRetryWhileReviewIsOpen(parent, false);
+            RunRetryWhileReviewIsOpen(parent);
             RunBatchWithRefusedFiles(parent);
             RunBatchKilled(parent);
             RunLocalFileAtListedPath(parent);

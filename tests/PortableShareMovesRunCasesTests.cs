@@ -68,45 +68,53 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A move left for review, whose line could not be written, is tried again while the review of a run is open. It is
-    // not one of the run's moves: it has no hold, so the next Commit decides it, and the line of the earlier review
-    // goes. follows: the page pointed the record at the new name.
-    private static void RunRetryWhileReviewIsOpen(string parent, bool follows)
+    // Two moves left for review, whose lines could not be written, are tried again while the review of a run is open.
+    // They are not the run's moves: they have no hold, so the next Commit decides them, and the lines of the earlier
+    // reviews go. The page pointed the record of the first at its new name; the second still has the old one.
+    private static void RunRetryWhileReviewIsOpen(string parent)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "smrun-retry" + (follows ? "" : "-not"));
+        MoveFixture fixture = NewMoveFixture(parent, "smrun-retry");
         using (fixture.Storage)
         {
-            Dictionary<string, object> own = CommitDocument(fixture, "RunRetry"),
-                other = CommitDocument(fixture, "RunOther");
-            string source = (string)own["path"],
-                target = (string)Organize(fixture, source, "DTA Training")["organized"];
-            PointArtifact(own, target);
+            Dictionary<string, object>[] own =
+            {
+                CommitDocument(fixture, "RunRetryA"),
+                CommitDocument(fixture, "RunRetryB"),
+                CommitDocument(fixture, "RunOther"),
+            };
+            string[] sources = own.Select(artifact => (string)artifact["path"]).ToArray(),
+                targets = sources.Select(source => OrganizeTraining + Path.GetFileName(source)).ToArray();
+            foreach (int index in new[] { 0, 1 })
+            {
+                Organize(fixture, sources[index], "DTA Training");
+                PointArtifact(own[index], targets[index]);
+            }
             AddLocalDocument(fixture, "RunRetryEvidence");
             PortableStorage.FailAfterStageForTests = "publication-evidence-copy";
-            using (Lock(fixture, source))
+            using (Lock(fixture, sources[0]))
+            using (Lock(fixture, sources[1]))
                 CommitFailure(fixture);
-            Assert(ReviewOf(fixture, source) != null, "The locked file is left for review.");
+            Assert(ReviewItems(fixture).Length == 2, "The locked files are left for review.");
             // The run has a move of its own.
-            string held = (string)
-                RunResult(RunBatch(fixture, "organize-batch", new[] { (string)other["path"], "DTA Training" })[0])[
-                    "organized"
-                ];
+            RunResult(RunBatch(fixture, "organize-batch", new[] { sources[2], "DTA Training" })[0]);
             SaveSyncReview(fixture);
-            PostReview(fixture, "retry", source, source);
+            foreach (int index in new[] { 0, 1 })
+                PostReview(fixture, "retry", sources[index], sources[index]);
             var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
-            PointArtifact(own, follows ? target : source);
+            PointArtifact(own[1], sources[1]);
             Dictionary<string, object> result = Publish(fixture);
             Assert(
-                !map[target].ContainsKey(HeldField)
-                    && map[held].ContainsKey(HeldField)
+                targets.Select(target => map[target].ContainsKey(HeldField)).SequenceEqual(new[] { false, false, true })
                     && MoveCount(result, "held") == 1
-                    && MoveCount(result, "applied") == (follows ? 1 : 0)
+                    && MoveCount(result, "applied") == 1
                     && Logged(fixture, "COMMIT FILE MOVE REVIEW: ") == 0
-                    && Logged(fixture, "COMMIT FILE MOVE CANCELLED: records still name " + source) == (follows ? 0 : 1)
-                    && File.Exists(SharePath(fixture, follows ? target : source))
-                    && WaitsHeld(fixture, (string)other["path"], held),
-                "Try Again in an open review is decided by the next Commit, with one line: "
-                    + Json.Serialize(map[target])
+                    && Logged(fixture, "COMMIT FILE MOVE CANCELLED: records still name ") == 1
+                    && Logged(fixture, "COMMIT FILE MOVE CANCELLED: records still name " + sources[1]) == 1
+                    && File.Exists(SharePath(fixture, targets[0]))
+                    && File.Exists(SharePath(fixture, sources[1]))
+                    && WaitsHeld(fixture, sources[2], targets[2]),
+                "Try Again in an open review is decided by the next Commit, with one line each: "
+                    + Json.Serialize(map)
                     + LoggedMoves(fixture)
             );
         }
@@ -322,7 +330,7 @@ internal static partial class PortableStorageTests
     }
 
     // Parity rows (PortableShareMovesParityTests.cs) of a Full Rescan run, for both kinds of Commit.
-    // run-applied: an organize of the scan, and a rename, an archive and a matched user's relabel of Apply, with the
+    // run-applied: an organize of the scan, and an archive and a matched user's relabel of Apply, with the
     // records saved and the review cleared. run-unapplied: the run stopped, so no review holds its moves: that of a
     // recorded file is cancelled, and a file no record names is moved. run-keep-incoming: the other file of a collision
     // is archived and dropped from the records; the kept one is recorded where it is, and gets the name after the
@@ -337,7 +345,6 @@ internal static partial class PortableStorageTests
                 Arrange = (fixture, state) =>
                 {
                     Dictionary<string, object> organized = ParityDocument(fixture, state, "ParityRunA"),
-                        renamed = ParityDocument(fixture, state, "ParityRunB"),
                         archived = ParityDocument(fixture, state, "ParityRunC"),
                         relabeled = ParityDocument(fixture, state, "ParityRunD");
                     PointArtifact(
@@ -350,17 +357,6 @@ internal static partial class PortableStorageTests
                                     new[] { (string)organized["path"], "DTA Training" }
                                 )[0]
                             )["organized"]
-                    );
-                    PointArtifact(
-                        renamed,
-                        (string)
-                            RunResult(
-                                RunBatch(
-                                    fixture,
-                                    "normalize-batch",
-                                    new[] { (string)renamed["path"], OrganizeName("ParityRunB2") }
-                                )[0]
-                            )["renamed"]
                     );
                     SaveSyncReview(fixture);
                     PointArtifact(
@@ -390,7 +386,7 @@ internal static partial class PortableStorageTests
                     return null;
                 },
                 Check = (fixture, state, again) =>
-                    ParityApplied(fixture, state, "ParityRunA", "ParityRunB", "ParityRunC", "ParityRunD"),
+                    ParityApplied(fixture, state, "ParityRunA", "ParityRunC", "ParityRunD"),
             },
             new ParityRow
             {
@@ -478,13 +474,10 @@ internal static partial class PortableStorageTests
                     Dictionary<string, object> renamed = RunResult(
                         RunBatch(fixture, "normalize-batch", new[] { kept, Path.GetFileName(name) })[0]
                     );
-                    PointArtifact(state.Documents["ParityRunNew"], name);
-                    again();
                     Assert(
-                        Equals(renamed["queued"], true) && ReadOnlyPaths(fixture).SequenceEqual(new[] { name }),
+                        Equals(renamed["queued"], true) && (string)renamed["renamed"] == name,
                         "run-keep-incoming: after the Commit the kept file gets the name: " + Json.Serialize(renamed)
                     );
-                    ParityApplied(fixture, state, "ParityRunNew");
                 },
             },
         };

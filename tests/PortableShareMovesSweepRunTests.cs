@@ -21,12 +21,11 @@ internal static partial class PortableStorageTests
         "collision-run",
     };
 
-    // Each once with a scenario that shows it: a name taken after it was looked up, a changed file, a file no record
-    // names, another container, a second move, and a file that takes the name after the Commit stopped.
+    // Each once with a scenario that shows it: a name taken after it was looked up, a changed file, another container,
+    // and a second move. rename-run, which takes the way of organize-run, is swept in full runs only.
     private static readonly string[][] SweepShippedRuns =
     {
         new[] { "taken", "organize-run" },
-        new[] { "released", "rename-run" },
         new[] { "changed", "archive-run" },
         new[] { "container", "relabel-run" },
         new[] { "plain", "collision-run" },
