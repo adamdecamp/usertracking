@@ -7238,8 +7238,8 @@ export default function Home() {
         reportNote = reportFiles
           ? ` ${reportFiles} waiting report file${reportFiles === 1 ? ' was' : 's were'} copied to the system folder.`
           : '';
-      // Foreground only: the background job wrote its own COMMIT line, with the same counts and "job <id>".
       const heldNote = heldMovesNote(result.heldMoves);
+      // Foreground only: the background job wrote its own COMMIT line, with the same counts and "job <id>".
       if (!result.noChanges && !handOff.started)
         warnAuditFailure(
           await appendAudit(
