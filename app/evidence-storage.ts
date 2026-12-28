@@ -93,6 +93,8 @@ import {
   type UnarchiveBatchResult
 } from './evidence-storage-helpers';
 import {relabelArtifactsForUserIdentity} from './application/user-information-edit';
+import {atCommitSuffix} from './application/move-review.ts';
+import {keptNameAfterCommitMessage} from './application/sync-run-moves.ts';
 import {hasReworkMarker} from './rework-marker';
 import {
   browserCleanupDirectory,
@@ -489,7 +491,8 @@ export async function relocateUserEvidenceFile(
   targetUser: Pick<UserRecord, 'organization'>,
   kind: string,
   targetFilename: string,
-  expectedSha256 = ''
+  expectedSha256 = '',
+  queued?: Set<string>
 ) {
   await requireActiveLease(root);
   const targetPath = evidenceStoragePath(targetUser, kind, targetFilename),
@@ -519,6 +522,7 @@ export async function relocateUserEvidenceFile(
         `The edit would overwrite existing evidence at ${result.existing}. Resolve that file collision before changing this user.`
       );
     if (result.missing) throw new Error('The file is no longer at its recorded location.');
+    if (result.queued) queued?.add(result.path);
     return result.path;
   }
   if (isPortableFile(sourceRef)) throw new Error('The selected evidence file does not belong to this browser folder.');
@@ -550,13 +554,19 @@ export async function relocateUserEvidenceFile(
   }
   return targetPath;
 }
-export async function relabelUserArtifacts(root: StorageRoot, previous: UserRecord, next: UserRecord) {
+/** queued, when given, receives the new path of each file whose relabel the launcher left for the next Commit. */
+export async function relabelUserArtifacts(
+  root: StorageRoot,
+  previous: UserRecord,
+  next: UserRecord,
+  queued?: Set<string>
+) {
   return relabelArtifactsForUserIdentity(
     previous,
     next,
     artifact => artifactEvidenceReference(root, previous, artifact),
     (artifact, filename, located) =>
-      relocateUserEvidenceFile(root, located.path, located.ref, next, artifact.kind, filename, artifact.sha256)
+      relocateUserEvidenceFile(root, located.path, located.ref, next, artifact.kind, filename, artifact.sha256, queued)
   );
 }
 export async function ensureBrowserOrganizationDocumentFolders(
@@ -650,10 +660,10 @@ export async function browserPermanentSaarArchiveDirectory(root: FileSystemDirec
 }
 let fullRescanRunOpen = false;
 /**
- * page.tsx opens a Full Rescan run for its scan and for the Clean Up and Apply that follow it. Inside a run the
- * launcher still archives, relabels, organizes, renames and reworks a system-folder file at once, because the run lists
- * the system folder again; outside a run it queues the move for the next Commit, and Rework of a ZIP extracts its PDF
- * in the local copy only.
+ * page.tsx opens a Full Rescan run for its scan and for the Clean Up and Apply that follow it. The launcher queues the
+ * archives, relabels, organizes, renames and reworks of a run for the next Commit, as outside one. The flag tells it to
+ * hold the moves of recorded files while the run's review is open, and to look for a taken name on the system folder
+ * (portable-launcher/PortableShareMovesRun.cs).
  */
 export function setFullRescanRun(open: boolean) {
   fullRescanRunOpen = open;
@@ -1444,7 +1454,7 @@ export type EvidenceRenameResult = {
   cancelled?: boolean | undefined;
   /** A queued rename of a file no record names: Commit applies it without one. */
   unrecorded?: boolean | undefined;
-  /** The hashes of the file whose rename waits, by which its own records are told from another Document's. */
+  /** The hashes of the file whose move waits, by which its own records are told from another Document's. */
   hashes?: string[] | undefined;
 };
 export function applyEvidenceRename(candidate: ScannedEvidence, result: EvidenceRenameResult) {
@@ -1478,6 +1488,7 @@ export async function organizeEvidence(
       collisionPath: result.collision ? result.existing : undefined,
       queued: result.queued,
       cancelled: result.cancelled,
+      hashes: result.sha256,
       ref: result.collision
         ? undefined
         : {
@@ -1612,6 +1623,7 @@ export type PortableMoveResult = {
   existing?: string | undefined;
   queued?: boolean | undefined;
   cancelled?: boolean | undefined;
+  sha256?: string[] | undefined;
 };
 export const portableMoveResult = (
   root: PortableRoot,
@@ -1622,6 +1634,7 @@ export const portableMoveResult = (
   collisionPath: value.collision ? value.existing : undefined,
   queued: value.queued,
   cancelled: value.cancelled,
+  hashes: value.sha256,
   ref: value.collision
     ? undefined
     : {kind: 'portable', systemId: root.systemId, path: value.path, name: value.path.split('/').pop() ?? fallbackName}
@@ -1649,7 +1662,14 @@ export async function organizeEvidenceBatch(
     await response.json(),
     moves.length,
     (
-      value: {organized: string; collision?: boolean; existing?: string; queued?: boolean; cancelled?: boolean},
+      value: {
+        organized: string;
+        collision?: boolean;
+        existing?: string;
+        queued?: boolean;
+        cancelled?: boolean;
+        sha256?: string[];
+      },
       index
     ) =>
       portableMoveResult(
@@ -1659,7 +1679,8 @@ export async function organizeEvidenceBatch(
           collision: value.collision,
           existing: value.existing,
           queued: value.queued === true,
-          cancelled: value.cancelled === true
+          cancelled: value.cancelled === true,
+          sha256: value.sha256
         },
         itemAt(moves, index).candidate.filename
       )
@@ -1772,8 +1793,17 @@ export async function resolveEvidenceCollision(
               })
             }
           : await organizeEvidence(root, candidate.incoming, requireTargetFolder());
-    if (result.collisionPath)
+    if (result.collisionPath) {
+      if (archivedAtCommit && scanPathKey(result.collisionPath) === scanPathKey(candidate.existing.path))
+        return {
+          archived,
+          archivedAtCommit,
+          winnerPath: candidate.incoming.path,
+          winnerFilename: candidate.incoming.filename,
+          followUpError: keptNameAfterCommitMessage
+        };
       throw new Error(`The authoritative incoming file still conflicts with ${result.collisionPath}.`);
+    }
     applyEvidenceRename(candidate.incoming, result);
     return {
       archived,
@@ -1814,7 +1844,7 @@ export async function compressLooseEvidence(root: StorageRoot, candidate: ZipCan
   );
 }
 export type FlattenedSaarArchiveResult = {
-  archived: {source: string; archived: string}[];
+  archived: {source: string; archived: string; queued: boolean}[];
   compressed: {source: string; compressed: string}[];
   errors: {item: ScannedEvidence; message: string}[];
   removedPaths: Set<string>;
@@ -1825,7 +1855,9 @@ export async function archiveFlattenedSaars(
   signal: AbortSignal,
   onProgress?: (processed: number, total: number, filename: string) => void,
   /** Whether this Sync's content check already found the form fillable; undefined reads the file. */
-  knownFillable?: (item: ScannedEvidence) => boolean | undefined
+  knownFillable?: (item: ScannedEvidence) => boolean | undefined,
+  /** Hears of each file as it is compressed or archived, also when the Sync is stopped before the result. */
+  onChanged?: (audit: string) => void
 ): Promise<FlattenedSaarArchiveResult> {
   const candidates = evidence.filter(item => requiresSaarFormClassification(item.filename)),
     result: FlattenedSaarArchiveResult = {archived: [], compressed: [], errors: [], removedPaths: new Set<string>()};
@@ -1877,6 +1909,7 @@ export async function archiveFlattenedSaars(
           // split always returns at least one element, so the fallback is never used.
           compressedName = compressed.split('/').at(-1) ?? compressed;
         result.compressed.push({source: path, compressed});
+        onChanged?.(`FLATTENED SAAR COMPRESSION: ${path} converted to verified ZIP ${compressed}`);
         path = compressed;
         filename = compressedName;
         if (isPortableFile(ref)) ref = {kind: 'portable', systemId: ref.systemId, path, name: compressedName};
@@ -1892,10 +1925,10 @@ export async function archiveFlattenedSaars(
       // A recorded file on the system folder can have the name of this one in the local copy. The launcher then archives
       // only the file that the request gives the hash of.
       const sha256 = isPortableRoot(root) ? await hashEvidenceContainer(ref, filename, signal) : undefined,
-        archived = await withStorageMutationTimeout(
+        {path: archived, queued} = await withStorageMutationTimeout(
           `Permanently archiving flattened SAAR ${filename}`,
           operationSignal =>
-            archiveEvidence(
+            archiveEvidenceResult(
               root,
               {
                 id: `flattened-saar:${path}`,
@@ -1911,7 +1944,10 @@ export async function archiveFlattenedSaars(
             ),
           signal
         );
-      result.archived.push({source: original.path, archived});
+      result.archived.push({source: original.path, archived, queued});
+      onChanged?.(
+        `FLATTENED SAAR ARCHIVE: ${original.path} moved to permanent organization SAAR Archive ${archived}${atCommitSuffix({queued})}`
+      );
       result.removedPaths.add(scanPathKey(original.path));
     } catch (error) {
       throwIfSyncCancelled(signal);
@@ -2171,7 +2207,7 @@ export async function unarchiveEvidenceBatch(
     return paths.map(() => ({ok: false, error: new Error('Unarchive is available only from the Windows launcher.')}));
   return evidenceActionBatch(
     root,
-    paths.map(path => ({action: 'unarchive', path, ...(fullRescanRunOpen ? {fullRescanRun: true} : {})})),
+    paths.map(path => ({action: 'unarchive', path})),
     decodeUnarchiveBatchResult,
     signal
   );

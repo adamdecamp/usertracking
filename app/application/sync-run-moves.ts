@@ -1,14 +1,15 @@
+import type {Artifact} from '../domain/tracker-models.ts';
 import type {PendingSync, SyncNewUser} from '../tracker-workflow-types.ts';
 import {CommitInProgressError, PortableStorageBusyError, SessionLeaseLostError} from '../portable-request-utils.ts';
 import {evidenceMoveBatchSize, evidenceMoveOutcomes} from './evidence-move-batch.ts';
+import {isOwnRecordAt} from './move-review.ts';
 import {clearLastResult, savedReviewLabel, type LastResultsRequest, type SavedLastResults} from './last-results.ts';
 
 /**
- * The file moves of a Full Rescan run and its Sync review (local-first PR 9d). A move the run queues for a recorded
- * file is held by the launcher while the saved review can still be applied, so a Commit leaves it waiting
+ * The file moves of a Full Rescan run and its Sync review (local-first PR 9d and 9e). The run's moves wait for Commit.
+ * One of a recorded file is held by the launcher while the saved review can still be applied, so a Commit leaves it waiting
  * (portable-launcher/PortableSyncRun.cs). The hold ends with the saved review: every place where the page drops a
- * review clears the saved copy, and a Sync does not start while an older one is still there. No run queues a move yet
- * (PR 9e), so `PendingSync.queuedMoves` is empty until then.
+ * review clears the saved copy, and a Sync does not start while an older one is still there.
  */
 
 /** A Sync does not start with this: a new run's moves could be held by the older review. */
@@ -108,3 +109,79 @@ export async function withoutStaleSyncReview(
 /** What a finished Commit says of the moves it left waiting for the open review; empty when there are none. */
 export const heldMovesNote = (count = 0) =>
   count > 0 ? ` ${count} file move${count === 1 ? ' waits' : 's wait'} for the open Sync review.` : '';
+
+/** A Sync that ends early: what becomes of the moves it queued. The launcher may finish a batch the page left. */
+export const queuedMovesStopNote = ' File moves already queued are cancelled or applied at the next Commit.';
+
+/**
+ * No Sync starts while a Commit runs: before the run's review is saved nothing holds its moves, so that Commit would
+ * cancel them. A Commit does not start while a Sync runs (`commitSession`).
+ */
+export const syncBusyMessage = 'Wait for the current Commit or record change to finish, then start Sync.';
+
+/** Apply kept the incoming file: its name is free only once a Commit has archived the other one. */
+export const keptNameAfterCommitMessage =
+  'The other file is archived at Commit. The file you kept has its current name until then; the next Full Rescan or the Document Renamer after that Commit gives it the shared name.';
+
+export const organizingEvidenceDetail =
+  'Accepted evidence goes into its document-type folder; a file on the system folder moves at Commit. Corrected files that pass every rule lose the REWORK marker.';
+
+type MoveResult = {
+  path: string;
+  collisionPath?: string | undefined;
+  queued?: boolean | undefined;
+  cancelled?: boolean | undefined;
+  hashes?: string[] | undefined;
+};
+
+/**
+ * The records follow a file whose move into its document-type folder waits for Commit: its name does not change, so the
+ * review has no row for it, and a Commit cancels a move that the records do not follow. Only the path changes, and only
+ * in the file's own records (by its hashes). A renamed file keeps its record: the review offers the new name. Returns
+ * the same array when nothing changed.
+ */
+export function followOrganizedFile<T extends {artifacts: Artifact[]}>(users: T[], from: string, result: MoveResult) {
+  if (!result.queued || result.collisionPath) return users;
+  const own = (artifact: Artifact) => isOwnRecordAt(artifact, from, result.hashes);
+  return users.some(user => user.artifacts.some(own))
+    ? users.map(user =>
+        user.artifacts.some(own)
+          ? {
+              ...user,
+              artifacts: user.artifacts.map(artifact => (own(artifact) ? {...artifact, path: result.path} : artifact))
+            }
+          : user
+      )
+    : users;
+}
+
+/**
+ * What a Sync's automatic steps did. `apply` gives a file its new path (`rename`) and keeps the path of a move that
+ * waits for Commit, for `PendingSync.queuedMoves`. `audits` are the lines not written yet: each group of steps writes
+ * them when it ends (`write`), and the Sync once more in the end, so a stop in between loses none.
+ */
+export function syncRunMoves<Item extends {path: string}, Result extends MoveResult>(
+  rename: (item: Item, result: Result) => void,
+  append: (lines: string[], systemId: string) => Promise<void>
+) {
+  const queued = new Map<string, string>(),
+    audits: string[] = [];
+  return {
+    audits,
+    apply: (item: Item, result: Result) => {
+      if (!result.collisionPath) queued.delete(pathKey(item.path));
+      if (result.queued && !result.cancelled && !result.collisionPath) queued.set(pathKey(result.path), result.path);
+      rename(item, result);
+    },
+    write: async (systemId: string) => {
+      const lines = audits.splice(0);
+      if (lines.length) await append(lines, systemId);
+    },
+    /** `PendingSync.queuedMoves`, absent when no move waits. */
+    review: () => (queued.size ? {queuedMoves: [...queued.values()]} : {}),
+    summary: () =>
+      queued.size
+        ? ` ${queued.size} file move${queued.size === 1 ? ' on the system folder waits' : 's on the system folder wait'} for Commit.`
+        : ''
+  };
+}

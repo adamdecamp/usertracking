@@ -28,7 +28,7 @@ internal sealed partial class PortableStorage
     // them, also when a file got another time since. Else nothing changes.
     // A record that has another path there counts only when the request gives an earlier name of the file that is at that
     // path now (IsEarlierName). Else the request is a new one that asks for its own path, such as a queued rename or
-    // archive with no other change, or a rename that a Full Rescan run did at once.
+    // archive with no other change, or a rename that was done at once (PortableShareMovesRun.cs).
     private void FollowWrittenRecords(
         string systemId,
         IEnumerable<RecordReference> withoutHash,

@@ -334,9 +334,8 @@ test('a Full Rescan writes the count once, from its own scan, and nothing else d
     page,
     /missingHashAudits=forceFull\?\[missingHashAudit\(sourceUsers,portablePipelineScan,scanResult,scopeLabel,organization\)\]:\[\]/
   );
-  assert.match(page, /normalizationAudits:string\[\]=missingHashAudits,/);
+  assert.match(page, /run\.audits\.push\(\.\.\.missingHashAudits\);/);
   assert.equal(page.split('missingHashAudit(').length - 1, 1);
   assert.equal(page.split('missingHashAudits').length - 1, 2);
   assert.ok(page.indexOf('missingHashAudits=') < page.indexOf('scanResult.rejected.push('));
-  assert.equal(page.split('appendAudits(normalizationAudits,').length - 1, 1);
 });

@@ -449,7 +449,10 @@ internal static partial class PortableStorageTests
             storage.FullAccessWatchInterval = PortableStorage.DefaultFullAccessWatchInterval;
             File.WriteAllText(fencePath, goodFence);
         }
-        Assert(storage.OwnsLease("e2e-system", "e2e-session"), "The fence is restored after the background check test.");
+        Assert(
+            storage.OwnsLease("e2e-system", "e2e-session"),
+            "The fence is restored after the background check test."
+        );
     }
 
     // Local first: a Full Rescan reads the system folder but keeps no Sync Index and no retention marker, on the share
@@ -714,9 +717,7 @@ internal static partial class PortableStorageTests
                 storage.WorkspaceStatus(
                     "commit-files",
                     Encoding.UTF8.GetBytes(
-                        "{\"stateHash\":\""
-                            + Convert.ToString(first["stateHash"], CultureInfo.InvariantCulture)
-                            + "\"}"
+                        "{\"stateHash\":\"" + Convert.ToString(first["stateHash"], CultureInfo.InvariantCulture) + "\"}"
                     )
                 );
             string afterRejected = cleanStatus();
@@ -806,7 +807,8 @@ internal static partial class PortableStorageTests
             );
             Dictionary<string, object> eighth = commit("first@example.mil", "csv,first");
             Assert(
-                Convert.ToBoolean(eighth["noChanges"], CultureInfo.InvariantCulture) && sharedCopies(fallbackMarker) == 0,
+                Convert.ToBoolean(eighth["noChanges"], CultureInfo.InvariantCulture)
+                    && sharedCopies(fallbackMarker) == 0,
                 "Commit must not publish a fallback entry, which may duplicate one in the shared daily file."
             );
 
@@ -817,7 +819,11 @@ internal static partial class PortableStorageTests
                 overflowMarker = newMarker();
             using (var full = new FileStream(sharedDaily, FileMode.Open, FileAccess.Write))
                 full.SetLength(100L * 1024 * 1024 - 16);
-            storage.StoreErrorReport("commit-files", "e.txt", "R.A.P.T.O.R. Error Entry\r\nReport ID: " + overflowMarker);
+            storage.StoreErrorReport(
+                "commit-files",
+                "e.txt",
+                "R.A.P.T.O.R. Error Entry\r\nReport ID: " + overflowMarker
+            );
             Dictionary<string, object> ninth = commit("first@example.mil", "csv,first");
             bool overflowed =
                 File.Exists(overflow)
@@ -828,7 +834,10 @@ internal static partial class PortableStorageTests
                 && warnings(ninth) == "";
             File.WriteAllBytes(sharedDaily, dailyBefore);
             File.Delete(overflow);
-            Assert(overflowed, "A full shared daily file must not hold a queued entry back. Warnings: " + warnings(ninth));
+            Assert(
+                overflowed,
+                "A full shared daily file must not hold a queued entry back. Warnings: " + warnings(ninth)
+            );
 
             // A backup that cannot be written never fails the Commit: it is a warning and is retried at logoff.
             PortableStorage.FailAfterStageForTests = "commit-backup";
@@ -946,10 +955,7 @@ internal static partial class PortableStorageTests
                 return new[]
                 {
                     post("state-commit", recordsSave("local-" + Guid.NewGuid().ToString("N") + "@example.mil")),
-                    post(
-                        "workspace-status",
-                        Encoding.UTF8.GetBytes("{\"stateHash\":\"" + new string('a', 64) + "\"}")
-                    ),
+                    post("workspace-status", Encoding.UTF8.GetBytes("{\"stateHash\":\"" + new string('a', 64) + "\"}")),
                     post("sync-job", Encoding.UTF8.GetBytes(syncJob)),
                     RawLauncherRequest(context, "DELETE", "/api/storage/e2e-system/sync-job", null, true, true),
                     post(
@@ -1029,7 +1035,10 @@ internal static partial class PortableStorageTests
             Action takeOverAfterGoodCheck = () =>
             {
                 File.WriteAllText(fencePath, goodFence);
-                Assert(storage.OwnsLease("e2e-system", "e2e-session"), "Restoring the fence should pass a fresh check.");
+                Assert(
+                    storage.OwnsLease("e2e-system", "e2e-session"),
+                    "Restoring the fence should pass a fresh check."
+                );
                 File.WriteAllText(fencePath, staleFence);
             };
             // Each request that writes the system folder reads the fence again, end to end, even right after a good check.
@@ -1073,7 +1082,8 @@ internal static partial class PortableStorageTests
                     + String.Join("; ", touches)
             );
             Assert(
-                post("state-commit", recordsSave("fourth@example.mil")).StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                post("state-commit", recordsSave("fourth@example.mil"))
+                    .StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
                 "A refused Commit does not stop local saves; they only touch the local copy."
             );
             Func<string> renew = () =>
@@ -2919,7 +2929,11 @@ internal static partial class PortableStorageTests
                                 "saarRequests",
                                 new object[]
                                 {
-                                    new Dictionary<string, object> { { "id", "req-lock-b" }, { "status", "cancelled" } },
+                                    new Dictionary<string, object>
+                                    {
+                                        { "id", "req-lock-b" },
+                                        { "status", "cancelled" },
+                                    },
                                 }
                             },
                         },
@@ -3652,7 +3666,9 @@ internal static partial class PortableStorageTests
                     && !Directory.Exists(Path.Combine(copies, "req-cancelled"))
                     && Directory.Exists(Path.Combine(copies, "req-open"))
                     && Directory.Exists(Path.Combine(copies, "req-unrecorded"))
-                    && storage.ReadAuditLogs("system-1").Contains("SAAR COPIES REMOVED: 2 ended requests no longer open"),
+                    && storage
+                        .ReadAuditLogs("system-1")
+                        .Contains("SAAR COPIES REMOVED: 2 ended requests no longer open"),
                 "After Commit publishes the record, only requests it records as closed or cancelled lose their copies; open requests and folders with no record keep theirs."
             );
         }
@@ -4071,9 +4087,7 @@ internal static partial class PortableStorageTests
             // again, and a different file an uncommitted session left there is replaced.
             byte[] fifth = pdf("security manager signed");
             storage.StoreSaarCopy("system-1", "req-c", Sha256(fifth), fifth, "3");
-            string fifthRecords = withC(
-                new object[] { copy("03.pdf", Sha256(fourth)), copy("04.pdf", Sha256(fifth)) }
-            );
+            string fifthRecords = withC(new object[] { copy("03.pdf", Sha256(fourth)), copy("04.pdf", Sha256(fifth)) });
             PortableStorage.FailAfterStageForTests = "commit-saar-copy-published";
             string fifthInterrupted = failure(() => storage.PublishWorkspace("system-1", commitBody(fifthRecords)));
             File.WriteAllBytes(Path.Combine(copies, "req-c", "04.pdf"), pdf("another session"));
@@ -8709,6 +8723,7 @@ internal static partial class PortableStorageTests
         RunShareMoveOrganizeCases(Path.GetDirectoryName(root));
         RunShareMoveListing(Path.GetDirectoryName(root));
         RunSyncRun(Path.GetDirectoryName(root));
+        RunShareMoveRun(Path.GetDirectoryName(root));
         RunUnarchiveLocal(Path.GetDirectoryName(root));
         RunUnarchiveCases(Path.GetDirectoryName(root));
         RunOlderCommits(Path.GetDirectoryName(root));
@@ -9424,7 +9439,8 @@ internal static partial class PortableStorageTests
         string accountStatusFloor = PortableStorage.MinimumApplicationVersionForAccountStatus,
             verifiedBeforeAccountStatus = storage.ReadManifest("mapping-key");
         bool buildSupportsAccountStatus =
-            PortableStorage.CompareApplicationVersions(PortableStorage.CurrentApplicationVersion, accountStatusFloor) >= 0;
+            PortableStorage.CompareApplicationVersions(PortableStorage.CurrentApplicationVersion, accountStatusFloor)
+            >= 0;
         Assert(
             PortableStorage.CompareApplicationVersions(accountStatusFloor, "1.9.7") > 0,
             "The In Progress minimum application version must be newer than 1.9.7, the last release that predates manifest v14."
@@ -9444,9 +9460,14 @@ internal static partial class PortableStorageTests
                 DatabaseWithAccountStatus("jane.doe@example.test", "inProgress", false, 14, accountStatusFloor)
             );
             verifiedBeforeAccountStatus = storage.ReadManifest("mapping-key");
-            var savedCatalog = (Dictionary<string, object>)Json.DeserializeObject(
-                File.ReadAllText(Path.Combine(root, "System", "information-system-user-tracker.json"), Encoding.UTF8)
-            );
+            var savedCatalog =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        File.ReadAllText(
+                            Path.Combine(root, "System", "information-system-user-tracker.json"),
+                            Encoding.UTF8
+                        )
+                    );
             Assert(
                 verifiedBeforeAccountStatus.Contains("\"accountStatus\":\"inProgress\"")
                     && verifiedBeforeAccountStatus.Contains("\"version\":14")
@@ -10606,7 +10627,7 @@ internal static partial class PortableStorageTests
             ordinaryReworkArchiveRejected && File.Exists(reworkCollisionPath),
             "Ordinary archive requests must not archive a REWORK-marked file."
         );
-        // A file on the system folder moves at once only inside a Full Rescan run; outside one it waits for Commit.
+        // Inside a Full Rescan run as outside one, a file on the system folder waits for Commit.
         var reworkCollisionArchive =
             (Dictionary<string, object>)
                 Json.DeserializeObject(
@@ -10614,15 +10635,28 @@ internal static partial class PortableStorageTests
                 );
         string reworkCollisionArchivedRelative = Convert.ToString(reworkCollisionArchive["archived"]);
         Assert(
-            !File.Exists(reworkCollisionPath)
+            File.Exists(reworkCollisionPath)
+                && Convert.ToBoolean(reworkCollisionArchive["queued"])
                 && reworkCollisionArchivedRelative.StartsWith(
                     "Organizations/GOV/GOV Archive/",
                     StringComparison.OrdinalIgnoreCase
                 )
-                && File.Exists(
+                && !File.Exists(
                     Path.Combine(root, reworkCollisionArchivedRelative.Replace('/', Path.DirectorySeparatorChar))
                 ),
-            "Operator-approved collision cleanup should transactionally archive a verified REWORK-marked loser."
+            "Operator-approved collision cleanup should queue the archive of a REWORK-marked loser for Commit."
+        );
+        // Taken back, so that no move waits when the Full Rescans below start.
+        InvokePrivate(
+            storage,
+            "QueueShareMove",
+            "mapping-key",
+            reworkCollisionArchivedRelative,
+            reworkCollisionRelative.Replace('\\', '/'),
+            "archive",
+            null,
+            null,
+            true
         );
         string protectedSupportDirectory = Path.Combine(root, "System", "Reports");
         Directory.CreateDirectory(protectedSupportDirectory);
@@ -11140,10 +11174,10 @@ internal static partial class PortableStorageTests
             "Bulk Unarchive should discover ZIP evidence recursively beneath the selected mapped-system folder."
         );
         string bulkRelativeOne = Path.Combine("Bulk Unarchive", Path.GetFileName(bulkZipOne));
-        // Inside a Full Rescan run Unarchive still extracts in place (outside one: PortableUnarchiveLocalTests.cs).
+        // A ZIP outside Organizations/ is extracted in place (one there: PortableUnarchiveLocalTests.cs).
         var unarchiveResponse =
             (Dictionary<string, object>)
-                Json.DeserializeObject(storage.UnarchiveEvidence("mapping-key", bulkRelativeOne, true));
+                Json.DeserializeObject(storage.UnarchiveEvidence("mapping-key", bulkRelativeOne));
         string unarchivedRelative = Convert.ToString(unarchiveResponse["unarchived"]),
             unarchivedPath = Path.Combine(root, unarchivedRelative.Replace('/', Path.DirectorySeparatorChar));
         Assert(
@@ -13060,10 +13094,12 @@ internal static partial class PortableStorageTests
             string workspace = storage.LocalWorkspacePath("changed-f");
             File.WriteAllBytes(Path.Combine(workspace, "Organizations", "GOV", changedName), changedBytes);
             string organized = Convert.ToString(
-                ((Dictionary<string, object>)
-                    Json.DeserializeObject(
-                        storage.OrganizeEvidence("changed-f", "Organizations/GOV/" + changedName, "DoD Cyber Cert")
-                    ))["organized"]
+                (
+                    (Dictionary<string, object>)
+                        Json.DeserializeObject(
+                            storage.OrganizeEvidence("changed-f", "Organizations/GOV/" + changedName, "DoD Cyber Cert")
+                        )
+                )["organized"]
             );
             string local = Directory
                 .EnumerateFiles(Path.Combine(workspace, "Organizations"), changedName, SearchOption.AllDirectories)
@@ -13104,10 +13140,12 @@ internal static partial class PortableStorageTests
             string workspace = storage.LocalWorkspacePath("changed-g");
             File.WriteAllBytes(Path.Combine(workspace, "Organizations", "GOV", changedName), recordedBytes);
             string organized = Convert.ToString(
-                ((Dictionary<string, object>)
-                    Json.DeserializeObject(
-                        storage.OrganizeEvidence("changed-g", "Organizations/GOV/" + changedName, "DoD Cyber Cert")
-                    ))["organized"]
+                (
+                    (Dictionary<string, object>)
+                        Json.DeserializeObject(
+                            storage.OrganizeEvidence("changed-g", "Organizations/GOV/" + changedName, "DoD Cyber Cert")
+                        )
+                )["organized"]
             );
             string local = Directory
                 .EnumerateFiles(Path.Combine(workspace, "Organizations"), changedName, SearchOption.AllDirectories)
@@ -13253,10 +13291,12 @@ internal static partial class PortableStorageTests
                     completeZip = Path.Combine(organizationRoot, "GOV Complete", name + ".zip");
                 File.WriteAllBytes(intake, first);
                 string canonical = Convert.ToString(
-                    ((Dictionary<string, object>)
-                        Json.DeserializeObject(
-                            storage.OrganizeEvidence(systemId, "Organizations/GOV/" + name, "DoD Cyber Cert")
-                        ))["organized"]
+                    (
+                        (Dictionary<string, object>)
+                            Json.DeserializeObject(
+                                storage.OrganizeEvidence(systemId, "Organizations/GOV/" + name, "DoD Cyber Cert")
+                            )
+                    )["organized"]
                 );
                 string compressedFirst = storage.CompressEvidence(systemId, canonical);
                 Assert(
@@ -13327,10 +13367,12 @@ internal static partial class PortableStorageTests
 
                 File.WriteAllBytes(intake, second);
                 string reorganized = Convert.ToString(
-                    ((Dictionary<string, object>)
-                        Json.DeserializeObject(
-                            storage.OrganizeEvidence(systemId, "Organizations/GOV/" + name, "DoD Cyber Cert")
-                        ))["organized"]
+                    (
+                        (Dictionary<string, object>)
+                            Json.DeserializeObject(
+                                storage.OrganizeEvidence(systemId, "Organizations/GOV/" + name, "DoD Cyber Cert")
+                            )
+                    )["organized"]
                 );
                 string response = null,
                     failure = null;
@@ -13549,8 +13591,8 @@ internal static partial class PortableStorageTests
                 Dictionary<string, object> result;
                 try
                 {
-                    result = (Dictionary<string, object>)
-                        Json.DeserializeObject(storage.PublishWorkspace(systemId, request));
+                    result =
+                        (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace(systemId, request));
                 }
                 finally
                 {
@@ -13778,7 +13820,8 @@ internal static partial class PortableStorageTests
             failure = lockedRead();
             Assert(
                 failure == null,
-                "A local copy whose time changed but whose bytes still match must be hashed again and used; got " + failure
+                "A local copy whose time changed but whose bytes still match must be hashed again and used; got "
+                    + failure
             );
 
             byte[] tampered = (byte[])committed.Clone();
@@ -13967,9 +14010,10 @@ internal static partial class PortableStorageTests
         return (Dictionary<string, object>)
             (
                 (object[])
-                    ((Dictionary<string, object>)((object[])((Dictionary<string, object>)result["manifest"])["users"])[0])[
-                        "artifacts"
-                    ]
+                    (
+                        (Dictionary<string, object>)
+                            ((object[])((Dictionary<string, object>)result["manifest"])["users"])[0]
+                    )["artifacts"]
             )[index];
     }
 
@@ -14180,7 +14224,9 @@ internal static partial class PortableStorageTests
             CreatedUtc = "2026-12-17T14:00:00.0000000Z",
             RequestedStateHash = new string('a', 64),
             Envelope = Encoding.UTF8.GetBytes(
-                "{\"database\":" + Database(systemId + "@example.test") + ",\"csv\":\"Last,First\\r\\nTest,User\\r\\n\"}"
+                "{\"database\":"
+                    + Database(systemId + "@example.test")
+                    + ",\"csv\":\"Last,First\\r\\nTest,User\\r\\n\"}"
             ),
             Phase = "accepted",
         };
@@ -14343,7 +14389,8 @@ internal static partial class PortableStorageTests
             storage.SaveCommitJob(job);
             release.Join();
             Assert(
-                storage.LoadCommitJob(systemId).Job.Attempt == 2 && !Directory.EnumerateFiles(workspace, ".isut-*").Any(),
+                storage.LoadCommitJob(systemId).Job.Attempt == 2
+                    && !Directory.EnumerateFiles(workspace, ".isut-*").Any(),
                 "A job file released during the retries is replaced whole."
             );
             storage.DeleteCommitJob(systemId);

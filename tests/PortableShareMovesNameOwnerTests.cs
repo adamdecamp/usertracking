@@ -155,12 +155,12 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A Full Rescan run renames at once and leaves nothing in the local evidence map. It gives another file the name
-    // Bb, and the page records that file there with no hash. kind: "chained", a move from First through Bb to Cc was
-    // committed before; "review", the rename of First to Bb was left for review, as the file was locked; "kept", the
-    // same and then Keep Where It Is, which does not send the page's record back to First; "kept-first", Keep Where It
-    // Is came before the run. The record stays at Bb with the other file. recorded: First has a record with no hash as
-    // well. stop and opened: PublishAgain.
+    // A Full Rescan of an older release renames at once and leaves nothing in the map (MoveOnShare). It gives another
+    // file the name Bb, and the page records that file there with no hash. kind: "chained", a move from First through
+    // Bb to Cc was committed before; "review", the rename of First to Bb was left for review, as the file was locked;
+    // "kept", the same and then Keep Where It Is, which does not send the page's record back to First; "kept-first",
+    // Keep Where It Is came before the run. The record stays at Bb with the other file. recorded: First has a record
+    // with no hash as well. stop and opened: PublishAgain.
     private static void RunShareMoveNameTakenInRescan(
         string parent,
         string kind,
@@ -209,7 +209,7 @@ internal static partial class PortableStorageTests
             }
             Dictionary<string, object> kept =
                 kind == "kept-first" ? PostReview(fixture, "dismiss", first, first) : null;
-            fixture.Storage.NormalizeEvidenceFilename(fixture.SystemId, second, OrganizeName("Bb"), true);
+            MoveOnShare(fixture, second, name);
             AddRecord(fixture, name, null);
             if (kind == "kept")
             {

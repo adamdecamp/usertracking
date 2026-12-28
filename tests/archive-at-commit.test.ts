@@ -6,13 +6,14 @@ import type {ArchiveCandidate} from '../app/tracker-workflow-types.ts';
 import {readSource} from './support/read-source.ts';
 
 // Local-first PR 8c: an archive of a committed file is queued by the launcher and applied at Commit. The page sends the
-// recorded hash so the launcher need not read the file from the system folder, and marks a Full Rescan run, inside
-// which archives still move at once.
+// recorded hash so the launcher need not read the file from the system folder, and marks a Full Rescan run, whose
+// moves of recorded files the launcher holds while the run's review is open (PR 9e).
 
 const read = (path: string) => readSource(new URL(path, import.meta.url), 'utf8');
 const page = read('../app/page.tsx'),
   evidence = read('../app/evidence-storage.ts'),
   preparation = read('../app/application/commit-preparation.ts'),
+  storage = read('../portable-launcher/PortableStorage.cs'),
   launcher = read('../portable-launcher/Program.cs'),
   batches = read('../portable-launcher/PortableBatchMoves.cs');
 
@@ -49,7 +50,7 @@ test('the archive of a flattened SAAR gives the hash of the ZIP, compressed just
     ),
     compressed = step.indexOf('compressLooseEvidence('),
     hashed = step.indexOf('sha256=isPortableRoot(root)?await hashEvidenceContainer(ref,filename,signal):undefined,'),
-    archived = step.indexOf('archiveEvidence(root,');
+    archived = step.indexOf('archiveEvidenceResult(root,');
   assert.ok(compressed > 0 && hashed > compressed && archived > hashed);
   assert.match(step.slice(archived), /kind:'SAAR',filename,path,currentFilename:'',sha256,ref\}/);
 });
@@ -78,6 +79,16 @@ test('every archive caller sends the recorded hash it has', () => {
     batches,
     /item\.TryGetValue\("fullRescanRun", out fullRescan\) && fullRescan is bool && \(bool\)fullRescan/
   );
+  // Inside a run the archive is queued as outside one, and the flag goes along for the hold.
+  assert.match(
+    storage,
+    /waitingMove = QueueCommittedArchive\(systemId, relative, requestedFilename, allowReworkSource, sha256, dropFromRecords, fullRescanRun\);/
+  );
+});
+
+test('the archive of a flattened SAAR says that it waits for Commit', () => {
+  assert.match(evidence, /FLATTENED SAAR ARCHIVE: [^`]*\$\{archived\}\$\{atCommitSuffix\(\{queued\}\)\}`/);
+  assert.match(page, /permanent organization SAAR Archive\$\{atCommitSuffix\(item\)\}\.`/);
 });
 
 test('a Full Rescan run is open for its scan and for its Clean Up and Apply, and closed afterwards', () => {

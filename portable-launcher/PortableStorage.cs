@@ -1163,9 +1163,7 @@ internal sealed partial class PortableStorage : IDisposable
                 Path.Combine(systemDirectory, relative.Replace('/', Path.DirectorySeparatorChar))
             );
             if (!path.StartsWith(shardRootPrefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
-                throw new InvalidDataException(
-                    "A required records section is missing or outside managed storage."
-                );
+                throw new InvalidDataException("A required records section is missing or outside managed storage.");
             byte[] bytes = ReadAllBytesWithRetry(path, ManifestLimit);
             if (!String.Equals(Sha256Bytes(bytes), expectedHash, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("A records section failed its SHA-256 integrity check.");
@@ -1222,9 +1220,7 @@ internal sealed partial class PortableStorage : IDisposable
             }
         }
         if (positionedUsers.Count != expectedTotal)
-            throw new InvalidDataException(
-                "The records catalog user count does not match its records sections."
-            );
+            throw new InvalidDataException("The records catalog user count does not match its records sections.");
         object[] users = positionedUsers.OrderBy(value => value.Item1).Select(value => value.Item2).ToArray();
         var storedLogical = new Dictionary<string, object>
         {
@@ -1325,9 +1321,7 @@ internal sealed partial class PortableStorage : IDisposable
             if (File.Exists(path))
             {
                 if (!String.Equals(TryFileHash(path), hash, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException(
-                        "An existing records section failed its SHA-256 integrity check."
-                    );
+                    throw new InvalidDataException("An existing records section failed its SHA-256 integrity check.");
             }
             else
             {
@@ -4527,10 +4521,9 @@ internal sealed partial class PortableStorage : IDisposable
         // While a move waits for Commit, the file is still at its old place on the system folder.
         string root,
             waiting = WaitingShareMoveSource(systemId, relative),
-            path =
-                waiting == null
-                    ? ResolveEvidencePath(systemId, relative, out root)
-                    : SafeRelativePath(root = Root(systemId), waiting);
+            path = waiting == null
+                ? ResolveEvidencePath(systemId, relative, out root)
+                : SafeRelativePath(root = Root(systemId), waiting);
         if (!File.Exists(path))
             throw new FileNotFoundException("The selected evidence file no longer exists.");
         EnsureReparseSafePath(root, path);
@@ -4729,17 +4722,16 @@ internal sealed partial class PortableStorage : IDisposable
             string waitingMove = ArchiveWaitingShareMove(systemId, relative, requestedFilename, allowReworkSource);
             if (waitingMove != null)
                 return waitingMove;
-            // Outside a Full Rescan run, a file on the system folder is archived at Commit (PortableShareMovesArchive.cs).
-            waitingMove = fullRescanRun
-                ? null
-                : QueueCommittedArchive(
-                    systemId,
-                    relative,
-                    requestedFilename,
-                    allowReworkSource,
-                    sha256,
-                    dropFromRecords
-                );
+            // A file on the system folder is archived at Commit (PortableShareMovesArchive.cs).
+            waitingMove = QueueCommittedArchive(
+                systemId,
+                relative,
+                requestedFilename,
+                allowReworkSource,
+                sha256,
+                dropFromRecords,
+                fullRescanRun
+            );
             if (waitingMove != null)
                 return waitingMove;
             string alreadyArchived,
@@ -4837,7 +4829,9 @@ internal sealed partial class PortableStorage : IDisposable
                 LocalWorkspaceRoot(systemId),
                 directory,
                 Relative(root, directory).Replace(Path.DirectorySeparatorChar, '/') + "/",
-                archiveFilename
+                archiveFilename,
+                0,
+                LedgerNamesHeld(systemId, root)
             );
             string transaction = BeginTransaction(
                 root,
@@ -5727,8 +5721,8 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
-            // Outside a Full Rescan run, Rework changes nothing on the system folder (PortableShareMovesRework.cs).
-            string atCommit = fullRescanRun ? null : ReworkOutsideFullRescan(systemId, relative);
+            // Rework changes nothing on the system folder (PortableShareMovesRework.cs).
+            string atCommit = ReworkAtCommit(systemId, relative, fullRescanRun);
             if (atCommit != null)
                 return atCommit;
             RefuseWaitingShareMove(systemId, relative);
@@ -5881,12 +5875,12 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    public string UnarchiveEvidence(string systemId, string relative, bool fullRescanRun = false)
+    public string UnarchiveEvidence(string systemId, string relative)
     {
         lock (RootLock(systemId))
         {
-            // Outside a Full Rescan run the PDF goes to the local copy and Commit copies it (PortableUnarchiveLocal.cs).
-            string local = fullRescanRun ? null : UnarchiveCommittedLocally(systemId, relative);
+            // The PDF goes to the local copy and Commit copies it (PortableUnarchiveLocal.cs).
+            string local = UnarchiveCommittedLocally(systemId, relative);
             if (local != null)
                 return local;
             string root,
@@ -6024,12 +6018,11 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
-            string waitingMove = OrganizeWaitingShareMove(systemId, relative, folder);
+            string waitingMove = OrganizeWaitingShareMove(systemId, relative, folder, fullRescanRun);
             if (waitingMove != null)
                 return waitingMove;
-            // Outside a Full Rescan run, a file on the system folder is organized at Commit
-            // (PortableShareMovesOrganize.cs).
-            waitingMove = fullRescanRun ? null : QueueCommittedOrganize(systemId, relative, folder);
+            // A file on the system folder is organized at Commit (PortableShareMovesOrganize.cs).
+            waitingMove = QueueCommittedOrganize(systemId, relative, folder, fullRescanRun);
             if (waitingMove != null)
                 return waitingMove;
             string root,
@@ -6075,7 +6068,12 @@ internal sealed partial class PortableStorage : IDisposable
             RequireDestinationFits(systemId, root, local, canonical, previous);
             Directory.CreateDirectory(directory);
             string destination = Path.Combine(directory, Path.GetFileName(source));
-            bool ledgerHoldsName = LocalNameTaken(systemId, local, canonical, previous);
+            bool ledgerHoldsName = LocalNameTaken(
+                systemId,
+                local,
+                local ? canonical : Relative(root, destination).Replace(Path.DirectorySeparatorChar, '/'),
+                previous
+            );
             if (String.Equals(source, destination, StringComparison.OrdinalIgnoreCase) && !ledgerHoldsName)
             {
                 if (local)
@@ -6152,12 +6150,11 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
-            string waitingMove = RenameWaitingShareMove(systemId, relative, filename);
+            string waitingMove = RenameWaitingShareMove(systemId, relative, filename, fullRescanRun);
             if (waitingMove != null)
                 return waitingMove;
-            // Outside a Full Rescan run, a file on the system folder is renamed at Commit
-            // (PortableShareMovesOrganize.cs).
-            waitingMove = fullRescanRun ? null : QueueCommittedRename(systemId, relative, filename);
+            // A file on the system folder is renamed at Commit (PortableShareMovesOrganize.cs).
+            waitingMove = QueueCommittedRename(systemId, relative, filename, fullRescanRun);
             if (waitingMove != null)
                 return waitingMove;
             string root,
@@ -6281,14 +6278,20 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
-            string chained = RelabelWaitingShareMove(systemId, relative, organization, kind, filename);
+            string chained = RelabelWaitingShareMove(systemId, relative, organization, kind, filename, fullRescanRun);
             if (chained != null)
                 return chained;
             RefuseWaitingShareMove(systemId, relative);
-            // Outside a Full Rescan run, a file on the system folder is relabeled at Commit (PortableShareMovesRelabel.cs).
-            chained = fullRescanRun
-                ? null
-                : QueueCommittedRelabel(systemId, relative, organization, kind, filename, expectedSha256);
+            // A file on the system folder is relabeled at Commit (PortableShareMovesRelabel.cs).
+            chained = QueueCommittedRelabel(
+                systemId,
+                relative,
+                organization,
+                kind,
+                filename,
+                expectedSha256,
+                fullRescanRun
+            );
             if (chained != null)
                 return chained;
             string root,
@@ -8281,9 +8284,7 @@ internal sealed partial class PortableStorage : IDisposable
             || !value.ContainsKey("users")
             || !value.ContainsKey("recognitionAliases")
         )
-            throw new InvalidDataException(
-                "The records file format is invalid or uses a newer unsupported schema."
-            );
+            throw new InvalidDataException("The records file format is invalid or uses a newer unsupported schema.");
         string minimumVersion = RequiredBoundedString(value, "minimumApplicationVersion", 40, false, "records file"),
             lastWriterVersion = RequiredBoundedString(value, "lastWriterVersion", 40, false, "records file");
         if (CompareApplicationVersions(minimumVersion, CurrentApplicationVersion) > 0)
@@ -8428,7 +8429,10 @@ internal sealed partial class PortableStorage : IDisposable
         object raw;
         if (!record.TryGetValue(key, out raw) || !(raw is string))
             throw new InvalidDataException(
-                (label == "records file" ? "The records file" : "A " + label + " record") + " has an invalid " + key + " field."
+                (label == "records file" ? "The records file" : "A " + label + " record")
+                    + " has an invalid "
+                    + key
+                    + " field."
             );
         string value = (string)raw;
         if (
@@ -8437,7 +8441,10 @@ internal sealed partial class PortableStorage : IDisposable
             || (!allowEmpty && String.IsNullOrWhiteSpace(value))
         )
             throw new InvalidDataException(
-                (label == "records file" ? "The records file" : "A " + label + " record") + " has an invalid " + key + " field."
+                (label == "records file" ? "The records file" : "A " + label + " record")
+                    + " has an invalid "
+                    + key
+                    + " field."
             );
         return value;
     }
@@ -8470,7 +8477,10 @@ internal sealed partial class PortableStorage : IDisposable
         object[] values = ObjectArray(raw);
         if (values.Length > maximum)
             throw new InvalidDataException(
-                (label == "records file" ? "The records file" : "A " + label + " record") + " exceeds the " + key + " limit."
+                (label == "records file" ? "The records file" : "A " + label + " record")
+                    + " exceeds the "
+                    + key
+                    + " limit."
             );
         return values;
     }
@@ -9091,9 +9101,7 @@ internal sealed partial class PortableStorage : IDisposable
             throw new FileNotFoundException("The local copy is missing or incomplete.");
         byte[] bytes = File.ReadAllBytes(path);
         if (bytes.LongLength <= 0 || bytes.LongLength > ManifestLimit * 2)
-            throw new InvalidDataException(
-                "The protected local copy is empty or exceeds the safety limit."
-            );
+            throw new InvalidDataException("The protected local copy is empty or exceeds the safety limit.");
         string expected = ReadText(checksumPath, 1024).Trim(),
             actual = Sha256Bytes(bytes);
         if (!IsSha256(expected) || !String.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
@@ -9244,9 +9252,7 @@ internal sealed partial class PortableStorage : IDisposable
             );
         }
         if (clear.LongLength <= 0 || clear.LongLength > clearLimit)
-            throw new InvalidDataException(
-                "The protected local copy file is empty or exceeds its safety limit."
-            );
+            throw new InvalidDataException("The protected local copy file is empty or exceeds its safety limit.");
         try
         {
             return new UTF8Encoding(false, true).GetString(clear).TrimStart('\uFEFF');
@@ -9370,10 +9376,9 @@ internal sealed partial class PortableStorage : IDisposable
                             ? Convert.ToString(artifact["sha256"], CultureInfo.InvariantCulture)
                             : "";
                     string zipCanonical = ZipPathOf(canonical),
-                        place =
-                            held.Count + freeNamed.Length == 0
-                                ? zipCanonical
-                                : CommitZipPlace(artifact, organization, zipCanonical),
+                        place = held.Count + freeNamed.Length == 0
+                            ? zipCanonical
+                            : CommitZipPlace(artifact, organization, zipCanonical),
                         lookup = String.IsNullOrWhiteSpace(previous) ? canonical : previous,
                         waitingName = WaitingZipName(freeNamed, root, place, lookup, expected);
                     zipCanonical = waitingName ?? zipCanonical;
@@ -9491,9 +9496,7 @@ internal sealed partial class PortableStorage : IDisposable
                     }
                     string validationError;
                     if (!TryValidateEvidenceFile(zip, out validationError))
-                        throw new InvalidDataException(
-                            "The prepared Commit ZIP failed validation: " + validationError
-                        );
+                        throw new InvalidDataException("The prepared Commit ZIP failed validation: " + validationError);
                     hashCache.Invalidate(zip);
                     if (nameHeld && !compressedSource)
                         zipCanonical = FreeZipName(systemId, records, place, hashCache.Pdf(zip));
@@ -12536,9 +12539,7 @@ internal sealed partial class PortableStorage : IDisposable
                     {
                         total += read;
                         if (total > EvidenceLimit)
-                            throw new InvalidDataException(
-                                "A staged evidence file exceeds the Commit size limit."
-                            );
+                            throw new InvalidDataException("A staged evidence file exceeds the Commit size limit.");
                         sha.TransformBlock(buffer, 0, read, buffer, 0);
                         output.Write(buffer, 0, read);
                     }

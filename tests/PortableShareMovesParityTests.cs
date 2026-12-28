@@ -46,7 +46,7 @@ internal static partial class PortableStorageTests
 
     internal static void RunShareMoveParity(string parent)
     {
-        ParityRow[] rows = ParityRows();
+        ParityRow[] rows = ParityRows().Concat(ParityRunRows()).ToArray();
         ParityCompare(parent, rows);
         RunShareMoveParityNameFit(parent, rows);
         RunShareMoveParityJobStops(parent);

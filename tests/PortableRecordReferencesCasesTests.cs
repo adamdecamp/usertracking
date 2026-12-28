@@ -68,9 +68,10 @@ internal static partial class PortableStorageTests
     }
 
     // The Documents were moved, so their receipts on this computer have two names, and then a first name is in use again. The
-    // record that names it stays there. First a Full Rescan run gives the renamed file its name back at once, then another
-    // file gets the first name of the organized one at Commit, and its record names that file now. These Commits have no
-    // other edit. At last another operator renames a file with a recorded hash back, and this computer commits an edit.
+    // record that names it stays there. First the renamed file gets its name back on the system folder at once, then
+    // another file gets the first name of the organized one at Commit, and its record names that file now. These
+    // Commits have no other edit. At last another operator renames a file with a recorded hash back, and this computer
+    // commits an edit.
     private static void ReuseFirstNames(ReferenceFixture fixture, string parent)
     {
         ReferenceCase renamed = fixture.Cases[0],
@@ -85,7 +86,7 @@ internal static partial class PortableStorageTests
             );
         GiveFirstName(fixture, renamed, renamed.OwnPath, true);
         fixture.Storage.PublishWorkspace(fixture.Id, UneditedReferenceRequest(fixture));
-        AssertReferences(fixture, "renamed back in a Full Rescan run");
+        AssertReferences(fixture, "renamed back on the system folder");
         AddSharedFile(fixture.Move, added, "new " + organized.Tag);
         GiveFirstName(fixture, organized, added, false);
         fixture.Storage.PublishWorkspace(fixture.Id, UneditedReferenceRequest(fixture));
@@ -118,16 +119,21 @@ internal static partial class PortableStorageTests
         Assert(warnings.Length == 0, "No file was left out: " + String.Join(" | ", warnings));
     }
 
-    // The file at path gets the first name of the case, at once in a Full Rescan run, and the record names it.
-    private static void GiveFirstName(ReferenceFixture fixture, ReferenceCase item, string path, bool run)
+    // The file at path gets the first name of the case, at Commit or at once (MoveOnShare), and the record names it.
+    private static void GiveFirstName(ReferenceFixture fixture, ReferenceCase item, string path, bool atOnce)
     {
-        Dictionary<string, object> answer = Decode(
-            fixture.Storage.NormalizeEvidenceFilename(fixture.Id, path, Path.GetFileName(item.Zip), run)
-        );
-        Assert(
-            (string)answer["renamed"] == item.Zip && answer.ContainsKey("queued") != run,
-            "The file gets the first name: " + Json.Serialize(answer)
-        );
+        if (atOnce)
+            MoveOnShare(fixture.Move, path, item.Zip);
+        else
+        {
+            Dictionary<string, object> answer = Decode(
+                fixture.Storage.NormalizeEvidenceFilename(fixture.Id, path, Path.GetFileName(item.Zip))
+            );
+            Assert(
+                (string)answer["renamed"] == item.Zip && Equals(answer["queued"], true),
+                "The file gets the first name: " + Json.Serialize(answer)
+            );
+        }
         PointArtifact(item.Own, item.Zip);
         item.OwnPath = item.Zip;
     }

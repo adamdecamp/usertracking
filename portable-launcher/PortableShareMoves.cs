@@ -10,8 +10,9 @@ using System.Linq;
 // file still at P. Commit applies the moves (PortableShareMovesCommit.cs, PortableShareMovesStage.cs and
 // PortableShareMovesRetire.cs). New moves are queued by the Archive route (PortableShareMovesArchive.cs), the relabel
 // route (PortableShareMovesRelabel.cs), the organize and normalize routes (PortableShareMovesOrganize.cs), the Rework
-// route (PortableShareMovesRework.cs) and Try Again on a move left for review. A Full Rescan does not start while moves
-// wait; its listings show them as done (PortableShareMovesListing.cs).
+// route (PortableShareMovesRework.cs) and Try Again on a move left for review, in a Full Rescan run as well
+// (PortableShareMovesRun.cs). A Full Rescan does not start while moves wait; its listings show them as done
+// (PortableShareMovesListing.cs).
 internal sealed partial class PortableStorage
 {
     private static readonly string[] ShareMoveActions =
@@ -224,7 +225,8 @@ internal sealed partial class PortableStorage
     }
 
     // stamp: P's size and time when sha256 was read from P itself (HashShareMoveSource), else null. earlier: names that
-    // the records may give the file, of the move left for review that Try Again queues.
+    // the records may give the file, of the move left for review that Try Again queues. held: the token of the Full
+    // Rescan run that holds the move (RunHold), else null.
     private string QueueHashedShareMove(
         string systemId,
         string source,
@@ -234,7 +236,8 @@ internal sealed partial class PortableStorage
         string sha256,
         bool recordsNamedSource,
         ShareMoveStamp stamp,
-        IEnumerable<string> earlier = null
+        IEnumerable<string> earlier = null,
+        string held = null
     )
     {
         if (!ShareMoveActions.Contains(action ?? "", StringComparer.Ordinal))
@@ -332,6 +335,8 @@ internal sealed partial class PortableStorage
             committed["shareMoveId"] = moveId;
             committed["shareMoveSha256"] = expected.ToLowerInvariant();
             committed["shareMoveRecordsNamedSource"] = recordsNamedSource;
+            if (held != null)
+                committed[ShareMoveHeldField] = held;
             SetShareMoveStamp(committed, stamp, expected);
             SetShareMoveAction(committed, action, bucket);
             SetAliases(
@@ -402,30 +407,6 @@ internal sealed partial class PortableStorage
             || (HasPendingShareMove(item) && SamePath(MapField(item, "shareSource"), relative))
             || OldCopySources(item).Any(source => SamePath(source, relative))
         );
-    }
-
-    // Local count of waiting moves: the protected status record, or the map when the record does not know it.
-    private int PendingShareMoveCount(string systemId)
-    {
-        LocalWorkspaceState state = ReadLocalWorkspaceState(LocalWorkspaceRoot(systemId));
-        if (state != null && state.PendingEvidenceCount >= 0 && state.PendingMoveCount >= 0)
-            return state.PendingMoveCount;
-        return ReadLocalEvidenceMap(systemId).Values.Count(HasPendingShareMove);
-    }
-
-    // A Full Rescan moves files on the system folder at once, so it is refused when a run starts while moves wait. The
-    // listings inside a run are not refused. Old copies not yet removed and review entries never block it.
-    private void RefuseFullRescanWhileMovesWait(string systemId)
-    {
-        int waiting = PendingShareMoveCount(systemId);
-        if (waiting > 0)
-            throw new InvalidDataException(
-                "Commit the "
-                    + waiting.ToString(CultureInfo.InvariantCulture)
-                    + " waiting file move"
-                    + (waiting == 1 ? "" : "s")
-                    + " before a Full Rescan."
-            );
     }
 
     // The waiting-move and review counts from the map itself, for a status record that does not know them (an older

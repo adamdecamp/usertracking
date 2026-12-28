@@ -55,7 +55,7 @@ internal static partial class PortableStorageTests
             );
             Dictionary<string, object> fullRescan = ReworkBatch(fixture, target, true);
             Assert(
-                (string)fullRescan["reworked"] == expected && File.Exists(SharePath(fixture, expected)),
+                (string)fullRescan["reworked"] == expected && ShareSnapshot(fixture) == shareBefore,
                 "A Full Rescan run gives the same name: " + Json.Serialize(fullRescan)
             );
         }

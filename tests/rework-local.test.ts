@@ -44,7 +44,7 @@ test('every Rework caller sends the Full Rescan run flag, and the launcher honou
   );
   assert.match(
     storage,
-    /string atCommit = fullRescanRun \? null : ReworkOutsideFullRescan\(systemId, relative\);\s*if \(atCommit != null\)\s+return atCommit;\s*RefuseWaitingShareMove\(systemId, relative\);/
+    /string atCommit = ReworkAtCommit\(systemId, relative, fullRescanRun\);\s*if \(atCommit != null\)\s+return atCommit;\s*RefuseWaitingShareMove\(systemId, relative\);/
   );
 });
 

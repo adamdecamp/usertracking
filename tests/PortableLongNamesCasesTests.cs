@@ -452,7 +452,8 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // In a Full Rescan run Archive and the retention sweep move the file at once; their names fit this computer too.
+    // In a Full Rescan run Archive leaves the file for Commit, and the retention sweep moves it at once; their names fit
+    // this computer too.
     private static void RunLongNameFullRescanArchive(string parent)
     {
         const string id = "ln-full";
@@ -470,6 +471,8 @@ internal static partial class PortableStorageTests
             string archived = Convert.ToString(
                 Decode(storage.ArchiveEvidence(id, PathLengthCert + name, "", false, null, true))["archived"]
             );
+            PointArtifact(system.Artifacts[system.Artifacts.Count - 1], archived);
+            LongNameCommit(system, storage);
             File.WriteAllBytes(LongNameSharePath(system, "Organizations/GOV/" + swept), zip);
             var moved =
                 (Dictionary<string, object>)

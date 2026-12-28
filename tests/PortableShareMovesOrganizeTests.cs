@@ -64,7 +64,7 @@ internal static partial class PortableStorageTests
 
     // A Sync organizes a committed Document into another document-type folder and then normalizes its name (the
     // batches, as Sync sends them): one ledger entry P to R, nothing on the system folder, and Read-Only keeps P until
-    // Commit applies the one move. Inside a Full Rescan run both still move at once (PR 9 scope).
+    // Commit applies the one move. Inside a Full Rescan run it is the same (PR 9e).
     private static void RunShareMoveOrganizeThenNormalize(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-organize");
@@ -123,25 +123,25 @@ internal static partial class PortableStorageTests
                     && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
                 "Commit applies the one move: " + MoveLines(result)
             );
-            // Inside a Full Rescan run the organize and the normalize still move at once, with no ledger entry.
+            // Inside a Full Rescan run the organize and the normalize wait for Commit as well, as one move.
             string back = OrganizeCyber + renamedName,
                 backRenamed = OrganizeCyber + OrganizeName("Sorted");
-            Dictionary<string, object> immediate = Decode(
+            Dictionary<string, object> runOrganize = Decode(
                     fixture.Storage.OrganizeEvidence(fixture.SystemId, renamed, "DoD Cyber Cert", true)
                 ),
-                immediateRename = Decode(
+                runRename = Decode(
                     fixture.Storage.NormalizeEvidenceFilename(fixture.SystemId, back, OrganizeName("Sorted"), true)
                 );
             Assert(
-                (string)immediate["organized"] == back
-                    && !immediate.ContainsKey("queued")
-                    && (string)immediateRename["renamed"] == backRenamed
-                    && !immediateRename.ContainsKey("queued")
-                    && File.Exists(SharePath(fixture, backRenamed))
-                    && !File.Exists(SharePath(fixture, renamed))
-                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
-                "Inside a Full Rescan run organize and normalize move at once: "
-                    + Json.Serialize(new object[] { immediate, immediateRename })
+                (string)runOrganize["organized"] == back
+                    && Equals(runOrganize["queued"], true)
+                    && (string)runRename["renamed"] == backRenamed
+                    && Equals(runRename["queued"], true)
+                    && !File.Exists(SharePath(fixture, backRenamed))
+                    && File.Exists(SharePath(fixture, renamed))
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 1,
+                "Inside a Full Rescan run organize and normalize wait for Commit: "
+                    + Json.Serialize(new object[] { runOrganize, runRename })
             );
         }
     }
@@ -410,7 +410,7 @@ internal static partial class PortableStorageTests
 
     // Chains in both directions: a relabel of a waiting organize, a rename of a waiting relabel (then asked again from
     // P, then back to P, which cancels), an archive of a waiting rename. An organize or rename of an archived file is
-    // refused, as on the system folder, and Rework in a Full Rescan run refuses a waiting move.
+    // refused, as on the system folder.
     private static void RunShareMoveOrganizeChains(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-organize-chain");
@@ -490,7 +490,6 @@ internal static partial class PortableStorageTests
             {
                 RefusalMessage(() => Rename(fixture, cArchived, OrganizeName("ChainC3"))),
                 RefusalMessage(() => fixture.Storage.OrganizeEvidence(fixture.SystemId, cSource, "SAAR")),
-                RefusalMessage(() => fixture.Storage.MoveEvidenceToRework(fixture.SystemId, aTarget, true)),
             };
             map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
             Assert(
@@ -501,10 +500,8 @@ internal static partial class PortableStorageTests
                     && refusals[0]
                         == "InvalidDataException: Only active evidence or REWORK-marked evidence can be normalized."
                     && refusals[1]
-                        == "InvalidDataException: Only active evidence or corrected REWORK-marked evidence can be organized by document type."
-                    && refusals[2]
-                        == "InvalidDataException: This file moves at the next Commit. Commit first, then change it again.",
-                "A rename back to P cancels; an archived file is not organized or renamed; Rework in a run refuses: "
+                        == "InvalidDataException: Only active evidence or corrected REWORK-marked evidence can be organized by document type.",
+                "A rename back to P cancels; an archived file is not organized or renamed: "
                     + Json.Serialize(cancel)
                     + " "
                     + String.Join(" | ", refusals)

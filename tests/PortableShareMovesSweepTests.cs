@@ -26,7 +26,9 @@ using System.Text.RegularExpressions;
 // rework-pdf, rework-chain, rework-unsaved, rework-fixed, rework-same, rework-same-back, rework-zip-waiting,
 // rework-zip-relabel, rework-zip-fixed and rework-zip-back are reworks (PortableShareMovesSweepReworkTests.cs); all made
 // through the launcher's routes. held-organize, held-rename and held-with-receipt are moves of a Full Rescan run whose
-// review is open (PortableShareMovesSweepHeldTests.cs)). All names and files are synthetic.
+// review is open (PortableShareMovesSweepHeldTests.cs), and organize-run, rename-run, archive-run, relabel-run,
+// rework-run and collision-run are moves of such a run after Apply (PortableShareMovesSweepRunTests.cs)). All names and
+// files are synthetic.
 internal static partial class PortableStorageTests
 {
     private const string SweepStop = "Sweep stop";
@@ -650,6 +652,11 @@ internal static partial class PortableStorageTests
         if (SweepReworks.Contains(kind))
         {
             SweepRework(run, document);
+            return;
+        }
+        if (SweepRuns.Contains(kind))
+        {
+            SweepInRun(run, document);
             return;
         }
         if (SweepHeldKinds.Contains(kind))
@@ -1702,6 +1709,7 @@ internal static partial class PortableStorageTests
                 .Concat(scenario.Main != "Released" ? SweepRecordedUnarchives : new string[0])
                 .Concat(SweepReworkKinds(scenario))
                 .Concat(SweepHeldKindsOf(scenario))
+                .Concat(SweepRunKinds(scenario))
                 .Select(kind => new KeyValuePair<SweepScenario, string>(scenario, kind))
         );
     }
@@ -1763,6 +1771,7 @@ internal static partial class PortableStorageTests
                 .Concat(SweepShippedUnarchives)
                 .Concat(SweepShippedReworks)
                 .Concat(SweepShippedHeld)
+                .Concat(SweepShippedRuns)
         )
             yield return new KeyValuePair<SweepScenario, string>(
                 SweepScenarios.Single(scenario => scenario.Name == pair[0]),

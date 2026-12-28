@@ -117,26 +117,26 @@ internal static partial class PortableStorageTests
                     && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
                 "Commit applies the queued relabels: " + MoveLines(result)
             );
-            // Inside a Full Rescan run the relabel still moves at once (PR 9 scope), with no ledger entry.
-            string immediate = "Organizations/GOV/GOV DoD Cyber Cert/" + RelabeledName("Edited3", "GOV");
+            // Inside a Full Rescan run the relabel waits for Commit too (PR 9e).
+            string inRun = "Organizations/GOV/GOV DoD Cyber Cert/" + RelabeledName("Edited3", "GOV");
             Dictionary<string, object> moved = Decode(
                 fixture.Storage.RelabelUserEvidence(
                     fixture.SystemId,
                     restoredTarget,
                     "GOV",
                     "DoD Cyber Cert",
-                    Path.GetFileName(immediate),
+                    Path.GetFileName(inRun),
                     null,
                     true
                 )
             );
             Assert(
-                (string)moved["path"] == immediate
-                    && !moved.ContainsKey("queued")
-                    && File.Exists(SharePath(fixture, immediate))
-                    && !File.Exists(SharePath(fixture, restoredTarget))
-                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
-                "A relabel inside a Full Rescan run moves at once: " + Json.Serialize(moved)
+                (string)moved["path"] == inRun
+                    && Equals(moved["queued"], true)
+                    && !File.Exists(SharePath(fixture, inRun))
+                    && File.Exists(SharePath(fixture, restoredTarget))
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 1,
+                "A relabel inside a Full Rescan run waits for Commit: " + Json.Serialize(moved)
             );
         }
     }

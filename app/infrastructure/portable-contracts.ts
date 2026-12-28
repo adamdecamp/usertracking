@@ -572,7 +572,10 @@ export type PathMutationResponse = {
   cancelled?: boolean | undefined;
   /** Normalize, with queued: no record was known to name the file, so Commit renames it without one. */
   unrecorded?: boolean | undefined;
-  /** Normalize, with queued: the file's hashes (its own, and that of the PDF in its ZIP when the launcher has it). */
+  /**
+   * Organize and normalize, with queued: the file's hashes (its own, and that of the PDF in its ZIP when the launcher has
+   * it). A relabel (field `path`) gives its one hash as text, which nothing reads.
+   */
   sha256?: string[] | undefined;
 };
 export function decodePathMutationResponse(field: string, context: string): RuntimeDecoder<PathMutationResponse> {
@@ -586,7 +589,10 @@ export function decodePathMutationResponse(field: string, context: string): Runt
       queued: optionalBoolean(record, 'queued', context),
       cancelled: optionalBoolean(record, 'cancelled', context),
       unrecorded: optionalBoolean(record, 'unrecorded', context),
-      sha256: record.sha256 === undefined ? undefined : stringArrayValue(record.sha256, context, '$.sha256', 1000, 64)
+      sha256:
+        record.sha256 === undefined || field === 'path'
+          ? undefined
+          : stringArrayValue(record.sha256, context, '$.sha256', 1000, 64)
     };
   };
 }

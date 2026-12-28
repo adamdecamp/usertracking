@@ -3,22 +3,30 @@ import {defined} from './support/defined.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  followOrganizedFile,
   heldMovesNote,
   queuedMoveGoneMessage,
   queuedMovesStand,
+  queuedMovesStopNote,
   recordedQueuedPaths,
   syncReviewNotCleared,
   syncReviewNotClearedMessage,
+  syncRunMoves,
   withoutStaleSyncReview
 } from '../app/application/sync-run-moves.ts';
-import {decodeSavedSyncReview, type SavedLastResults, type SavedSyncReview} from '../app/application/last-results.ts';
+import {
+  decodeSavedSyncReview,
+  recordsFingerprint,
+  type SavedLastResults,
+  type SavedSyncReview
+} from '../app/application/last-results.ts';
 import {CommitInProgressError, PortableStorageBusyError, SessionLeaseLostError} from '../app/portable-request-utils.ts';
-import {decodePublishResponse} from '../app/infrastructure/portable-contracts.ts';
+import {decodePathMutationResponse, decodePublishResponse} from '../app/infrastructure/portable-contracts.ts';
 import type {UserRecord} from '../app/domain/tracker-models.ts';
 import type {CollisionCandidate, SyncCandidate, SyncNewUser} from '../app/tracker-workflow-types.ts';
 
-// Held moves of a Full Rescan run (local-first PR 9d): the page's part. The launcher's is tested in
-// tests/PortableSyncRunTests.cs. All names are synthetic.
+// The file moves of a Full Rescan run (local-first PR 9d and 9e): the page's part. The launcher's is tested in
+// tests/PortableSyncRunTests.cs and tests/PortableShareMovesRunTests.cs. All names are synthetic.
 const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8');
 const folder = 'Organizations/ORG/ORG DTA Training/';
 const user = (id: string, path?: string) =>
@@ -271,4 +279,156 @@ test('a Commit says how many moves wait for the open review', () => {
   assert.equal(heldMovesNote(1), ' 1 file move waits for the open Sync review.');
   assert.equal(heldMovesNote(0) + heldMovesNote(), '');
   assert.equal(page.split('${heldNote}').length, 3);
+});
+
+const artifact = (path: string, sha256?: string) => ({
+  kind: 'DTA Training',
+  filename: path.split('/').pop() ?? path,
+  path,
+  ...(sha256 ? {sha256} : {})
+});
+const one = '1'.repeat(64),
+  two = '2'.repeat(64),
+  from = 'Organizations/ORG/ORG DoD Cyber Cert/a.pdf',
+  to = `${folder}a.pdf`;
+
+test('the records follow a queued organize: the path only, and only in the records of that file', () => {
+  const users = [
+      {
+        id: 'u1',
+        artifacts: [artifact('Organizations\\ORG\\ORG DoD Cyber Cert\\A.pdf', one), artifact('other.pdf', one)]
+      },
+      {id: 'u2', artifacts: [artifact(from, two)]},
+      {id: 'u3', artifacts: [artifact(from)]}
+    ],
+    next = followOrganizedFile(users, from, {path: to, queued: true, hashes: [one]});
+  assert.deepEqual(
+    next.map(item => item.artifacts.map(entry => [entry.path, entry.filename])),
+    [
+      [
+        [to, users[0]?.artifacts[0]?.filename],
+        ['other.pdf', 'other.pdf']
+      ],
+      [[from, 'a.pdf']],
+      [[to, 'a.pdf']]
+    ],
+    'the record of another file at the path stays, and no filename changes'
+  );
+  assert.equal(next[1], users[1]);
+  const hashed = users.slice(0, 2);
+  for (const result of [
+    {path: to},
+    {path: from, queued: true, collisionPath: to},
+    {path: to, queued: true, hashes: ['3'.repeat(64)]}
+  ])
+    assert.equal(followOrganizedFile(hashed, from, result), hashed, 'made at once, a collision, another file');
+  assert.equal(followOrganizedFile(users, 'elsewhere.pdf', {path: to, queued: true}), users, 'an unrecorded file');
+});
+
+test('a path-only change is a change of the records, so a run with nothing to review saves it', async () => {
+  const hash = async (text: string) => text,
+    users = [{...user('u1', from), organization: 'ORG'}] as UserRecord[],
+    moved = followOrganizedFile(users, from, {path: to, queued: true}),
+    print = (list: UserRecord[]) => recordsFingerprint([], list, [], 'sys-1', hash);
+  assert.notEqual(await print(moved), await print(users));
+  assert.equal(
+    await print(followOrganizedFile(moved, to, {path: from, queued: true, cancelled: true})),
+    await print(users)
+  );
+  const sync = section('async function syncMapped(', 'async function sync(');
+  // The organize step changes the working users, from which both the review and the saved records are made.
+  const step = sync.indexOf('sourceUsers=followOrganizedFile(sourceUsers,source,result);'),
+    next = sync.indexOf('nextUsers=[...baseUsers.filter(u=>u.systemId!==sourceSystem.id),...sourceUsers]');
+  assert.ok(step > 0 && next > step);
+  assert.match(sync.slice(next), /^[^;]*users:nextUsers,/);
+  assert.match(
+    sync,
+    /const recordsChanged=\(?await recordsFingerprint\(nextSystems,nextUsers,[^;]*\)!==\(?await recordsFingerprint\(baseSystems,baseUsers,[^;]*;if\(recordsChanged\)\{setSystems\(nextSystems\);setUsers\(nextUsers\);await writeSystemManifest\(h,sourceSystem\.id,nextSystems,nextUsers\);?\}/
+  );
+});
+
+test('a run keeps the last path of each waiting move, and every audit line until it is written', async () => {
+  const appended: [string[], string][] = [],
+    renamed: string[] = [],
+    run = syncRunMoves(
+      (item: {path: string}, result: {path: string; queued?: boolean; cancelled?: boolean; collisionPath?: string}) => {
+        renamed.push(result.path);
+        if (!result.collisionPath) item.path = result.path;
+      },
+      async (lines, systemId) => {
+        appended.push([lines, systemId]);
+      }
+    ),
+    item = {path: 'a'},
+    clash = {path: 'c'};
+  assert.deepEqual(run.review(), {}, 'no list when nothing waits');
+  assert.equal(run.summary(), '');
+  run.apply(item, {path: 'b', queued: true});
+  run.apply(item, {path: 'd', queued: true});
+  run.apply(clash, {path: 'c', collisionPath: 'x', queued: true});
+  run.apply({path: 'e'}, {path: 'f'});
+  assert.deepEqual(run.review(), {queuedMoves: ['d']});
+  assert.equal(run.summary(), ' 1 file move on the system folder waits for Commit.');
+  run.apply(item, {path: 'a', queued: true, cancelled: true});
+  assert.deepEqual(run.review(), {}, 'a move that was taken back');
+  assert.deepEqual(renamed, ['b', 'd', 'c', 'f', 'a']);
+  await run.write('sys-1');
+  assert.deepEqual(appended, [], 'nothing to write');
+  run.audits.push('one', 'two');
+  await run.write('sys-1');
+  await run.write('sys-1');
+  run.audits.push('three');
+  await run.write('sys-2');
+  assert.deepEqual(appended, [
+    [['one', 'two'], 'sys-1'],
+    [['three'], 'sys-2']
+  ]);
+});
+
+test('the automatic steps of a Sync give their queued paths to the review and lose no audit line when it stops', () => {
+  const sync = section('async function syncMapped(', 'async function sync(');
+  // Clear REWORK, normalize, the Renamer, new-user SAARs and organize.
+  assert.equal(sync.split('run.apply(').length - 1, 5);
+  // The Renamer's second row for the same file is only renamed on the page.
+  assert.equal(sync.split('applyEvidenceRename(').length - 1, 1);
+  assert.match(sync, /reworkCandidates,\.\.\.run\.review\(\),/);
+  assert.equal(sync.split('await run.write(sourceSystem.id)').length - 1, 3, 'once per group of steps');
+  assert.match(sync, /\}finally\{await run\.write\(systemId\);/);
+  assert.match(sync, /No scan results or record changes were applied\.\$\{stopNote\}`/);
+  assert.equal(sync.split('The saved records were not replaced.${stopNote}`').length - 1, 2);
+  assert.match(sync, /stopNote=isPortableRoot\(h\)\?queuedMovesStopNote:''/);
+  assert.equal(queuedMovesStopNote, ' File moves already queued are cancelled or applied at the next Commit.');
+});
+
+test('a Sync does not start while a Commit or a record change runs, nor a Commit while a Sync runs', () => {
+  assert.match(
+    page,
+    /if\(syncAbort\.current\)return;if\(syncInProgress\.current\|\|publicationBySystem\.current\.has\(systemId\)\)\{notify\(syncBusyMessage,'warning'\);return;?\}const controller=new AbortController\(\);/
+  );
+  assert.match(
+    section('async function commitSession(', 'async function logOff('),
+    /if\(syncInProgress\.current\)return;/
+  );
+});
+
+test('a kept incoming file whose name is free only after the Commit says who finishes the rename', () => {
+  const evidence = readSource(new URL('../app/evidence-storage.ts', import.meta.url), 'utf8');
+  assert.match(
+    evidence,
+    /if\(archivedAtCommit&&scanPathKey\(result\.collisionPath\)===scanPathKey\(candidate\.existing\.path\)\)return\{archived,archivedAtCommit,winnerPath:candidate\.incoming\.path,winnerFilename:candidate\.incoming\.filename,followUpError:keptNameAfterCommitMessage\};/
+  );
+});
+
+test('the answer of a relabel is read although it gives one hash and not a list', () => {
+  const relabel = decodePathMutationResponse('path', 'Evidence reassignment');
+  assert.deepEqual(relabel({path: to, filename: 'a.pdf', sha256: one, queued: true}), {
+    path: to,
+    collision: undefined,
+    existing: undefined,
+    missing: undefined,
+    queued: true,
+    cancelled: undefined,
+    unrecorded: undefined,
+    sha256: undefined
+  });
 });

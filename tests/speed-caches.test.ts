@@ -89,7 +89,10 @@ test('Sync reuses what its content check learned and the directory filters cheap
   const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8'),
     storage = readSource(new URL('../app/evidence-storage.ts', import.meta.url), 'utf8'),
     handler = readSource(new URL('../app/pdf-check-handler.ts', import.meta.url), 'utf8');
-  assert.match(page, /item=>syncDigests\.current\.find\(item\)\?\.saarFields\?\.fillable\)/);
+  assert.match(
+    page,
+    /item=>syncDigests\.current\.find\(item\)\?\.saarFields\?\.fillable,line=>run\.audits\.push\(line\)\)/
+  );
   assert.match(
     storage,
     /const fillable=knownFillable\?\.\(item\);if\(fillable!==undefined\)return\{item,flattened:!fillable\};/

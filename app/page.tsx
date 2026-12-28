@@ -384,12 +384,17 @@ import {
 } from './application/last-results';
 import {createKeyedSerialQueue} from './application/keyed-serial-queue';
 import {
+  followOrganizedFile,
   heldMovesNote,
+  organizingEvidenceDetail,
   queuedMoveGoneMessage,
   queuedMovesStand,
+  queuedMovesStopNote,
   recordedQueuedPaths,
   reviewNotSavedMessage,
+  syncBusyMessage,
   syncReviewNotCleared,
+  syncRunMoves,
   withoutStaleSyncReview
 } from './application/sync-run-moves';
 import {LastResultsPanel, type LastResultsState} from './components/LastResultsPanel';
@@ -3493,12 +3498,18 @@ export default function Home() {
     syncMode: SyncMode = 'daily'
   ) {
     if (syncAbort.current) return;
+    if (syncInProgress.current || publicationBySystem.current.has(systemId)) {
+      notify(syncBusyMessage, 'warning');
+      return;
+    }
     const controller = new AbortController();
     syncAbort.current = controller;
     syncInProgress.current = true;
     lastActivity.current = Date.now();
     setSyncRunning(true);
     let finishLauncherOperation: (() => void) | undefined;
+    const run = syncRunMoves(applyEvidenceRename, async (lines, id) => warnAuditFailure(await appendAudits(lines, id))),
+      stopNote = isPortableRoot(h) ? queuedMovesStopNote : '';
     setSyncText('Scanning…');
     const scopeLabel = organization ? `${organization} Organization` : 'Entire System',
       legacyImport = isLegacyImport(syncMode),
@@ -3797,9 +3808,10 @@ export default function Home() {
           targetFilename: string;
           targetFolder?: string | undefined;
         }[] = [],
-        normalizationAudits: string[] = missingHashAudits,
+        normalizationAudits = run.audits,
         normalizationFailures: ScanRejection[] = [],
         renamedForVerification: ScannedEvidence[] = [];
+      run.audits.push(...missingHashAudits);
       let renamedDuringSync = 0;
       // A REWORK-marked file whose unmarked name now passes every storage rule loses the marker and is filed like new intake.
       for (const item of scanResult.evidence.filter(
@@ -3820,7 +3832,7 @@ export default function Home() {
           );
           if (result.collisionPath)
             throw new Error(`${result.collisionPath} already exists, so the corrected file keeps its REWORK marker.`);
-          applyEvidenceRename(item, result);
+          run.apply(item, result);
           normalizationAudits.push(
             `CLEAR REWORK MARKER: ${previousPath} renamed to ${result.path}${atCommitSuffix(result)} after passing every storage rule`
           );
@@ -3893,7 +3905,7 @@ export default function Home() {
                 );
                 // A rename keeps the bytes, so the digest follows the file; a later size or time change still means read again.
                 syncDigests.current.move(previousPath, result.path);
-                applyEvidenceRename(entry.item, result);
+                run.apply(entry.item, result);
                 renamedDuringSync++;
                 renamedForVerification.push(entry.item);
               }
@@ -4007,7 +4019,7 @@ export default function Home() {
                 normalizationAudits.push(
                   `SYNC DOCUMENT RENAMER: ${previousPath} renamed to ${result.path}${atCommitSuffix(result)}; content-based document type, identity, authoritative organization, and date rules passed; ${atCommitCheck(result, 'SHA-256 verified')}`
                 );
-                applyEvidenceRename(item, result);
+                run.apply(item, result);
                 const source = scanResult.evidence.find(
                   candidate => candidate.id === item.id || scanPathKey(candidate.path) === scanPathKey(previousPath)
                 );
@@ -4116,7 +4128,7 @@ export default function Home() {
             normalizationAudits.push(
               `NORMALIZE NEW-USER SAAR: ${previousPath} renamed to ${result.path}${atCommitSuffix(result)}; identity ${authoritative.identity.last}, ${authoritative.identity.first}; organization ${authoritative.organization}; role ${authoritative.role}; account status ${disabled ? 'Disabled' : 'Active'}; date ${dateSource}`
             );
-            applyEvidenceRename(item, result);
+            run.apply(item, result);
           }
         } catch (error) {
           throwIfSyncCancelled(controller.signal);
@@ -4131,7 +4143,7 @@ export default function Home() {
           console.warn(`New-user SAAR normalization failed for ${previousPath}`, error);
         }
       }
-      if (normalizationAudits.length) warnAuditFailure(await appendAudits(normalizationAudits, sourceSystem.id));
+      await run.write(sourceSystem.id);
       if (renamedDuringSync && !renamedEvidenceNeedsRescan(renamedForVerification, scanResult.evidence)) {
         keepScanAfterRenames(scanResult, renamedForVerification, normalizedSourcePaths, scanPathKey);
         trackReworkValidation();
@@ -4209,7 +4221,8 @@ export default function Home() {
           controller.signal,
           (processed, total, filename) =>
             updateProcessing('Checking SAAR Form Structure', processed, total, filename, 'SAARs'),
-          item => syncDigests.current.find(item)?.saarFields?.fillable
+          item => syncDigests.current.find(item)?.saarFields?.fillable,
+          line => run.audits.push(line)
         );
         throwIfSyncCancelled(controller.signal);
         const blockedPaths = new Set([
@@ -4222,8 +4235,7 @@ export default function Home() {
           scanResult.rejected.push({
             filename: item.source.split('/').pop() ?? item.source,
             path: item.archived,
-            reason:
-              'Flattened SAAR: the non-fillable copy was compressed when needed and moved to the permanent organization SAAR Archive.'
+            reason: `Flattened SAAR: the non-fillable copy was compressed when needed and moved to the permanent organization SAAR Archive${atCommitSuffix(item)}.`
           });
         for (const item of flattened.errors)
           scanResult.rejected.push({
@@ -4232,19 +4244,12 @@ export default function Home() {
             ref: item.item.ref,
             reason: `SAAR form classification failed: ${item.message}`
           });
-        const audits = [
-          ...flattened.compressed.map(
-            item => `FLATTENED SAAR COMPRESSION: ${item.source} converted to verified ZIP ${item.compressed}`
-          ),
-          ...flattened.archived.map(
-            item =>
-              `FLATTENED SAAR ARCHIVE: ${item.source} moved to permanent organization SAAR Archive ${item.archived}`
-          ),
+        run.audits.push(
           ...flattened.errors.map(item =>
             errorAuditAction(`Flattened SAAR classification failed for ${item.item.path}.`, item.message)
           )
-        ];
-        if (audits.length) warnAuditFailure(await appendAudits(audits, sourceSystem.id));
+        );
+        await run.write(sourceSystem.id);
       }
       const promotedSourcePaths = new Set<string>(),
         organizationFailurePaths = new Set<string>(),
@@ -4273,7 +4278,7 @@ export default function Home() {
               entry.item.path.replaceAll('\\', '/').split('/').slice(0, -1).at(-1)?.toUpperCase() !==
                 entry.canonicalFolder.toUpperCase()
           ),
-        organizationAudits: string[] = [],
+        organizationAudits = run.audits,
         promotedForVerification: ScannedEvidence[] = [];
       let promotedRework = 0;
       if (organizationMoves.length) {
@@ -4281,7 +4286,7 @@ export default function Home() {
           'Organizing Evidence by Document Type',
           0,
           organizationMoves.length,
-          'Moving accepted evidence into document-type folders. Corrected files that pass every rule lose the REWORK marker.',
+          organizingEvidenceDetail,
           'files'
         );
         await runEvidenceMoveBatches(
@@ -4318,7 +4323,8 @@ export default function Home() {
                 promotedSourcePaths.add(scanPathKey(source));
                 // The bytes do not change (SHA-256 checked now, or at Commit), so the digest follows the new path.
                 syncDigests.current.move(source, result.path);
-                applyEvidenceRename(entry.item, result);
+                run.apply(entry.item, result);
+                sourceUsers = followOrganizedFile(sourceUsers, source, result);
                 if (fromRework) {
                   promotedRework++;
                   promotedForVerification.push(entry.item);
@@ -4354,7 +4360,7 @@ export default function Home() {
           },
           {beforeBatch: () => throwIfSyncCancelled(controller.signal)}
         );
-        if (organizationAudits.length) warnAuditFailure(await appendAudits(organizationAudits, sourceSystem.id));
+        await run.write(sourceSystem.id);
       }
       if (promotedRework && !renamedEvidenceNeedsRescan(promotedForVerification, scanResult.evidence)) {
         keepScanAfterRenames(scanResult, promotedForVerification, promotedSourcePaths, scanPathKey);
@@ -5387,6 +5393,7 @@ export default function Home() {
           archiveCandidates,
           zipCandidates,
           reworkCandidates,
+          ...run.review(),
           saarRequestReturns,
           collisionCandidates,
           newUsers,
@@ -5421,7 +5428,7 @@ export default function Home() {
         externalSummary = externalSharedAdditions.length
           ? ` Warning: ${externalSharedAdditions.length} file${externalSharedAdditions.length === 1 ? ' in the system folder has' : 's in the system folder have'} no record of being added through R.A.P.T.O.R.`
           : '',
-        scanSummary = `${modeLabel} (${scopeLabel}): ${scanResult.scanned} file${scanResult.scanned === 1 ? '' : 's'} found in ${(scanDurationMs / 1000).toFixed(1)} seconds; ${scanResult.unchanged} unchanged and skipped; ${scanResult.validated} new or changed and checked; ${scanResult.ignored} non-evidence file${scanResult.ignored === 1 ? '' : 's'} ignored.${retentionModeSummary}${reworkSummary}${retentionSummary}${preservationSummary}${promotionSummary}${encryptedSummary}${externalSummary}`;
+        scanSummary = `${modeLabel} (${scopeLabel}): ${scanResult.scanned} file${scanResult.scanned === 1 ? '' : 's'} found in ${(scanDurationMs / 1000).toFixed(1)} seconds; ${scanResult.unchanged} unchanged and skipped; ${scanResult.validated} new or changed and checked; ${scanResult.ignored} non-evidence file${scanResult.ignored === 1 ? '' : 's'} ignored.${retentionModeSummary}${reworkSummary}${retentionSummary}${preservationSummary}${promotionSummary}${run.summary()}${encryptedSummary}${externalSummary}`;
       const hasReviewItems = !!(
         candidates.length ||
         archiveCandidates.length ||
@@ -5494,7 +5501,7 @@ export default function Home() {
                 ...current,
                 phase: 'Sync Stopped by Operator',
                 state: 'complete',
-                detail: 'Sync was stopped. No scan results or record changes were applied.'
+                detail: `Sync was stopped. No scan results or record changes were applied.${stopNote}`
               }
             : {title: 'System Sync', phase: 'Sync Stopped by Operator', processed: 0, unit: 'files', state: 'complete'}
         );
@@ -5502,7 +5509,7 @@ export default function Home() {
         setSessionState('blocked');
         setSessionMessage(`${error.message} Reconnect, then restart Sync.`);
         const reported = await showOperationalError(
-          'Sync paused because Full Access was lost. The saved records were not replaced.',
+          `Sync paused because Full Access was lost. The saved records were not replaced.${stopNote}`,
           error,
           systemId,
           {audit: false, fallback: 'Full Access was lost during Sync.'}
@@ -5512,7 +5519,7 @@ export default function Home() {
         failProcessing('Sync Paused — Reconnect Required', reported.message);
       } else {
         const reported = await showOperationalError(
-          'Sync failed. The saved records were not replaced.',
+          `Sync failed. The saved records were not replaced.${stopNote}`,
           error,
           systemId
         );
@@ -5521,6 +5528,7 @@ export default function Home() {
         failProcessing('Sync Failed', reported.message);
       }
     } finally {
+      await run.write(systemId);
       if (isPortableRoot(h)) await portableRequest(h, 'sync-cache-clear', {method: 'POST'}).catch(() => undefined);
       finishLauncherOperation?.();
       syncInProgress.current = false;
@@ -5681,11 +5689,12 @@ export default function Home() {
         notify(queuedMoveGoneMessage, 'warning', staleSyncReviewTitle);
         return;
       }
+      const queuedRelabels = new Set<string>();
       const matchedResult = await applyConfirmedUserMatches({
           items: matchedDiscoveries,
           users: pendingSync.users,
           emailAccepted: validEmail,
-          relabel: (previous, next) => relabelUserArtifacts(pendingSync.handle, previous, next),
+          relabel: (previous, next) => relabelUserArtifacts(pendingSync.handle, previous, next, queuedRelabels),
           onProgress: (item, target) => {
             processedActions++;
             updateProcessing(
@@ -6295,7 +6304,7 @@ export default function Home() {
       ).length;
       warnAuditFailure(
         await appendAudit(
-          `${syncModeLabel(pendingSync.mode).toUpperCase()} APPLY: applied ${appliedCandidateCount} independently verified artifact updates, ${appliedExistingMatchCount} operator-confirmed existing profile matches, and ${appliedNewUserCount} discovered users; ${missingEmailUsers} successfully committed discovered user${missingEmailUsers === 1 ? ' requires' : 's require'} manual Official Email entry; deferred ${remainingUpdateCount} update${remainingUpdateCount === 1 ? '' : 's'} after per-file verification failure; operator approved ${successfulReactivationIds.size} account reactivation${successfulReactivationIds.size === 1 ? '' : 's'} backed by a newer verified active SAAR; resolved ${collisionResolvedIds.size} evidence filename collisions; applied ${pendingSync.disabledStatusUpdates.length} disabled account status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'} from the newest dated SAAR; moved ${reworked.length} correction evidence file${reworked.length === 1 ? '' : 's'} to REWORK filenames in their organization folders${queuedAtCommit(queuedRework.size, reworked.length)}, extracting invalid ZIPs to loose PDFs; compressed ${compressed.length} verified loose PDFs selected by the operator or required for database ingestion and removed their source PDFs after ZIP verification; moved ${moved.length} operator-selected duplicate or superseded files to organization Archive folders${queuedArchives.size ? ` (${queuedArchives.size} committed file${queuedArchives.size === 1 ? '' : 's'} on the system folder at Commit)` : ''}; automatically re-evaluated first-scan evidence after user ingestion; deferred ${remainingCount} cleanup actions; ${pendingSync.unmatched.length} unmatched and ${pendingSync.rejected.length} rejected evidence files; scanned ${pendingSync.scanned} files in ${pendingSync.scanDurationMs} milliseconds`,
+          `${syncModeLabel(pendingSync.mode).toUpperCase()} APPLY: applied ${appliedCandidateCount} independently verified artifact updates, ${appliedExistingMatchCount} operator-confirmed existing profile matches${queuedRelabels.size ? ` (${queuedRelabels.size} file${queuedRelabels.size === 1 ? '' : 's'} renamed on the system folder at Commit)` : ''}, and ${appliedNewUserCount} discovered users; ${missingEmailUsers} successfully committed discovered user${missingEmailUsers === 1 ? ' requires' : 's require'} manual Official Email entry; deferred ${remainingUpdateCount} update${remainingUpdateCount === 1 ? '' : 's'} after per-file verification failure; operator approved ${successfulReactivationIds.size} account reactivation${successfulReactivationIds.size === 1 ? '' : 's'} backed by a newer verified active SAAR; resolved ${collisionResolvedIds.size} evidence filename collisions; applied ${pendingSync.disabledStatusUpdates.length} disabled account status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'} from the newest dated SAAR; moved ${reworked.length} correction evidence file${reworked.length === 1 ? '' : 's'} to REWORK filenames in their organization folders${queuedAtCommit(queuedRework.size, reworked.length)}, extracting invalid ZIPs to loose PDFs; compressed ${compressed.length} verified loose PDFs selected by the operator or required for database ingestion and removed their source PDFs after ZIP verification; moved ${moved.length} operator-selected duplicate or superseded files to organization Archive folders${queuedArchives.size ? ` (${queuedArchives.size} committed file${queuedArchives.size === 1 ? '' : 's'} on the system folder at Commit)` : ''}; automatically re-evaluated first-scan evidence after user ingestion; deferred ${remainingCount} cleanup actions; ${pendingSync.unmatched.length} unmatched and ${pendingSync.rejected.length} rejected evidence files; scanned ${pendingSync.scanned} files in ${pendingSync.scanDurationMs} milliseconds`,
           pendingSync.systemId
         )
       );

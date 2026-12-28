@@ -7,19 +7,21 @@ using System.Linq;
 // them (local-first PR 9b). rework-pdf reworks a PDF on the system folder; rework-chain one whose organize waits;
 // rework-zip-waiting and rework-zip-relabel a ZIP whose organize or relabel waits, which is extracted into the local
 // copy and goes on to its new name. The page drops the record of each, so Commit applies the move with no record.
-// rework-unsaved is rework-chain by a page that saved the organize and stopped before it saved the rework: its records
-// have the name in between, which no file ever has, and Commit points them at the file. rework-fixed is rework-pdf and
-// then the corrected PDF in the local copy, under the REWORK name and recorded there: a new Document; in rework-same that
-// PDF has the bytes of the marked one, and in rework-same-back it is put at the old name. rework-zip-fixed is
-// rework-zip-waiting and then the corrected PDF, filed and recorded in the folder the ZIP moves to; in rework-zip-back it
-// goes to the folder the ZIP is in. Commit would store it under a name the ZIP has, so it gets another one. The PDFs are
-// Filed and Spare, which records name, and Loose, which none does; the ZIPs are the sweep's other Documents.
+// rework-run is rework-chain in a Full Rescan run (PortableShareMovesSweepRunTests.cs). rework-unsaved is rework-chain
+// by a page that saved the organize and stopped before it saved the rework: its records have the name in between, which
+// no file ever has, and Commit points them at the file. rework-fixed is rework-pdf and then the corrected PDF in the
+// local copy, under the REWORK name and recorded there: a new Document; in rework-same that PDF has the bytes of the
+// marked one, and in rework-same-back it is put at the old name. rework-zip-fixed is rework-zip-waiting and then the
+// corrected PDF, filed and recorded in the folder the ZIP moves to; in rework-zip-back it goes to the folder the ZIP is
+// in. Commit would store it under a name the ZIP has, so it gets another one. The PDFs are Filed and Spare, which
+// records name, and Loose, which none does; the ZIPs are the sweep's other Documents.
 internal static partial class PortableStorageTests
 {
     private static readonly string[] SweepPdfReworks =
     {
         "rework-pdf",
         "rework-chain",
+        "rework-run",
         "rework-unsaved",
         "rework-fixed",
         "rework-same",
@@ -29,6 +31,7 @@ internal static partial class PortableStorageTests
     {
         "rework-pdf",
         "rework-chain",
+        "rework-run",
         "rework-unsaved",
         "rework-fixed",
         "rework-same",
@@ -130,12 +133,14 @@ internal static partial class PortableStorageTests
             Dictionary<string, object> first =
                 kind == "rework-zip-relabel"
                     ? Relabel(fixture, path, "GOV", "Relabeled_" + Path.GetFileName(path), null)
-                    : OrganizeBatchItem(fixture, path, "DTA Training");
+                : kind == "rework-run"
+                    ? Decode(fixture.Storage.OrganizeEvidence(fixture.SystemId, path, "DTA Training", true))
+                : OrganizeBatchItem(fixture, path, "DTA Training");
             if (!Equals(first["queued"], true))
                 throw run.Broken("sweep", "the first move was not queued: " + Json.Serialize(first));
             path = (string)first[kind == "rework-zip-relabel" ? "path" : "organized"];
         }
-        Dictionary<string, object> answer = ReworkBatch(fixture, path, false);
+        Dictionary<string, object> answer = ReworkBatch(fixture, path, kind == "rework-run");
         if (SweepPdfReworks.Contains(kind) != answer.ContainsKey("queued"))
             throw run.Broken("sweep", "the rework was not queued: " + Json.Serialize(answer));
         document.Target = SweepPdfReworks.Contains(kind) ? (string)answer["reworked"] : path;

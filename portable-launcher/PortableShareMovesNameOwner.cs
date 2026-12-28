@@ -6,7 +6,7 @@ using System.Linq;
 // Whose record is it, when it gives no hash and names a path that a moved file had or was meant to have: a name the move
 // gave up when it was chained, or the new name of a move left for review. A record with a hash is told apart by it. One
 // without may be the moved file's, in a request older than the move, or that of another file that has the name by now:
-// a second waiting move, or a Full Rescan that renames at once and leaves nothing in the local evidence map. Decided
+// a second waiting move, or an older release whose Full Rescan renamed at once and left nothing in the map. Decided
 // each time from the evidence map, the records and the files; nothing is kept about it. The old name of a file that no
 // record named when it was moved has its own rule (RecordsOfFileBackAt). Also which records go back to the old name of
 // a move left for review (KeepReviewedRecordsAtSource).
@@ -343,7 +343,7 @@ internal sealed partial class PortableStorage
     // - one that gives this Document's hash is its own, unless the last committed records have it there;
     // - any other record the last committed records have there is another file's, as this Document is not committed
     //   under that name, and so is one that gives another hash;
-    // - one with no hash that is not committed yet (a Full Rescan run renames at once) is decided as at Commit
+    // - one with no hash that is not committed yet (a file a Sync found) is decided as at Commit
     //   (RecordsOfAnotherFileAt).
     // With no record there, a file on the system folder that does not hold this Document has the name. False while the
     // system folder cannot be read.

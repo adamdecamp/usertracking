@@ -91,10 +91,10 @@ test('the Recovery Center lists an unarchived PDF Commit did not copy, and Dismi
     assert.doesNotMatch(moveReviewDismissAudit(item), /still holds|never copied/);
 });
 
-test('Unarchive outside a Full Rescan run goes to the local copy, and Commit copies the PDFs after the records and before the moves retire', () => {
+test('Unarchive goes to the local copy, and Commit copies the PDFs after the records and before the moves retire', () => {
   assert.match(
     storage,
-    /string local = fullRescanRun \? null : UnarchiveCommittedLocally\(systemId, relative\);if \(local != null\) return local;/
+    /string local = UnarchiveCommittedLocally\(systemId, relative\);if \(local != null\) return local;/
   );
   const publish = storage.indexOf('PublishCommitFiles('),
     unarchive = storage.indexOf(

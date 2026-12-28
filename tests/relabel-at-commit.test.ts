@@ -40,7 +40,7 @@ test('every relabel caller goes through the one request, with the Full Rescan ru
   // relabel-user and matched users send the recorded hash; restore-saar sends none and the launcher finds it.
   assert.match(
     evidence,
-    /relocateUserEvidenceFile\(root,located\.path,located\.ref,next,artifact\.kind,filename,artifact\.sha256\)/
+    /relocateUserEvidenceFile\(root,located\.path,located\.ref,next,artifact\.kind,filename,artifact\.sha256,queued\)/
   );
   assert.match(evidence, /relocateUserEvidenceFile\(root,located\.path,located\.ref,user,'SAAR',target\)/);
   assert.match(
@@ -49,6 +49,6 @@ test('every relabel caller goes through the one request, with the Full Rescan ru
   );
   assert.match(
     storage,
-    /chained = fullRescanRun \? null : QueueCommittedRelabel\(systemId, relative, organization, kind, filename, expectedSha256\);/
+    /chained = QueueCommittedRelabel\(systemId, relative, organization, kind, filename, expectedSha256, fullRescanRun\);/
   );
 });

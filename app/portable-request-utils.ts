@@ -97,8 +97,8 @@ export function portableActionLabel(action: string) {
 
 /**
  * sha256 is the hash of the file (ArchiveCandidate.sha256), which lets the launcher queue the archive of a committed
- * file without reading it from the system folder. fullRescanRun asks for the immediate move a Full Rescan run still
- * makes. dropFromRecords says the caller drops the file from the records (ArchiveCandidate.dropFromRecords).
+ * file without reading it from the system folder. fullRescanRun says a Full Rescan run asks: the launcher then holds the
+ * move while the run's review is open (portable-launcher/PortableShareMovesRun.cs). dropFromRecords says the caller drops the file from the records (ArchiveCandidate.dropFromRecords).
  */
 export function portableArchiveAction(
   path: string,
@@ -112,9 +112,8 @@ export function portableArchiveAction(
 }
 
 /**
- * The relabel of a User Record's file (relabel-user, restore-saar, a matched user, an identity edit). Outside a Full
- * Rescan run the launcher queues the move of a committed file for the next Commit; fullRescanRun asks for the
- * immediate move a Full Rescan run still makes. sha256 is the recorded hash, sent empty when there is none.
+ * The relabel of a User Record's file (relabel-user, restore-saar, a matched user, an identity edit). The launcher
+ * queues the move of a committed file for the next Commit; fullRescanRun as for portableArchiveAction. sha256 is the recorded hash, sent empty when there is none.
  */
 export function portableRelabelAction(
   path: string,
@@ -129,8 +128,8 @@ export function portableRelabelAction(
 
 /**
  * Organize (into a document-type folder) and Normalize (rename in place, also clearing a REWORK marker) of one file.
- * Outside a Full Rescan run the launcher queues the move of a committed file for the next Commit; fullRescanRun asks for
- * the immediate move a Full Rescan run still makes.
+ * The launcher queues the move of a committed file for the next Commit. fullRescanRun as for portableArchiveAction; the
+ * new name is then also looked up on the system folder.
  */
 export function portableOrganizeAction(path: string, folder: string, fullRescanRun = false) {
   return `organize?path=${encodeURIComponent(path)}&folder=${encodeURIComponent(folder)}${fullRescanRun ? '&fullRescan=1' : ''}`;
@@ -141,9 +140,8 @@ export function portableNormalizeAction(path: string, filename: string, fullResc
 }
 
 /**
- * Rework of one correction file. Outside a Full Rescan run the launcher leaves the system folder unchanged: it extracts a
- * ZIP's PDF in the local copy only and queues the REWORK name of a PDF for the next Commit; fullRescanRun asks for the
- * immediate change a Full Rescan run still makes.
+ * Rework of one correction file. The launcher leaves the system folder unchanged: it extracts a ZIP's PDF in the local
+ * copy only and queues the REWORK name of a PDF for the next Commit. fullRescanRun says a Full Rescan run asks.
  */
 export function portableReworkAction(path: string, fullRescanRun = false) {
   return `rework?path=${encodeURIComponent(path)}${fullRescanRun ? '&fullRescan=1' : ''}`;

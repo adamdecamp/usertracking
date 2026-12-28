@@ -5,15 +5,13 @@ using System.Linq;
 
 // Relabel through an old name (PortableShareMovesRelabel.cs): an alias of a committed entry is trusted only while no
 // file holds that name on the system folder; a stale record of a file whose move waits is chained without the
-// published catalog; a Full Rescan run's relabel still uses only the local copy and the catalog. All names and files
-// are synthetic.
+// published catalog, in a Full Rescan run too. All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     internal static void RunShareMoveRelabelAlias(string parent)
     {
         RunShareMoveRelabelAliases(parent);
         RunShareMoveRelabelWaitingStale(parent);
-        RunShareMoveRelabelFullRescanStale(parent);
     }
 
     private static string RelabelTarget(string tag)
@@ -117,37 +115,6 @@ internal static partial class PortableStorageTests
                     + String.Join(", ", touches)
                     + " "
                     + Json.Serialize(answer)
-            );
-        }
-    }
-
-    // Inside a Full Rescan run the relabel moves at once and never trusts the map's path: a stale record whose map path
-    // is gone from the system folder is reported missing, as before PR 8d.
-    private static void RunShareMoveRelabelFullRescanStale(string parent)
-    {
-        MoveFixture fixture = NewMoveFixture(parent, "share-move-relabel-rescan-stale");
-        using (fixture.Storage)
-        {
-            Dictionary<string, object> artifact = CommitDocument(fixture, "RescanStale");
-            string source = (string)artifact["path"];
-            File.Move(SharePath(fixture, source), SharePath(fixture, DocumentPath("RescanStaleMoved")));
-            Dictionary<string, object> answer = null;
-            string failure = RefusalMessage(() =>
-                answer = Decode(
-                    fixture.Storage.RelabelUserEvidence(
-                        fixture.SystemId,
-                        DocumentPath("RescanStaleOld"),
-                        "GOV",
-                        "DoD Cyber Cert",
-                        RelabeledName("RescanStaleNew", "GOV"),
-                        (string)artifact["sha256"],
-                        true
-                    )
-                )
-            );
-            Assert(
-                answer != null && Equals(answer["missing"], true),
-                "A Full Rescan run's relabel of a stale record reads no map path: " + failure + Json.Serialize(answer)
             );
         }
     }
