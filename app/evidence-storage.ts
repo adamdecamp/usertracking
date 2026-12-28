@@ -1761,8 +1761,8 @@ export async function resolveEvidenceCollision(
       currentFilename: winner.filename,
       reason: `${candidate.classification}; operator kept the ${keep === 'existing' ? 'already organized' : 'incoming'} file.`,
       archiveFilename,
-      // Kept-incoming: Apply replaces the user's artifact with the winner, so the archived copy leaves the records.
-      dropFromRecords: keep === 'incoming',
+      // Apply records the kept file, never the archive name of the other one, which therefore leaves the records.
+      dropFromRecords: true,
       ref: loser.ref
     },
     {path: archived, queued: archivedAtCommit} = await archiveEvidenceResult(root, archiveCandidate, undefined, true);
@@ -1926,7 +1926,8 @@ export async function archiveFlattenedSaars(
           };
       }
       // A recorded file on the system folder can have the name of this one in the local copy. The launcher then archives
-      // only the file that the request gives the hash of.
+      // only the file that the request gives the hash of. An approved newer SAAR takes the file's place in the records, and
+      // nothing records the archive name: dropFromRecords.
       const sha256 = isPortableRoot(root) ? await hashEvidenceContainer(ref, filename, signal) : undefined,
         {path: archived, queued} = await withStorageMutationTimeout(
           `Permanently archiving flattened SAAR ${filename}`,
@@ -1941,6 +1942,7 @@ export async function archiveFlattenedSaars(
                 path,
                 currentFilename: '',
                 sha256,
+                dropFromRecords: true,
                 ref
               },
               operationSignal

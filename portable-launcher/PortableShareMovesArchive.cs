@@ -79,7 +79,7 @@ internal sealed partial class PortableStorage
         string bucket,
             destination = LocalArchiveDestination(systemId, records, source, requestedFilename, out bucket);
         // A caller that drops the file from the records and records no archive name (Clean Up's superseded archive, a
-        // collision kept-incoming) says so: Commit then applies the move with neither name in the records.
+        // collision, a flattened SAAR) says so: Commit then applies the move with neither name in the records.
         var result = new Dictionary<string, object>
         {
             {

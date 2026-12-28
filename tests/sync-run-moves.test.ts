@@ -394,6 +394,65 @@ test('a run keeps the last path of each waiting move, and every audit line until
   ]);
 });
 
+test('a name that a move of this run frees at Commit is no collision to decide', () => {
+  const run = syncRunMoves(
+      (item: {path: string}, result: {path: string; queued?: boolean; cancelled?: boolean; collisionPath?: string}) => {
+        if (!result.collisionPath) item.path = result.path;
+      },
+      async () => undefined
+    ),
+    first = {path: `${folder}N.pdf`},
+    second = {path: `${folder}REWORK_wrong.pdf`, filename: 'wrong.pdf'},
+    rows = [
+      {filename: 'wrong.pdf', path: second.path.replaceAll('/', '\\'), reason: 'The name is not accepted.'},
+      {filename: 'other.pdf', path: 'other.pdf', reason: 'Unreadable.'},
+      {filename: 'nowhere.pdf', reason: 'No path.'}
+    ],
+    waits = (path: string) => run.waitsForName('Filename Normalization', second, path);
+  assert.equal(waits(first.path), false, 'nothing moved yet: a collision');
+  assert.equal(run.withWaitingNames(rows), rows);
+  run.apply(first, {path: first.path, collisionPath: 'x', queued: true});
+  assert.equal(waits(first.path), false, 'a move that was not made');
+  run.apply(first, {path: `${folder}N2.pdf`, queued: true});
+  run.apply(first, {path: `${folder}N3.pdf`, queued: true});
+  assert.equal(waits(`${folder}N2.pdf`), false, 'no file has the name in between, so another file took it');
+  assert.equal(waits(`${folder}N3.pdf`), false, 'the new name is the other file’s');
+  assert.equal(waits(`${folder}n.PDF`.replaceAll('/', '\\')), true);
+  assert.deepEqual(run.withWaitingNames(rows), [
+    ...rows.slice(1),
+    {
+      filename: 'REWORK_wrong.pdf',
+      path: second.path,
+      reason:
+        'Another file has the name n.PDF until the next Commit moves it, so this file was left unchanged. After that Commit, the next Full Rescan or the Document Renamer can give this file the name.'
+    }
+  ]);
+  const organized = {path: `${folder}b.pdf`, filename: 'b.pdf'};
+  run.archived('a flattened SAAR', `${folder}s.pdf`);
+  assert.equal(run.waitsForName('Document-Type Organization', organized, `${folder}s.pdf`), true);
+  assert.match(run.withWaitingNames([])[1]?.reason ?? '', /After that Commit, the next Full Rescan can move this file/);
+  run.apply(first, {path: `${folder}N.pdf`, queued: true, cancelled: true});
+  assert.equal(waits(first.path), false, 'the move was taken back');
+  const atOnce = {path: 'old.pdf'};
+  run.apply(atOnce, {path: 'new.pdf'});
+  assert.equal(waits('old.pdf'), false, 'a move made at once frees its name at once');
+});
+
+test('the Sync lists a file that waits for a name and makes no collision review or audit line of it', () => {
+  const sync = section('async function syncMapped(', 'async function sync(');
+  assert.match(
+    sync,
+    /normalizationCollisionPaths\.add\(incomingPath\);if\(run\.waitsForName\(stage,incoming,targetPath\)\)return false;if\(!collisionDrafts\.some\(/
+  );
+  assert.match(
+    sync,
+    /if\(queueCollision\('Document-Type Organization',entry\.item,result\.collisionPath,entry\.item\.filename,entry\.folder\)\)organizationAudits\.push\(`COLLISION REVIEW: /
+  );
+  // The rows are made after every scan of the run, and have no file handle, so none is offered for Rework.
+  const rows = sync.indexOf('scanResult.rejected=run.withWaitingNames(scanResult.rejected).filter(');
+  assert.ok(rows > sync.lastIndexOf('scanResult=await scan(') && rows < sync.indexOf('correctionSources:'));
+});
+
 test('the automatic steps of a Sync give their queued paths to the review and lose no audit line when it stops', () => {
   const sync = section('async function syncMapped(', 'async function sync(');
   // Clear REWORK, normalize, the Renamer, new-user SAARs and organize.

@@ -3863,12 +3863,14 @@ export default function Home() {
         const incomingPath = scanPathKey(incoming.path),
           target = scanPathKey(targetPath);
         normalizationCollisionPaths.add(incomingPath);
+        if (run.waitsForName(stage, incoming, targetPath)) return false;
         if (
           !collisionDrafts.some(
             item => scanPathKey(item.incoming.path) === incomingPath && scanPathKey(item.targetPath) === target
           )
         )
           collisionDrafts.push({stage, incoming, targetPath, targetFilename, targetFolder});
+        return true;
       };
       if (filenameRenames.length)
         await runEvidenceMoveBatches(
@@ -4309,16 +4311,18 @@ export default function Home() {
               if (!outcome.ok) throw outcome.error;
               const result = outcome.value;
               if (result.collisionPath) {
-                queueCollision(
-                  'Document-Type Organization',
-                  entry.item,
-                  result.collisionPath,
-                  entry.item.filename,
-                  entry.folder
-                );
-                organizationAudits.push(
-                  `COLLISION REVIEW: ${source} and ${result.collisionPath} resolve to the same document-type destination; both files preserved`
-                );
+                if (
+                  queueCollision(
+                    'Document-Type Organization',
+                    entry.item,
+                    result.collisionPath,
+                    entry.item.filename,
+                    entry.folder
+                  )
+                )
+                  organizationAudits.push(
+                    `COLLISION REVIEW: ${source} and ${result.collisionPath} resolve to the same document-type destination; both files preserved`
+                  );
               } else if (result.path !== source) {
                 promotedSourcePaths.add(scanPathKey(source));
                 // The bytes do not change (SHA-256 checked now, or at Commit), so the digest follows the new path.
@@ -4560,9 +4564,9 @@ export default function Home() {
             return [identityOrganizationKey(identity.last, identity.first, organization)];
           })
         );
-      scanResult.rejected = scanResult.rejected.filter(
-        item => !item.path || !collisionReviewPaths.has(scanPathKey(item.path))
-      );
+      scanResult.rejected = run
+        .withWaitingNames(scanResult.rejected)
+        .filter(item => !item.path || !collisionReviewPaths.has(scanPathKey(item.path)));
       const rejectedKeys = new Set(scanResult.rejected.map(item => scanPathKey(item.path ?? item.filename)));
       for (const item of scanResult.evidence.filter(
         item => insideOrganizationRework(item.path) && !collisionReviewPaths.has(scanPathKey(item.path))

@@ -1,5 +1,5 @@
 import type {Artifact} from '../domain/tracker-models.ts';
-import type {CollisionStage, PendingSync, SyncNewUser} from '../tracker-workflow-types.ts';
+import type {CollisionStage, PendingSync, ScanRejection, SyncNewUser} from '../tracker-workflow-types.ts';
 import {CommitInProgressError, PortableStorageBusyError, SessionLeaseLostError} from '../portable-request-utils.ts';
 import {evidenceMoveBatchSize, evidenceMoveOutcomes} from './evidence-move-batch.ts';
 import {isOwnRecordAt} from './move-review.ts';
@@ -128,6 +128,14 @@ export const keptAfterCommitMessage = (stage: CollisionStage) =>
     ? 'The other file is archived at Commit. The file you kept stays in its current folder until then; the next Full Rescan after that Commit puts it into its document-type folder.'
     : 'The other file is archived at Commit. The file you kept has its current name until then; the next Full Rescan or the Document Renamer after that Commit gives it the shared name.';
 
+/** The reason listed for a file that wants a name which a move of the same run frees at Commit. */
+const nameFreeAfterCommitMessage = (stage: CollisionStage, name: string) =>
+  `Another file has the name ${name} until the next Commit moves it, so this file was left unchanged. After that Commit, the next Full Rescan ${
+    stage === 'Document-Type Organization'
+      ? 'can move this file into its document-type folder.'
+      : 'or the Document Renamer can give this file the name.'
+  }`;
+
 /** atCommit: the launcher leaves a move on the system folder for Commit; a folder mapped in the browser has none. */
 export const organizingEvidenceDetail = (atCommit: boolean) =>
   `${
@@ -171,6 +179,10 @@ export function followOrganizedFile<T extends {artifacts: Artifact[]}>(users: T[
  * them when it ends (`write`), and the Sync once more in the end, so a stop in between loses none. `archived` takes the
  * line of a flattened SAAR and, when its archive waits for Commit, the path it had. Such a file is counted once, also when
  * it was renamed before; Apply does not record it, so it is not in `PendingSync.queuedMoves`.
+ *
+ * The launcher answers with a collision for a name that a waiting move still has on the system folder. When the move is
+ * one of this run, the two files will not share a name after the Commit, so there is nothing to decide: `waitsForName`
+ * is true and `withWaitingNames` lists the file, in place of its earlier rows.
  */
 export function syncRunMoves<Item extends {path: string}, Result extends MoveResult>(
   rename: (item: Item, result: Result) => void,
@@ -178,18 +190,44 @@ export function syncRunMoves<Item extends {path: string}, Result extends MoveRes
 ) {
   const queued = new Map<string, string>(),
     archives = new Set<string>(),
-    audits: string[] = [];
+    leaving = new Set<string>(),
+    waiting = new Map<string, ScanRejection>(),
+    audits: string[] = [],
+    // A name that a file got from an earlier move of the run was never on the system folder.
+    leaves = (path: string) => {
+      if (!queued.has(pathKey(path))) leaving.add(pathKey(path));
+    };
   return {
     audits,
     apply: (item: Item, result: Result) => {
-      if (!result.collisionPath) queued.delete(pathKey(item.path));
-      if (result.queued && !result.cancelled && !result.collisionPath) queued.set(pathKey(result.path), result.path);
+      if (!result.collisionPath) {
+        if (result.queued && !result.cancelled) leaves(item.path);
+        queued.delete(pathKey(item.path));
+        leaving.delete(pathKey(result.path));
+        if (result.queued && !result.cancelled) queued.set(pathKey(result.path), result.path);
+      }
       rename(item, result);
     },
     archived: (line: string, waitingFrom?: string) => {
       audits.push(line);
-      if (waitingFrom !== undefined) archives.add(pathKey(waitingFrom));
+      if (waitingFrom === undefined) return;
+      leaves(waitingFrom);
+      archives.add(pathKey(waitingFrom));
     },
+    waitsForName: (stage: CollisionStage, incoming: {path: string; filename: string}, target: string) => {
+      if (!leaving.has(pathKey(target))) return false;
+      const nameOf = (path: string) => path.split(/[\\/]/).pop();
+      waiting.set(pathKey(incoming.path), {
+        filename: nameOf(incoming.path) ?? incoming.filename,
+        path: incoming.path,
+        reason: nameFreeAfterCommitMessage(stage, nameOf(target) ?? target)
+      });
+      return true;
+    },
+    withWaitingNames: (rejected: ScanRejection[]) =>
+      waiting.size
+        ? [...rejected.filter(item => !item.path || !waiting.has(pathKey(item.path))), ...waiting.values()]
+        : rejected,
     write: async (systemId: string) => {
       const lines = audits.splice(0);
       if (lines.length) await append(lines, systemId);
@@ -197,9 +235,9 @@ export function syncRunMoves<Item extends {path: string}, Result extends MoveRes
     /** `PendingSync.queuedMoves`, absent when no move waits. */
     review: () => (queued.size ? {queuedMoves: [...queued.values()]} : {}),
     summary: () => {
-      const waiting = new Set([...queued.keys(), ...archives]).size;
-      return waiting
-        ? ` ${waiting} file move${waiting === 1 ? ' on the system folder waits' : 's on the system folder wait'} for Commit.`
+      const moves = new Set([...queued.keys(), ...archives]).size;
+      return moves
+        ? ` ${moves} file move${moves === 1 ? ' on the system folder waits' : 's on the system folder wait'} for Commit.`
         : '';
     }
   };

@@ -52,7 +52,7 @@ test('the archive of a flattened SAAR gives the hash of the ZIP, compressed just
     hashed = step.indexOf('sha256=isPortableRoot(root)?await hashEvidenceContainer(ref,filename,signal):undefined,'),
     archived = step.indexOf('archiveEvidenceResult(root,');
   assert.ok(compressed > 0 && hashed > compressed && archived > hashed);
-  assert.match(step.slice(archived), /kind:'SAAR',filename,path,currentFilename:'',sha256,ref\}/);
+  assert.match(step.slice(archived), /kind:'SAAR',filename,path,currentFilename:'',sha256,dropFromRecords:true,ref\}/);
 });
 
 test('every archive caller sends the recorded hash it has', () => {
@@ -144,7 +144,8 @@ test('archives whose file leaves the records say so, so Commit applies them', ()
   assert.equal(cleanUpArchiveRequest(base).dropFromRecords, true, 'a superseded file Apply drops');
   assert.equal(cleanUpArchiveRequest({...base, currentFilename: base.filename}).dropFromRecords, false);
   assert.equal(cleanUpArchiveRequest({...base, userId: ''}).dropFromRecords, false, 'an unmatched file');
-  assert.match(evidence, /dropFromRecords:keep==='incoming',ref:loser\.ref/);
+  // A collision, whichever file is kept: Apply records the kept one, and never the archive name of the other.
+  assert.match(evidence, /dropFromRecords:true,ref:loser\.ref\}/);
   assert.match(
     launcher,
     /String\.Equals\(OptionalQueryValue\(target, "dropFromRecords"\), "1", StringComparison\.Ordinal\)/

@@ -7,8 +7,8 @@ using System.Text;
 // The moves of a Full Rescan run (PortableShareMovesRunTests.cs), the harder cases: a batch with files that are refused
 // and one that the launcher is killed in, a move that Try Again retries while a run's review is open, a stored file
 // whose local ZIP still waits, a local file at a listed path, a file in an older layout, files that are hashed from
-// their staged copies, a file changed before the scan, and an organized file that Clean Up archives and drops from the
-// records. All names and files are synthetic.
+// their staged copies, a file changed before the scan, an organized file that Clean Up archives and drops from the
+// records, a collision that keeps the file already there, and a name that the run itself frees. All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     // Records with no hash: an archive, a relabel and a Rework after the scan hash the staged copy, so no line says that
@@ -262,6 +262,107 @@ internal static partial class PortableStorageTests
                 "Files that were organized before Clean Up are archived with no record: "
                     + Json.Serialize(map)
                     + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // Two recorded files clash with a file that has their name in the right folder. Apply keeps that one: it archives each
+    // incoming file, dropped from the records, and records the kept file for the first user only. The next Commit archives
+    // the first; the second is still named where it is, so its archive is cancelled.
+    private static void RunArchiveOfDroppedIncoming(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smrun-keep");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object>[] incoming =
+            {
+                CommitDocument(fixture, "KeepA"),
+                CommitDocument(fixture, "KeepB"),
+            };
+            string[] sources = incoming.Select(artifact => (string)artifact["path"]).ToArray(),
+                existing = sources.Select(path => OrganizeTraining + Path.GetFileName(path)).ToArray();
+            foreach (string path in existing)
+                AddSharedFile(fixture, path, "kept " + path);
+            bool collided = RunBatch(
+                    fixture,
+                    "organize-batch",
+                    sources.Select(path => new[] { path, "DTA Training" }).ToArray()
+                )
+                .Select(RunResult)
+                .All(answer => Equals(answer["collision"], true));
+            string[] archived = incoming
+                .Select(artifact =>
+                    (string)
+                        Decode(
+                            fixture.Storage.ArchiveEvidence(
+                                fixture.SystemId,
+                                (string)artifact["path"],
+                                "",
+                                true,
+                                HashOf(artifact),
+                                true,
+                                true
+                            )
+                        )["archived"]
+                )
+                .ToArray();
+            PointArtifact(incoming[0], existing[0]);
+            incoming[0]["sha256"] = SharedSha256(fixture, existing[0]);
+            ClearSyncReview(fixture);
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                collided
+                    && MoveCount(result, "applied") == 1
+                    && MoveCount(result, "reviewed") == 0
+                    && ReviewItems(fixture).Length == 0
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                    && ReadOnlyPaths(fixture).SequenceEqual(new[] { existing[0], sources[1] })
+                    && OrganizationFiles(fixture)
+                        .SequenceEqual(
+                            new[] { archived[0], sources[1], existing[0], existing[1] }.OrderBy(
+                                path => path,
+                                StringComparer.Ordinal
+                            )
+                        ),
+                "A recorded file whose collision kept the other one is archived at Commit: " + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // The run renames one file, and the next one needs its old name: the answer is a collision with that name, which the
+    // page knows as one that a move of this run frees (sync-run-moves.ts). Asked again after the Commit it is free.
+    private static void RunNameFreedByRun(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smrun-free");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> first = CommitDocument(fixture, "FreeA"),
+                second = CommitDocument(fixture, "FreeB");
+            string name = Path.GetFileName((string)first["path"]);
+            Dictionary<string, object>[] answers = RunBatch(
+                    fixture,
+                    "normalize-batch",
+                    new[] { (string)first["path"], OrganizeName("FreeC") },
+                    new[] { (string)second["path"], name }
+                )
+                .Select(RunResult)
+                .ToArray();
+            string freed = (string)first["path"];
+            PointArtifact(first, (string)answers[0]["renamed"]);
+            ClearSyncReview(fixture);
+            Publish(fixture);
+            Dictionary<string, object> later = RunResult(
+                RunBatch(fixture, "normalize-batch", new[] { (string)second["path"], name })[0]
+            );
+            Assert(
+                Equals(answers[0]["queued"], true)
+                    && Equals(answers[1]["collision"], true)
+                    && (string)answers[1]["existing"] == freed
+                    && Equals(later["queued"], true)
+                    && (string)later["renamed"] == freed,
+                "A name that the run frees is taken until the Commit: "
+                    + Json.Serialize(answers)
+                    + Json.Serialize(later)
             );
         }
     }
