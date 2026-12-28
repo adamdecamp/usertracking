@@ -400,6 +400,8 @@ internal sealed partial class PortableStorage
             }
             else
             {
+                // A review does not keep the id of its move, but its line does while it waits.
+                moveId = KeptReviewMove(systemId, source);
                 entry.Remove("shareMoveReview");
                 records.Remove(source);
                 // Another entry may have the new name by now; this one then stays at the old name, which no record gives.

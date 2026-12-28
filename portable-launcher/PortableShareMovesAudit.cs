@@ -184,10 +184,10 @@ internal sealed partial class PortableStorage
         );
     }
 
-    // Keeps this run's lines before the map write that makes their outcome final. A line with the same key is
-    // replaced, and a line for a move this run applies, or for an old copy it removed, is dropped: that outcome did not
-    // last. For a move left waiting only a line of that same move is dropped, which a Commit kept before it stopped: the
-    // outcome of an earlier move of the file is final, and nothing replaces its line.
+    // Keeps this run's lines before the map write that makes their outcome final. A line of a move that this run applies,
+    // leaves waiting or has a new line for is dropped, and so is one for an old copy that it removed or has a new line
+    // for: that outcome did not last. The line of an earlier move of the same file stays, because its outcome is final.
+    // One that an earlier release kept does not say which move it is about, so it goes by its key.
     private void RecordShareMoveAudit(string workspaceRoot, ShareMovePlan plan)
     {
         var replaced = new HashSet<string>(
@@ -196,16 +196,52 @@ internal sealed partial class PortableStorage
                 .Concat(plan.AuditLines.Select(line => line.Key)),
             StringComparer.OrdinalIgnoreCase
         );
-        var waiting = new HashSet<string>(plan.Left.Select(entry => MapField(entry, "shareMoveId")));
-        if (replaced.Count + waiting.Count == 0)
+        var moves = new HashSet<string>(
+            plan.Moves.Select(item => item.MoveId)
+                .Concat(plan.Left.Select(entry => MapField(entry, "shareMoveId")))
+                .Concat(plan.AuditLines.Select(line => line.Move))
+        );
+        if (replaced.Count + moves.Count == 0)
             return;
         List<ShareMoveAuditLine> stored = ReadShareMoveAudit(workspaceRoot);
-        int dropped = stored.RemoveAll(line => replaced.Contains(line.Key) || waiting.Contains(line.Move));
+        int dropped = stored.RemoveAll(line =>
+            line.Move == null ? replaced.Contains(line.Key) : moves.Contains(line.Move)
+        );
         if (dropped + plan.AuditLines.Count == 0)
             return;
         stored.AddRange(plan.AuditLines);
         WriteShareMoveAudit(workspaceRoot, stored);
         FailAfter("move-lines-kept");
+    }
+
+    // The waiting line about a move left for review, whose file is at source, or null. The file is not moved again
+    // before the review is answered, so it is the last line of that file.
+    private static ShareMoveAuditLine KeptReviewLine(List<ShareMoveAuditLine> lines, string source)
+    {
+        return lines.LastOrDefault(line => SamePath(line.Key, "move:" + source));
+    }
+
+    private string KeptReviewMove(string systemId, string source)
+    {
+        ShareMoveAuditLine line = KeptReviewLine(ReadShareMoveAudit(LocalWorkspaceRoot(systemId)), source);
+        return line == null ? null : line.Move;
+    }
+
+    // Try Again queued a move left for review again, now to destination and with an id of its own. A waiting line about
+    // the review is given that id, so what becomes of the move replaces it. When that fails both lines are written.
+    private void PassReviewLineToRetry(string systemId, string source, string destination)
+    {
+        string workspaceRoot = LocalWorkspaceRoot(systemId);
+        try
+        {
+            List<ShareMoveAuditLine> lines = ReadShareMoveAudit(workspaceRoot);
+            ShareMoveAuditLine review = KeptReviewLine(lines, source);
+            if (review == null)
+                return;
+            review.Move = MapField(ReadLocalEvidenceMap(systemId)[destination], "shareMoveId");
+            WriteShareMoveAudit(workspaceRoot, lines);
+        }
+        catch (Exception) { }
     }
 
     // Appends the waiting lines the shared audit log does not have yet, then forgets them. Throws when they could not be

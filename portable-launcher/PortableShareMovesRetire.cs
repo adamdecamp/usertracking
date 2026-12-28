@@ -411,6 +411,7 @@ internal sealed partial class PortableStorage
                 WriteLocalEvidenceMap(systemId, records);
                 throw;
             }
+            PassReviewLineToRetry(systemId, key, destination);
             // The answer gives the hash the move is queued with: for a file that was read again, the one it has now.
             if (IsMoveOnlyEntry(entry) && IsSha256(sha256))
                 entry["sha256"] = sha256.ToLowerInvariant();

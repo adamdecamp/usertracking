@@ -59,7 +59,7 @@ internal static partial class PortableStorageTests
         RunShareMoveSettleOldNameLocked(parent);
         foreach (bool hashed in new[] { false, true })
             RunShareMoveSettleRecordedElsewhere(parent, hashed);
-        foreach (string state in new[] { "same", "bare", "changed", "locked", "loose" })
+        foreach (string state in new[] { "same", "bare", "changed", "locked", "loose", "unwritten" })
             RunShareMoveSettleReviewDoneElsewhere(parent, state);
         RunShareMoveSettleReviewOfOtherFile(parent);
     }
@@ -961,7 +961,8 @@ internal static partial class PortableStorageTests
     // names, as after a Sync, which was locked at this computer's Commit; "bare", the same with review data that does
     // not say whether a record named the file; "changed", that file was changed by hand, so its hash is not the one
     // this computer knows; "locked", the file at the new name cannot be read when the system is opened, so the review
-    // stays through a Commit and goes the next time the system is opened; "loose", a file no record named.
+    // stays through a Commit and goes the next time the system is opened; "loose", a file no record named; "unwritten", as
+    // "same", with the line of the review not in the audit log yet, so the line that the move was done replaces it.
     private static void RunShareMoveSettleReviewDoneElsewhere(string parent, string state)
     {
         MoveFixture fixture = NewMoveFixture(parent, "sms-rev-" + state);
@@ -985,10 +986,14 @@ internal static partial class PortableStorageTests
             }
             else
                 using (Lock(fixture, source))
-                    Publish(fixture);
+                    if (state == "unwritten")
+                        PublishWithBusyLog(fixture);
+                    else
+                        Publish(fixture);
             var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
             Assert(
                 map.ContainsKey(source)
+                    && File.Exists(MoveAuditFile(fixture)) == (state == "unwritten")
                     && Equals(ReviewOf(fixture, source)["recordsNamedSource"], record != null)
                     && ReadOnlyPaths(fixture).Contains(source) == (record != null),
                 "The rename is left for review: " + LoggedMoves(fixture)
@@ -1057,6 +1062,7 @@ internal static partial class PortableStorageTests
                     && !published.Contains(source)
                     && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes)
                     && Logged(fixture, "COMMIT FILE MOVE ALREADY DONE") == 1
+                    && Logged(fixture, "COMMIT FILE MOVE REVIEW") == (state == "unwritten" ? 0 : 1)
                     && ReviewItems(fixture).Length == 0
                     && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
                 "The next Commit keeps the record with the file, and one line says that the move was done ("

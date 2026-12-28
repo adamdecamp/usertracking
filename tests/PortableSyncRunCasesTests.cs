@@ -15,6 +15,7 @@ internal static partial class PortableStorageTests
         RunHeldStopRerun(parent, true);
         RunHeldFromTheStop(parent);
         RunHeldAfterKeptLine(parent);
+        RunMovedAfterKeptLine(parent);
         RunHeldOldCopy(parent);
         RunHeldLeftoverCopy(parent);
         RunHeldRecordWithoutHash(parent);
@@ -218,18 +219,7 @@ internal static partial class PortableStorageTests
             string source = (string)artifact["path"],
                 line = "COMMIT FILE MOVE CANCELLED: records still name " + source;
             Queue(fixture, source, OrganizeTraining + Path.GetFileName(source), "organize", null);
-            PortableStorage.BeforeShareMoveAuditAppendForTests = id =>
-            {
-                throw new IOException("The audit log is busy.");
-            };
-            try
-            {
-                Publish(fixture);
-            }
-            finally
-            {
-                PortableStorage.BeforeShareMoveAuditAppendForTests = null;
-            }
+            PublishWithBusyLog(fixture);
             Assert(
                 LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
                     && Logged(fixture, line) == 0
@@ -252,6 +242,79 @@ internal static partial class PortableStorageTests
                 Logged(fixture, line) == 1 && Logged(fixture, "COMMIT FILE MOVES APPLIED: 1 ") == 1,
                 "Each of the two moves has its one line: " + LoggedMoves(fixture)
             );
+        }
+    }
+
+    // As above, but the next Commit applies the next move of the file. The earlier line is still written, for a move that
+    // was cancelled and for one left for review that was then kept where it is. After Try Again the review did not last,
+    // so only what became of the move is written.
+    private static void RunMovedAfterKeptLine(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "sh-line-mv");
+        using (fixture.Storage)
+        {
+            int applied = 0;
+            foreach (string kind in new[] { "busy", "stopped", "dismiss", "retry" })
+            {
+                Dictionary<string, object> artifact = CommitDocument(fixture, "Moved" + kind);
+                string source = (string)artifact["path"],
+                    target = OrganizeTraining + Path.GetFileName(source);
+                bool reviewed = kind == "dismiss" || kind == "retry";
+                string line =
+                    (reviewed ? "COMMIT FILE MOVE REVIEW: " : "COMMIT FILE MOVE CANCELLED: records still name ")
+                    + source;
+                Queue(fixture, source, target, "organize", null);
+                if (reviewed)
+                {
+                    PointArtifact(artifact, target);
+                    using (Lock(fixture, source))
+                        PublishWithBusyLog(fixture);
+                    PostReview(fixture, kind, source, source);
+                }
+                else if (kind == "busy")
+                    PublishWithBusyLog(fixture);
+                else
+                {
+                    StopAfterRecords(fixture, "publication-prepared");
+                    fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+                }
+                bool kept = File.Exists(MoveAuditFile(fixture)) && Logged(fixture, line) == 0;
+                if (kind != "retry")
+                    Queue(fixture, source, target, "organize", null);
+                PointArtifact(artifact, target);
+                Publish(fixture);
+                applied++;
+                Assert(
+                    kept
+                        && Logged(fixture, line) == (kind == "retry" ? 0 : 1)
+                        && Logged(fixture, "COMMIT FILE MOVES APPLIED: 1 ") == applied
+                        && ReadOnlyPaths(fixture).Contains(target)
+                        && !File.Exists(MoveAuditFile(fixture)),
+                    "Each move of a file has its one line when the next one is applied ("
+                        + kind
+                        + ", "
+                        + kept
+                        + "): "
+                        + LoggedMoves(fixture)
+                );
+            }
+        }
+    }
+
+    // A Commit whose move lines cannot be appended to the audit log, so they wait for the next one.
+    private static void PublishWithBusyLog(MoveFixture fixture)
+    {
+        PortableStorage.BeforeShareMoveAuditAppendForTests = id =>
+        {
+            throw new IOException("The audit log is busy.");
+        };
+        try
+        {
+            Publish(fixture);
+        }
+        finally
+        {
+            PortableStorage.BeforeShareMoveAuditAppendForTests = null;
         }
     }
 
