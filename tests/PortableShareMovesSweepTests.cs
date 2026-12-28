@@ -1619,7 +1619,10 @@ internal static partial class PortableStorageTests
             if (scenario.Others)
                 foreach (string other in scenario.Taken ? new[] { "take" } : SweepOthers)
                 foreach (string style in scenario.Taken ? new[] { "retry" } : new[] { "same", "reopen" })
-                    if (!SweepNeedsReconciling(scenario, kind, style, other))
+                    if (
+                        !SweepNeedsReconciling(scenario, kind, style, other)
+                        && !SweepHeldNeedsReconciling(scenario, kind, stop, other)
+                    )
                         yield return item(style, other);
         }
     }
