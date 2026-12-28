@@ -265,7 +265,7 @@ export function reactivationSaarEligibility(user: ReactivationEvidenceUser, acti
 }
 
 /** The year is the system's own calendar year at the scan, not the UTC one, which differs around New Year. */
-export function sameYearSupportingEvidenceEligible(
+export function newUserSupportingEvidenceEligible(
   filename: string,
   scanDate = new Date(),
   timeZone = fallbackTimeZone()
@@ -274,7 +274,7 @@ export function sameYearSupportingEvidenceEligible(
   return (
     !!date &&
     !filenameMatchesKind(filename, 'SAAR') &&
-    date.getUTCFullYear() === Number(calendarDateIn(scanDate, timeZone).slice(0, 4))
+    date.getUTCFullYear() <= Number(calendarDateIn(scanDate, timeZone).slice(0, 4))
   );
 }
 

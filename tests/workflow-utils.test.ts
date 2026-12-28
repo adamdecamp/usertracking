@@ -24,7 +24,7 @@ import {
   requiresSaarFormClassification,
   saarAccountMetadata,
   saarAccountMetadataChanged,
-  sameYearSupportingEvidenceEligible,
+  newUserSupportingEvidenceEligible,
   shouldDisableUserFromSaarState,
   type NotificationHistoryChange,
   type SyncProvenanceUser
@@ -655,40 +655,41 @@ test('normalizes and detects account metadata from a privileged SAAR', () => {
   }
 });
 
-test('permits SAAR-missing user discovery only from same-calendar-year supporting evidence', () => {
+test('permits SAAR-missing user discovery from supporting evidence of this year or an earlier one', () => {
   const scanDate = new Date('2026-10-07T18:00:00.000Z');
   assert.equal(
-    sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_Privileged_User_Training_Cert_06OCT2026.pdf.zip', scanDate),
+    newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_Privileged_User_Training_Cert_06OCT2026.pdf.zip', scanDate),
     true
   );
-  assert.equal(sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_8140_Cert_Memo_31DEC2025.pdf', scanDate), false);
-  assert.equal(sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_GEN_SAAR_06OCT2026.pdf', scanDate), false);
-  assert.equal(sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_User_Agreement_2026.pdf', scanDate), false);
+  assert.equal(newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_8140_Cert_Memo_31DEC2025.pdf', scanDate), true);
+  assert.equal(newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_8140_Cert_Memo_01JAN2027.pdf', scanDate), false);
+  assert.equal(newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_GEN_SAAR_06OCT2026.pdf', scanDate), false);
+  assert.equal(newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_User_Agreement_2026.pdf', scanDate), false);
 });
 
-test('judges the same year by the system’s calendar, not UTC, around New Year', () => {
+test('judges a later year by the system’s calendar, not UTC, around New Year', () => {
   const newYearsEveInDenver = new Date('2027-01-01T03:00:00.000Z'),
     newYearsDayInTokyo = new Date('2026-12-31T20:00:00.000Z');
   assert.equal(
-    sameYearSupportingEvidenceEligible(
-      'Brown_Jacob_(LM)_DTA_Training_15DEC2026.pdf',
+    newUserSupportingEvidenceEligible(
+      'Brown_Jacob_(LM)_DTA_Training_01JAN2027.pdf',
       newYearsEveInDenver,
       'America/Denver'
     ),
-    true,
+    false,
     'it is still 2026 in Denver'
   );
   assert.equal(
-    sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_DTA_Training_15DEC2026.pdf', newYearsEveInDenver, 'UTC'),
-    false
+    newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_DTA_Training_01JAN2027.pdf', newYearsEveInDenver, 'UTC'),
+    true
   );
   assert.equal(
-    sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_DTA_Training_01JAN2027.pdf', newYearsDayInTokyo, 'Asia/Tokyo'),
+    newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_DTA_Training_01JAN2027.pdf', newYearsDayInTokyo, 'Asia/Tokyo'),
     true,
     'it is already 2027 in Tokyo'
   );
   assert.equal(
-    sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_DTA_Training_31DEC2026.pdf', newYearsDayInTokyo, 'Asia/Tokyo'),
+    newUserSupportingEvidenceEligible('Brown_Jacob_(LM)_DTA_Training_01JAN2027.pdf', newYearsDayInTokyo, 'UTC'),
     false
   );
 });

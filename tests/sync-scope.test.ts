@@ -84,7 +84,7 @@ test('passes the validated organization scope to every launcher discovery stage'
   assert.match(page, /processReworkRetention\(h,controller\.signal,forceFull,organization,legacyImport\)/);
 });
 
-test('Daily Sync retains renaming while same-year supporting discovery applies to both modes', () => {
+test('Daily Sync retains renaming while supporting discovery applies to both modes', () => {
   const syncFlow = page.slice(page.indexOf('async function syncMapped'), page.indexOf('async function sync(forceFull'));
   assert.match(syncFlow, /legacyImport=isLegacyImport\(syncMode\)/);
   assert.match(syncFlow, /normalizableByPath=new Map[\s\S]*?for\(const item of scanResult\.evidence\)/);
@@ -95,7 +95,7 @@ test('Daily Sync retains renaming while same-year supporting discovery applies t
   assert.match(syncFlow, /saarPreparations=legacyImport\?/);
   assert.match(
     syncFlow,
-    /sameYearSupportingEvidenceEligible\(item\.filename,scanDate,complianceTimeZoneFor\(sourceSystem\.id\)\)/
+    /newUserSupportingEvidenceEligible\(item\.filename,scanDate,complianceTimeZoneFor\(sourceSystem\.id\)\)/
   );
   assert.doesNotMatch(syncFlow, /if\(legacyImport\)\{for\(const item of activeEvidence\)/);
   assert.match(syncFlow, /requiresSaarFormClassification\(item\.filename\)&&\(legacyImport\|\|!item\.unchanged/);

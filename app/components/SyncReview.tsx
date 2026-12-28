@@ -363,8 +363,8 @@ export function SyncReview({
       <details className="hint sync-rules">
         <summary>How Sync Checked These Files</summary>Sync checked loose files at the top level of each organization it
         covered, plus the active document-type folders and REWORK files. It accepts only readable PDFs and ZIPs that
-        hold exactly one readable PDF. A supporting document from the same year can propose a new user, with SAAR and
-        Official Email marked Missing.{' '}
+        hold exactly one readable PDF. A supporting document from this year or earlier can propose a new user, with SAAR
+        and Official Email marked Missing.{' '}
         {legacyMode
           ? 'Legacy Import also accepted looser filenames, read SAAR fields from the PDF when a filename fell short, and rechecked every REWORK file.'
           : pending.fullRescan
@@ -1086,8 +1086,9 @@ export function SyncReview({
         <>
           <h3>Unmatched Supporting Documents</h3>
           <p className="hint">
-            These files could not seed a user because a valid Last_First identity, recognized document type, date, or
-            unambiguous organization folder was unavailable.
+            These files match no user record and could not propose a new user. Either the date in the filename is in a
+            later year, or another file for the same person has a filename conflict to settle first. Correct the date or
+            settle the conflict, then run Sync again.
           </p>
           <div className="unmatched-list">
             {unmatchedIssuePage.items.map((filename, index) => {

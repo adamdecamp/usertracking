@@ -973,7 +973,11 @@ export default function Guide() {
         <h3>Sync Behavior</h3>
         <ul>
           <li>New SAARs create users before supporting evidence is matched.</li>
-          <li>Same-year supporting evidence may create a user with SAAR marked Missing.</li>
+          <li>
+            Correctly named supporting evidence for a person with no user record proposes a new user with the SAAR and
+            Official Email marked Missing. An older document counts too; one that has expired shows as Overdue. Clear{' '}
+            <b>Include New User</b> for anyone you do not want to add.
+          </li>
           <li>
             When a discovered identity resembles an existing user, Sync shows possible matches based on reversed names,
             common nicknames, close spelling, initials, organization, or Official Email.
