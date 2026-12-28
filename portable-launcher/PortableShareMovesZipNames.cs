@@ -95,8 +95,7 @@ internal sealed partial class PortableStorage
         string name = Path.GetFileName(free ? relative : source);
         if (parts.Length == 3 && !free && !ArtifactsAt(database, relative).Any())
         {
-            Func<Dictionary<string, object>, string> place = artifact =>
-                MapField(artifact, "path").Replace('\\', '/');
+            Func<Dictionary<string, object>, string> place = artifact => MapField(artifact, "path").Replace('\\', '/');
             IGrouping<int, string> best = ObjectArray(database["users"])
                 .Select(ObjectDictionary)
                 .Where(user => SamePath(MapField(user, "organization"), parts[1]))

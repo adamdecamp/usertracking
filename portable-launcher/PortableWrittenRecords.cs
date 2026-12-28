@@ -39,9 +39,7 @@ internal sealed partial class PortableStorage
         Dictionary<string, string> renamed
     )
     {
-        RecordReference[] records = withoutHash
-            .Where(record => record.Found != null || freeNamed.Length > 0)
-            .ToArray();
+        RecordReference[] records = withoutHash.Where(record => record.Found != null || freeNamed.Length > 0).ToArray();
         if (records.Length == 0 || written.Value == null)
             return;
         Dictionary<string, Dictionary<string, object>> users = UsersById(written.Value);
@@ -196,9 +194,9 @@ internal sealed partial class PortableStorage
         var owners = new HashSet<string>(
             UsersById(committed).Where(user => NamesOwnFile(alone(user.Value), to, identity)).Select(user => user.Key)
         );
-        return UsersById(database).Where(user => owners.Contains(user.Key)).SelectMany(user =>
-            ArtifactsAt(alone(user.Value), from)
-        );
+        return UsersById(database)
+            .Where(user => owners.Contains(user.Key))
+            .SelectMany(user => ArtifactsAt(alone(user.Value), from));
     }
 
     // True when source, a local ZIP that a record with another hash (expected) names, is that record's Document still:
@@ -214,8 +212,10 @@ internal sealed partial class PortableStorage
         PublicationHashCache hashCache
     )
     {
-        Dictionary<string, object> records = IsPdfPath(source) || !IsSha256(expected) ? null
-            : written.Value ?? LastCommittedRecords(LocalWorkspaceRoot(systemId)).Value;
+        Dictionary<string, object> records =
+            IsPdfPath(source) || !IsSha256(expected)
+                ? null
+                : written.Value ?? LastCommittedRecords(LocalWorkspaceRoot(systemId)).Value;
         return records != null
             && ObjectArray(records["users"])
                 .SelectMany(user => ObjectArray(ObjectDictionary(user)["artifacts"]))

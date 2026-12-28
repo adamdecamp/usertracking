@@ -32,6 +32,8 @@ internal static partial class PortableStorageTests
         foreach (string action in new[] { "archive", "rename" })
         foreach (string state in new[] { "", "container", "conflict", "renamed" })
             RunMoveWhileLocalFileWaits(parent, action, state);
+        foreach (string state in new[] { "", "container", "conflict" })
+            RunReworkWhileLocalFileWaits(parent, state);
         RunMoveBesideAnotherLocalFile(parent);
     }
 
@@ -78,10 +80,7 @@ internal static partial class PortableStorageTests
                     && File.ReadAllBytes(SharePath(fixture, zip)).SequenceEqual(other)
                     && lines.Length == 1
                     && lines[0]
-                        .StartsWith(
-                            same ? "COMMIT UNARCHIVE: " : "COMMIT UNARCHIVE REVIEW: ",
-                            StringComparison.Ordinal
-                        )
+                        .StartsWith(same ? "COMMIT UNARCHIVE: " : "COMMIT UNARCHIVE REVIEW: ", StringComparison.Ordinal)
                     && (same || lines[0].Contains("another file has the name " + zip))
                     && UnarchiveReviews(fixture).Length == (same ? 0 : 1)
                     && PendingUnarchives(fixture) == 0,
@@ -111,8 +110,11 @@ internal static partial class PortableStorageTests
     private static void RunCsvBackupRows()
     {
         var database = (Dictionary<string, object>)Json.DeserializeObject(Database("robin@example.test"));
-        var other = (Dictionary<string, object>)
-            ((object[])((Dictionary<string, object>)Json.DeserializeObject(Database("sam@example.test")))["users"])[0];
+        var other =
+            (Dictionary<string, object>)
+                ((object[])((Dictionary<string, object>)Json.DeserializeObject(Database("sam@example.test")))["users"])[
+                    0
+                ];
         other["id"] = "user-2";
         other["artifacts"] = new object[]
         {
@@ -319,7 +321,7 @@ internal static partial class PortableStorageTests
             Assert(stopped != null, "The Commit of two ZIPs of one PDF stops at " + stage + ".");
             ReopenOlderCommit(fixture);
             string[] opened = fixture.Artifacts.Select(item => (string)item["path"]).ToArray(),
-                places = { ConflictPath(first, pdf), ConflictPath(second, pdf) };
+                places =  { ConflictPath(first, pdf), ConflictPath(second, pdf) };
             string failure = RefusalMessage(() => Publish(fixture));
             Assert(
                 failure == null
@@ -404,7 +406,7 @@ internal static partial class PortableStorageTests
         using (fixture.Storage)
         {
             CommitDocument(fixture, "Aa");
-            string[] stored = { DocumentPath("One"), DocumentPath("Two") },
+            string[] stored =  { DocumentPath("One"), DocumentPath("Two") },
                 places = stored.Select(path => ConflictPath(path, TaggedPdf("own Twin"))).ToArray();
             foreach (string path in stored)
                 AddSharedFile(fixture, path, "a file nobody here recorded");
@@ -457,17 +459,17 @@ internal static partial class PortableStorageTests
             name = stem + ".pdf.zip",
             other = name.Replace("_One_", "_Two_");
         foreach (string suffix in new[] { "_CONFLICT_8D927246", "_CONFLICT_" + new string('A', 64) + "_2" })
-            foreach (int length in new[] { 0, 110, 120 })
-            {
-                string candidate = stem + suffix + ".pdf.zip";
-                if (length > 0)
-                    candidate = (string)call("ShortenFilename", new object[] { candidate, ".pdf.zip", length });
-                Assert(
-                    Equals(call("IsConflictNameOf", new object[] { candidate, name }), true)
-                        && Equals(call("IsConflictNameOf", new object[] { candidate, other }), false),
-                    candidate + " is known as the name made of " + name + " only."
-                );
-            }
+        foreach (int length in new[] { 0, 110, 120 })
+        {
+            string candidate = stem + suffix + ".pdf.zip";
+            if (length > 0)
+                candidate = (string)call("ShortenFilename", new object[] { candidate, ".pdf.zip", length });
+            Assert(
+                Equals(call("IsConflictNameOf", new object[] { candidate, name }), true)
+                    && Equals(call("IsConflictNameOf", new object[] { candidate, other }), false),
+                candidate + " is known as the name made of " + name + " only."
+            );
+        }
     }
 
     private static string EvidencePdfOf(string path)
@@ -513,9 +515,9 @@ internal static partial class PortableStorageTests
             fixture.Artifacts.Clear();
             fixture.Artifacts.AddRange(records.Cast<Dictionary<string, object>>());
             string renamed = (string)
-                Decode(
-                    fixture.Storage.NormalizeEvidenceFilename(fixture.SystemId, local, Path.GetFileName(later))
-                )["renamed"];
+                Decode(fixture.Storage.NormalizeEvidenceFilename(fixture.SystemId, local, Path.GetFileName(later)))[
+                    "renamed"
+                ];
             if (container)
                 PointArtifact(fixture.Artifacts[1], renamed);
             string failure = RefusalMessage(() => result = Publish(fixture)),
@@ -552,10 +554,9 @@ internal static partial class PortableStorageTests
         {
             CommitDocument(fixture, "Aa");
             string name = Path.GetFileName(DocumentPath("Wait")),
-                stored =
-                    state == "conflict"
-                        ? ConflictPath(DocumentPath("Wait"), TaggedPdf("own Wait"))
-                        : DocumentPath("Wait");
+                stored = state == "conflict"
+                    ? ConflictPath(DocumentPath("Wait"), TaggedPdf("own Wait"))
+                    : DocumentPath("Wait");
             if (state == "container" || state == "conflict")
                 AddSharedFile(
                     fixture,
@@ -597,6 +598,53 @@ internal static partial class PortableStorageTests
                     + fixture.SystemId
                     + "): "
                     + String.Join(" | ", new[] { refusal, finished, again, moved }.Concat(paths))
+            );
+        }
+    }
+
+    // As RunMoveWhileLocalFileWaits, for Rework of the stored ZIP, which queues no move: the page drops the record, by
+    // which the next Commit finds the waiting ZIP's place. Refused before anything is extracted, and done after a Commit.
+    private static void RunReworkWhileLocalFileWaits(string parent, string state)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "oc-rework" + state);
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Aa");
+            string name = Path.GetFileName(DocumentPath("Wait")),
+                stored = state == "conflict"
+                    ? ConflictPath(DocumentPath("Wait"), TaggedPdf("own Wait"))
+                    : DocumentPath("Wait"),
+                folder = Path.Combine(fixture.Storage.LocalWorkspacePath(fixture.SystemId), "Organizations", "GOV");
+            if (state != "")
+                AddSharedFile(
+                    fixture,
+                    DocumentPath("Wait"),
+                    state == "container" ? "own Wait" : "a file nobody here recorded"
+                );
+            AddRootZip(fixture, name, "own Wait", 7, "DoD Cyber Cert");
+            PortableStorage.FailAfterStageForTests = "commit-completion-map-written";
+            Publish(fixture);
+            ReopenOlderCommit(fixture);
+            Func<string> rework = () =>
+                RefusalMessage(() => fixture.Storage.MoveEvidenceToRework(fixture.SystemId, stored));
+            string refusal = rework();
+            int extracted = Directory.GetFiles(folder, "REWORK_*").Length;
+            string finished = RefusalMessage(() => Publish(fixture)),
+                again = rework();
+            fixture.Artifacts.RemoveAt(1);
+            string dropped = RefusalMessage(() => Publish(fixture));
+            Assert(
+                refusal == WaitingLocalZipRefusal
+                    && extracted == 0
+                    && finished == null
+                    && again == null
+                    && dropped == null
+                    && Directory.GetFiles(folder, "REWORK_*").Length == 1
+                    && File.Exists(SharePath(fixture, stored)),
+                "A stored ZIP whose local file still waits is reworked after the next Commit ("
+                    + fixture.SystemId
+                    + "): "
+                    + String.Join(" | ", new[] { refusal, finished, again, dropped })
             );
         }
     }

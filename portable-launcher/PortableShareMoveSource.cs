@@ -290,12 +290,12 @@ internal sealed partial class PortableStorage
                 throw InvalidShareMove("file move");
     }
 
-    // Refuses a move of source while a local ZIP that no record names waits for Commit and is that file: it holds the same
-    // PDF, under the name that source has or was made of (IsConflictNameOf). A Commit stored it from a folder such as the
-    // organization folder and failed to move the local file to Complete. The next Commit finds the ZIP's place by the
-    // record of the stored file (CommitPlaceOfWaitingZip) and finishes it; once that record has another name, or the
-    // ledger holds the place, no Commit can. A new file of that name has a record of its own or another PDF. The system
-    // folder is read only for a ZIP of that name without the expected hash.
+    // Refuses a move or Rework of source while a local ZIP that no record names waits for Commit and is that file: it
+    // holds the same PDF, under the name that source has or was made of (IsConflictNameOf). A Commit stored it from a
+    // folder such as the organization folder and failed to move the local file to Complete. The next Commit finds the
+    // ZIP's place by the record of the stored file (CommitPlaceOfWaitingZip) and finishes it; once that record has
+    // another name, or the ledger holds the place, no Commit can. A new file of that name has a record of its own or
+    // another PDF. The system folder is read only for a ZIP of that name without the expected hash.
     private void RefuseMoveOfWaitingLocalZip(
         string systemId,
         Dictionary<string, Dictionary<string, object>> records,
