@@ -80,7 +80,8 @@ internal sealed partial class PortableStorage
     // gives any more once the system was opened: it then goes to the _CONFLICT_ name of its own record. Other Documents
     // of the organization can hold the same PDF under such a name (NamesConflictOf), so a record with the _CONFLICT_
     // name made of this ZIP's name comes first, then one with the ZIP's hash, then one whose file is not on the system
-    // folder yet. Records that are still alike all have their file there, with this PDF, or the ZIP has no place.
+    // folder yet. Records that are still alike all have their file there, with this PDF, or the ZIP has no place. A
+    // record with neither that name nor that hash, whose file is not there yet, is another waiting ZIP's: it is not used.
     private static string CommitPlaceOfWaitingZip(
         Dictionary<string, object> database,
         string relative,
@@ -108,6 +109,7 @@ internal sealed partial class PortableStorage
                         + (File.Exists(RecordedPathUnder(sharedRoot, place(artifact))) ? 1 : 0),
                     place
                 )
+                .Where(group => group.Key != 6)
                 .OrderBy(group => group.Key)
                 .FirstOrDefault();
             if (best != null && (best.Key % 2 == 1 || best.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1))

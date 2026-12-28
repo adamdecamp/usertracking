@@ -20,6 +20,8 @@ internal static partial class PortableStorageTests
         RunRootZipsOfOnePdf(parent, "publication-prepared", true, true);
         RunRootZipsOfOnePdf(parent, "publication-evidence-copy", true, true);
         RunRootZipOfNoRecord(parent);
+        RunRootZipsOfOnePdfAndRecord(parent, 0);
+        RunRootZipsOfOnePdfAndRecord(parent, 1);
         RunConflictNames();
         RunReviewedRecordWithoutHash(parent, true);
         RunReviewedRecordWithoutHash(parent, false);
@@ -354,6 +356,58 @@ internal static partial class PortableStorageTests
                         + Json.Serialize(fixture.Artifacts)
                 );
             }
+        }
+    }
+
+    // As RunRootZipOfNoRecord, with two new ZIPs of one PDF that both wait: the record that is left is the other ZIP's,
+    // whose file is not on the system folder yet, so the ZIP with no record does not get its place. The Commit is
+    // refused with that reason before it copies a file, and is finished once the page has the record again. removed:
+    // the record that is missing.
+    private static void RunRootZipsOfOnePdfAndRecord(string parent, int removed)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "oc-left" + removed);
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Aa");
+            string[] stored = { DocumentPath("One"), DocumentPath("Two") },
+                places = stored.Select(path => ConflictPath(path, TaggedPdf("own Twin"))).ToArray();
+            foreach (string path in stored)
+                AddSharedFile(fixture, path, "a file nobody here recorded");
+            byte[][] zips = stored
+                .Select(
+                    (path, index) =>
+                        AddRootZip(fixture, Path.GetFileName(path), "own Twin", 7 + index, "DoD Cyber Cert")
+                )
+                .ToArray();
+            PortableStorage.FailAfterStageForTests = "publication-prepared";
+            string stopped = CommitFailure(fixture);
+            Assert(stopped != null, "The Commit of two ZIPs of one PDF stops.");
+            ReopenOlderCommit(fixture);
+            Dictionary<string, object> artifact = fixture.Artifacts[1 + removed];
+            fixture.Artifacts.RemoveAt(1 + removed);
+            string failure = CommitFailure(fixture);
+            Assert(
+                failure != null
+                    && failure.Contains(
+                        Path.GetFileName(stored[removed]) + " is not associated with a Document in the user records"
+                    )
+                    && !places.Any(path => File.Exists(SharePath(fixture, path)))
+                    && ReadOnlyPaths(fixture).SequenceEqual(new[] { DocumentPath("Aa") }),
+                "A ZIP that no record names does not get the place of another ZIP that waits ("
+                    + removed
+                    + "): "
+                    + failure
+            );
+            fixture.Artifacts.Insert(1 + removed, artifact);
+            failure = RefusalMessage(() => Publish(fixture));
+            Assert(
+                failure == null
+                    && ReadOnlyPaths(fixture).SequenceEqual(new[] { DocumentPath("Aa") }.Concat(places))
+                    && places
+                        .Select((path, index) => File.ReadAllBytes(SharePath(fixture, path)).SequenceEqual(zips[index]))
+                        .All(same => same),
+                "The Commit is finished once the page has the record again (" + removed + "): " + failure
+            );
         }
     }
 
