@@ -265,6 +265,7 @@ internal sealed partial class PortableStorage
                 records.Remove(key);
                 if (SamePath(destination, shareSource))
                 {
+                    DropLinesOfCancelledMove(workspace, MapField(entry, "shareMoveId"));
                     foreach (string field in ShareMoveFields)
                         entry.Remove(field);
                     // A cancelled move-only entry goes, unless it still tracks an old copy.
@@ -413,8 +414,7 @@ internal sealed partial class PortableStorage
     }
 
     // A Full Rescan moves files on the system folder at once, so it is refused when a run starts while moves wait. The
-    // listings inside a run are not refused.
-    // Old copies not yet removed and review entries never block it.
+    // listings inside a run are not refused. Old copies not yet removed and review entries never block it.
     private void RefuseFullRescanWhileMovesWait(string systemId)
     {
         int waiting = PendingShareMoveCount(systemId);

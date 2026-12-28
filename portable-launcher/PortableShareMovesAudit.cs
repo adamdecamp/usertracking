@@ -17,13 +17,16 @@ using System.Text.RegularExpressions;
 //    background job does it in S4, next to its COMMIT line). One that finds nothing to publish appends them as well;
 // 3. the file is deleted only after the append. Each line ends with an identifier of its own, and lines whose identifier
 //    the log already has are not appended again, so a stop between 2 and 3 never writes a line twice.
-// Until it is appended, a line is replaced when the same move or old copy has a newer outcome. A failed append only
+// Until it is appended, a line is replaced when the same move or old copy has a newer outcome, and one of an outcome that
+// a stopped Commit did not make final goes when its move is cancelled (DropLinesOfCancelledMove). A failed append only
 // warns; the lines wait for the next Commit.
 internal sealed partial class PortableStorage
 {
     private const string ShareMoveAuditFilename = "workspace-move-audit.json";
     private const string ShareMoveAuditMarker = "; line ";
     private const string ShareMoveAppliedKey = "applied:";
+    private const string ShareMoveRetriedKey = "retried:";
+    private const string ShareMoveDoneLine = "COMMIT FILE MOVE ALREADY DONE: ";
     private const string ShareMoveAppliedLine = "COMMIT FILE MOVE APPLIED";
     private const string ShareMoveRestoredLine = "COMMIT FILE MOVE APPLIED: restored from the local copy";
     private const string ShareMoveUnnamedReason = "records no longer name this file";
@@ -48,15 +51,17 @@ internal sealed partial class PortableStorage
     private sealed class ShareMoveAuditLine
     {
         // What the line describes: a move ("move:" + its old name), an old copy ("old-copy:" + its path), a move that
-        // was applied ("applied:" + its move id), which is never appended itself, or their number ("moves-applied:" +
-        // an identifier of its own; CountAppliedShareMoves).
+        // was applied ("applied:" + its move id), which is never appended itself, their number ("moves-applied:" + an
+        // identifier of its own; CountAppliedShareMoves), or a review that Try Again answered ("retried:" + the old
+        // name; PassReviewLineToRetry).
         public string Key;
         public string Id;
         public string AtUtc;
         public string Line;
 
         // The id of the move that an outcome ("move:") is about: the same file can be moved again before its line is
-        // appended. Null for any other line, and for one that an earlier release kept.
+        // appended. For "retried:" the id of the move that Try Again queued. Null for any other line, and for one that
+        // an earlier release kept.
         public string Move;
     }
 
@@ -186,8 +191,10 @@ internal sealed partial class PortableStorage
 
     // Keeps this run's lines before the map write that makes their outcome final. A line of a move that this run applies,
     // leaves waiting or has a new line for is dropped, and so is one for an old copy that it removed or has a new line
-    // for: that outcome did not last. The line of an earlier move of the same file stays, because its outcome is final.
-    // One that an earlier release kept does not say which move it is about, so it goes by its key.
+    // for: that outcome did not last. The line of an earlier move of the same file stays, because its outcome is final:
+    // one that was not went when that move was cancelled (DropLinesOfCancelledMove). One that an earlier release kept
+    // does not say which move it is about, so it goes by its key. The line of a review that was tried again stays until
+    // the append (DropAnsweredReviewLines): this Commit may stop, and the move then be cancelled.
     private void RecordShareMoveAudit(string workspaceRoot, ShareMovePlan plan)
     {
         var replaced = new HashSet<string>(
@@ -205,13 +212,45 @@ internal sealed partial class PortableStorage
             return;
         List<ShareMoveAuditLine> stored = ReadShareMoveAudit(workspaceRoot);
         int dropped = stored.RemoveAll(line =>
-            line.Move == null ? replaced.Contains(line.Key) : moves.Contains(line.Move)
+            line.Move == null ? replaced.Contains(line.Key) : moves.Contains(line.Move) && !IsRetriedReviewLine(line)
         );
         if (dropped + plan.AuditLines.Count == 0)
             return;
         stored.AddRange(plan.AuditLines);
         WriteShareMoveAudit(workspaceRoot, stored);
         FailAfter("move-lines-kept");
+    }
+
+    private static bool IsRetriedReviewLine(ShareMoveAuditLine line)
+    {
+        return line.Key.StartsWith(ShareMoveRetriedKey, StringComparison.Ordinal);
+    }
+
+    // Before the map write that cancels a waiting move. While a move waits, a line that says it was cancelled or left for
+    // review comes from a Commit that stopped before its map write: nothing of it happened. A line that the move was done
+    // is about the files, and the line of a review that was tried again is final; both stay.
+    private void DropLinesOfCancelledMove(string workspaceRoot, string moveId)
+    {
+        List<ShareMoveAuditLine> stored = ReadShareMoveAudit(workspaceRoot);
+        int dropped = stored.RemoveAll(line =>
+            line.Move == moveId
+            && !IsRetriedReviewLine(line)
+            && !line.Line.StartsWith(ShareMoveDoneLine, StringComparison.Ordinal)
+        );
+        if (dropped > 0)
+            WriteShareMoveAudit(workspaceRoot, stored);
+    }
+
+    // At the append: what became of a move that Try Again queued replaces the line of the review.
+    private static void DropAnsweredReviewLines(List<ShareMoveAuditLine> waiting)
+    {
+        var outcomes = new HashSet<string>(
+            waiting.Where(line => !IsRetriedReviewLine(line)).SelectMany(line => new[] { line.Move, line.Key })
+        );
+        waiting.RemoveAll(line =>
+            IsRetriedReviewLine(line)
+            && (outcomes.Contains(line.Move) || outcomes.Contains(ShareMoveAppliedKey + line.Move))
+        );
     }
 
     // The waiting line about a move left for review, whose file is at source, or null. The file is not moved again
@@ -228,7 +267,8 @@ internal sealed partial class PortableStorage
     }
 
     // Try Again queued a move left for review again, now to destination and with an id of its own. A waiting line about
-    // the review is given that id, so what becomes of the move replaces it. When that fails both lines are written.
+    // the review is given that id and a key of its own, so what becomes of the move replaces it at the append. When that
+    // fails both lines are written. The line of an earlier review that this one replaced goes.
     private void PassReviewLineToRetry(string systemId, string source, string destination)
     {
         string workspaceRoot = LocalWorkspaceRoot(systemId);
@@ -238,6 +278,8 @@ internal sealed partial class PortableStorage
             ShareMoveAuditLine review = KeptReviewLine(lines, source);
             if (review == null)
                 return;
+            lines.RemoveAll(line => IsRetriedReviewLine(line) && line.Move == review.Move);
+            review.Key = ShareMoveRetriedKey + source;
             review.Move = MapField(ReadLocalEvidenceMap(systemId)[destination], "shareMoveId");
             WriteShareMoveAudit(workspaceRoot, lines);
         }
@@ -254,6 +296,7 @@ internal sealed partial class PortableStorage
             List<ShareMoveAuditLine> waiting = ReadShareMoveAudit(workspaceRoot);
             if (waiting.Count == 0)
                 return;
+            DropAnsweredReviewLines(waiting);
             CountAppliedShareMoves(workspaceRoot, waiting);
             if (BeforeShareMoveAuditAppendForTests != null)
                 BeforeShareMoveAuditAppendForTests(systemId);
@@ -358,7 +401,7 @@ internal sealed partial class PortableStorage
             plan.Settled.Add(ShareMoveAppliedKey + item.MoveId);
             plan.Audit(
                 "move:" + item.Source,
-                "COMMIT FILE MOVE ALREADY DONE: "
+                ShareMoveDoneLine
                     + item.Source
                     + " → "
                     + item.Destination
@@ -389,23 +432,5 @@ internal sealed partial class PortableStorage
             )
         );
         WriteShareMoveAudit(workspaceRoot, waiting);
-    }
-
-    // The result's counts of what this Commit did. Null when it had no file moves or old copies to handle.
-    private static Dictionary<string, object> ShareMoveResult(ShareMovePlan plan)
-    {
-        if (!plan.Active && plan.Retired == 0 && plan.OldCopies == 0)
-            return null;
-        int retirePending = plan.Moves.Count(item => item.RetireFailed);
-        return new Dictionary<string, object>
-        {
-            { "applied", plan.Moves.Count(item => item.Changed == null) },
-            { "healed", plan.Moves.Count(item => item.Uploaded) },
-            { "reviewed", plan.Reviews.Count },
-            { "held", plan.Held },
-            { "retired", plan.Retired },
-            { "retirePending", retirePending },
-            { "oldCopies", plan.OldCopies + retirePending },
-        };
     }
 }

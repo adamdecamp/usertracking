@@ -421,7 +421,7 @@ internal sealed partial class PortableStorage
                 entry["publishedSha256"] = entry["sha256"];
             plan.Audit(
                 "move:" + source,
-                "COMMIT FILE MOVE ALREADY DONE: "
+                ShareMoveDoneLine
                     + source
                     + " → "
                     + done

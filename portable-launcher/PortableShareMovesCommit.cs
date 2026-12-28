@@ -414,4 +414,22 @@ internal sealed partial class PortableStorage
         item.Changed = taken ? "another file has that name now" : "no file has that name now";
         return true;
     }
+
+    // The result's counts of what this Commit did. Null when it had no file moves or old copies to handle.
+    private static Dictionary<string, object> ShareMoveResult(ShareMovePlan plan)
+    {
+        if (!plan.Active && plan.Retired == 0 && plan.OldCopies == 0)
+            return null;
+        int retirePending = plan.Moves.Count(item => item.RetireFailed);
+        return new Dictionary<string, object>
+        {
+            { "applied", plan.Moves.Count(item => item.Changed == null) },
+            { "healed", plan.Moves.Count(item => item.Uploaded) },
+            { "reviewed", plan.Reviews.Count },
+            { "held", plan.Held },
+            { "retired", plan.Retired },
+            { "retirePending", retirePending },
+            { "oldCopies", plan.OldCopies + retirePending },
+        };
+    }
 }

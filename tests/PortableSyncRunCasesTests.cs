@@ -16,6 +16,7 @@ internal static partial class PortableStorageTests
         RunHeldFromTheStop(parent);
         RunHeldAfterKeptLine(parent);
         RunMovedAfterKeptLine(parent);
+        RunMovedBackAfterKeptLine(parent);
         RunHeldOldCopy(parent);
         RunHeldLeftoverCopy(parent);
         RunHeldRecordWithoutHash(parent);
@@ -292,6 +293,79 @@ internal static partial class PortableStorageTests
                         && !File.Exists(MoveAuditFile(fixture)),
                     "Each move of a file has its one line when the next one is applied ("
                         + kind
+                        + ", "
+                        + kept
+                        + "): "
+                        + LoggedMoves(fixture)
+                );
+            }
+        }
+    }
+
+    // A move is moved back, so it is cancelled on this computer, while a line about it waits; then the file is moved again
+    // or not, and Commit runs. A Commit that stopped before its map write kept the line of an outcome that never was
+    // ("cancel", "review"), so that line is not written. After Try Again the line of the review stays when the move that
+    // was queued again is moved back ("retry"), also when a Commit of that move stopped ("retry-stop") and when
+    // it was left for review a second time ("retry-twice", where the second review replaced the first).
+    private static void RunMovedBackAfterKeptLine(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "sh-line-bk");
+        using (fixture.Storage)
+        {
+            int applied = 0,
+                document = 0;
+            foreach (bool again in new[] { true, false })
+            foreach (
+                string kind in again
+                    ? new[] { "cancel", "review", "retry", "retry-stop", "retry-twice" }
+                    : new[] { "cancel", "review" }
+            )
+            {
+                Dictionary<string, object> artifact = CommitDocument(fixture, "Back" + ++document);
+                string source = (string)artifact["path"],
+                    target = OrganizeTraining + Path.GetFileName(source);
+                bool retry = kind.StartsWith("retry", StringComparison.Ordinal);
+                Queue(fixture, source, target, "organize", null);
+                if (kind != "cancel")
+                    PointArtifact(artifact, target);
+                for (int round = kind == "retry-twice" ? 2 : 1; retry && round > 0; round--)
+                {
+                    using (Lock(fixture, source))
+                        PublishWithBusyLog(fixture);
+                    PostReview(fixture, "retry", source, source);
+                    PointArtifact(artifact, target);
+                }
+                string failure = null;
+                if (kind == "cancel")
+                    failure = StopAfterRecords(fixture, "move-lines-kept");
+                else if (kind == "review" || kind == "retry-stop")
+                    using (Lock(fixture, source))
+                        failure = StopAfterRecords(fixture, "move-lines-kept");
+                bool kept =
+                    File.Exists(MoveAuditFile(fixture))
+                    && (failure != null) == (kind != "retry" && kind != "retry-twice");
+                fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+                Queue(fixture, target, source, "organize", null);
+                PointArtifact(artifact, source);
+                kept &= LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0;
+                if (again)
+                {
+                    Queue(fixture, source, target, "organize", null);
+                    PointArtifact(artifact, target);
+                    applied++;
+                }
+                Publish(fixture);
+                Assert(
+                    kept
+                        && Logged(fixture, "COMMIT FILE MOVE REVIEW: " + source) == (retry ? 1 : 0)
+                        && Logged(fixture, "COMMIT FILE MOVE CANCELLED: records still name " + source) == 0
+                        && Logged(fixture, "COMMIT FILE MOVES APPLIED: 1 ") == applied
+                        && ReadOnlyPaths(fixture).Contains(again ? target : source)
+                        && !File.Exists(MoveAuditFile(fixture)),
+                    "A move that was moved back has the lines of the outcomes it had ("
+                        + kind
+                        + ", "
+                        + again
                         + ", "
                         + kept
                         + "): "
