@@ -103,6 +103,21 @@ test('path mutation replies for archive, rework, organize, normalize and compres
   rejects(() => archive({path: 'a/b.pdf'}));
 });
 
+test('a relabel gives its hash as text, which does not make the answer unreadable', () => {
+  // RelabelInLedger and RelabelEvidence (PortableShareMovesRelabel.cs, PortableStorage.cs) answer in these shapes.
+  const relabel = decodePathMutationResponse('path', 'Evidence reassignment'),
+    sha256 = 'a'.repeat(64);
+  const queued = relabel({sha256, queued: true, path: 'a/b.pdf', filename: 'b.pdf', legacyHash: true});
+  assert.equal(queued.path, 'a/b.pdf');
+  assert.equal(queued.queued, true);
+  assert.equal(relabel({path: 'a/b.pdf', filename: 'b.pdf', sha256}).path, 'a/b.pdf');
+  assert.equal(relabel({sha256, cancelled: true, path: 'a/b.pdf', filename: 'b.pdf'}).cancelled, true);
+  assert.equal(relabel({sha256, collision: true, existing: 'a/c.pdf', path: 'a/b.pdf'}).existing, 'a/c.pdf');
+  const renamed = decodePathMutationResponse('renamed', 'Evidence filename normalization');
+  assert.deepEqual(renamed({renamed: 'a/b.pdf', queued: true, sha256: [sha256]}).sha256, [sha256]);
+  rejects(() => renamed({renamed: 'a/b.pdf', sha256}));
+});
+
 test('active evidence recovery accepts restored and error entries', () => {
   const sample = {
     restored: [
