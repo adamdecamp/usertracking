@@ -57,6 +57,36 @@ export function retryableSyncCandidates(
   return [...pending.filter(candidate => approved.has(candidate.id) && failed(candidate)), ...matched.filter(failed)];
 }
 
+/**
+ * A file that could not be marked REWORK stays on its record. A matched document of that type which is not newer is
+ * taken out of the updates again; its filename is returned.
+ */
+export function dropMatchesBehindUnreworked(
+  updates: Map<string, SyncCandidate[]>,
+  matched: readonly SyncCandidate[],
+  users: readonly UserRecord[],
+  unreworkedPaths: readonly string[]
+) {
+  const kept = new Set(unreworkedPaths.map(pathKey)),
+    dropped = matched.filter(candidate =>
+      users
+        .find(user => user.id === candidate.userId)
+        ?.artifacts.some(
+          artifact =>
+            canonicalArtifactKind(artifact.kind) === candidate.kind &&
+            !!artifact.path &&
+            kept.has(pathKey(artifact.path)) &&
+            documentTime(artifact.filename) >= documentTime(candidate.filename)
+        )
+    );
+  for (const [userId, candidates] of updates)
+    updates.set(
+      userId,
+      candidates.filter(candidate => !dropped.includes(candidate))
+    );
+  return dropped.map(candidate => candidate.filename);
+}
+
 export function successfulMatchedProfileCount(candidates: SyncCandidate[], verifiedArtifactKeys: Set<string>) {
   return new Set(
     candidates

@@ -961,8 +961,8 @@ export function SyncReview({
         <>
           <h3>Identity Conflicts</h3>
           <p className="hint">
-            Sync does not create users or match documents for these names. Fix the duplicate or conflicting records,
-            then run Sync again.
+            Sync could not settle who these records or files belong to, so it did not use them. Each item says what was
+            found. Fix the duplicate or conflicting records, then run Sync again.
           </p>
           <div className="reconciliation-list">
             {identityIssuePage.items.map((conflict, index) => (

@@ -1,7 +1,10 @@
 import {readSource} from './support/read-source.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {applyConfirmedUserMatches} from '../app/application/sync-user-match-application.ts';
+import {
+  applyConfirmedUserMatches,
+  dropMatchesBehindUnreworked
+} from '../app/application/sync-user-match-application.ts';
 import {documentOnlyUsers} from '../app/application/document-only-users.ts';
 import {deletedUserScopes, identityOrganizationKey} from '../app/application/user-identity-duplicate.ts';
 import {evidenceFilenamePassesStorageGate} from '../app/filename-utils.ts';
@@ -134,7 +137,11 @@ test('a person deleted since the last Commit, or whose SAAR was refused, is not 
   assert.deepEqual([...deletedUserScopes(system)], [identityOrganizationKey('BROWN', 'jacob', 'lm')]);
   assert.deepEqual([...deletedUserScopes({})], []);
   assert.match(page, /notProposedScopes=deletedUserScopes\(sourceSystem\)/);
-  assert.equal(page.split('notProposedScopes.add(key)').length - 1, 1, 'only an Official Email of another record');
+  assert.equal(
+    page.split('notProposedScopes.add(key)').length - 1,
+    2,
+    'both when an Official Email is on another record'
+  );
   assert.match(
     page,
     /\[existingIdentityScopes,proposedNewUserScopes,collisionIdentityScopes,notProposedScopes\]\.some\(/
@@ -187,4 +194,27 @@ test('a newer recorded document that the same review marks REWORK does not hold 
     (await match([recorded], [proposal('n1', '05MAR2025')], [], [recorded.path ?? ''])).candidates.length,
     1
   );
+});
+
+test('when the REWORK of the newer recorded document fails, the matched older one is not recorded', async () => {
+  const recorded = cert('Jacob', '05MAR2026'),
+    users = [person('u1', 'Jacob', [recorded])],
+    {candidates} = await match([recorded], [proposal('n1', '05MAR2025')], [], [recorded.path ?? '']),
+    updates = () => new Map([['u1', [...candidates]]]),
+    failed = updates(),
+    done = updates();
+  assert.deepEqual(dropMatchesBehindUnreworked(failed, candidates, users, [recorded.path ?? '']), [
+    cert('Jacob', '05MAR2025').filename
+  ]);
+  assert.deepEqual(failed.get('u1'), []);
+  assert.deepEqual(dropMatchesBehindUnreworked(done, candidates, users, []), []);
+  assert.equal(done.get('u1')?.length, 1);
+});
+
+test('conflicting SAARs still compare their Official Emails with the existing records', () => {
+  assert.match(
+    page,
+    /const\{email\}=await readNewUserSaar\(evidence\);if\(existingEmailGroups\.has\(email\.trim\(\)\.toUpperCase\(\)\)\)emailTaken=true/
+  );
+  assert.match(page, /if\(emailTaken\)notProposedScopes\.add\(key\)/);
 });

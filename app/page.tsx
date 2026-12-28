@@ -355,7 +355,8 @@ import {
   applyConfirmedUserMatches,
   editedUserEvidenceReconciliation,
   retryableSyncCandidates,
-  successfulMatchedProfileCount
+  successfulMatchedProfileCount,
+  dropMatchesBehindUnreworked
 } from './application/sync-user-match-application';
 
 import {
@@ -4996,11 +4997,28 @@ export default function Home() {
                   .join(',')}`
             )
           );
+        const readNewUserSaar = async (evidence: ScannedEvidence) => {
+          const cached = saarReads.get(evidence.id),
+            read =
+              cached?.email || cached?.emailRecoveryAttempted
+                ? cached
+                : await readSaarOnce(evidence, controller.signal, true);
+          saarReads.set(evidence.id, read);
+          return read;
+        };
         if (organizations.size > 1 || roles.size > 1) {
+          // Another record with one of these Official Emails can be this person under a former name.
+          let emailTaken = false;
+          for (const {evidence} of saarFiles) {
+            const {email} = await readNewUserSaar(evidence);
+            if (existingEmailGroups.has(email.trim().toUpperCase())) emailTaken = true;
+          }
+          if (emailTaken) notProposedScopes.add(key);
           identityConflicts.push({
             identity: key,
-            detail:
-              'Multiple new-user SAAR files contain conflicting organizations, roles, or privileged types. No user record was proposed.',
+            detail: emailTaken
+              ? 'These SAARs name different roles or privileged types, and an Official Email on them belongs to another user record. Sync did not propose a new user.'
+              : 'These SAARs name different roles or privileged types, so Sync did not use them. If the person has supporting documents, they are proposed as a new user with SAAR Missing.',
             files: saarFiles.map(item => item.filename)
           });
           continue;
@@ -5008,12 +5026,7 @@ export default function Home() {
         const selected = newestMatch(saarFiles, 'SAAR', item => item.filename);
         if (!selected) continue;
         const source = selected.filename,
-          cachedEmailResult = saarReads.get(selected.evidence.id),
-          emailResult =
-            cachedEmailResult?.email || cachedEmailResult?.emailRecoveryAttempted
-              ? cachedEmailResult
-              : await readSaarOnce(selected.evidence, controller.signal, true);
-        saarReads.set(selected.evidence.id, emailResult);
+          emailResult = await readNewUserSaar(selected.evidence);
         const emailAdmission = saarEmailAdmission(emailResult);
         if (!emailAdmission.allowed) {
           newUserCorrections.push({evidence: selected.evidence, reason: emailAdmission.reason});
@@ -5807,6 +5820,9 @@ export default function Home() {
       const successfulArchives = selectedArchives.filter(candidate => archivedIds.has(candidate.id)),
         successfulRework = selectedRework.filter(candidate => reworkedIds.has(candidate.id)),
         reworkedPathKeys = new Set(successfulRework.map(candidate => scanPathKey(candidate.path))),
+        unreworkedPaths = selectedRework
+          .filter(candidate => !reworkedIds.has(candidate.id))
+          .map(candidate => candidate.path),
         queuedReworkKeys = new Set([...queuedRework].map(scanPathKey)),
         baseUsers = [
           ...pendingSync.users,
@@ -5845,6 +5861,9 @@ export default function Home() {
           };
         }),
         touchedArtifactKeys = new Set<string>();
+      matchedResult.older.push(
+        ...dropMatchesBehindUnreworked(byUser, matchedResult.candidates, pendingSync.users, unreworkedPaths)
+      );
       for (const [userId, matches] of byUser)
         for (const match of matches) touchedArtifactKeys.add(`${userId}:${match.kind}`);
       for (const item of newDiscoveries)
@@ -6241,7 +6260,7 @@ export default function Home() {
       ).length;
       warnAuditFailure(
         await appendAudit(
-          `${syncModeLabel(pendingSync.mode).toUpperCase()} APPLY: applied ${appliedCandidateCount} independently verified artifact updates, ${appliedExistingMatchCount} operator-confirmed existing profile matches${matchedResult.older.length ? ` (${matchedResult.older.length} older matched documents renamed for their user and not recorded)` : ''}, and ${appliedNewUserCount} discovered users; ${missingEmailUsers} successfully committed discovered user${missingEmailUsers === 1 ? ' requires' : 's require'} manual Official Email entry; deferred ${remainingUpdateCount} update${remainingUpdateCount === 1 ? '' : 's'} after per-file verification failure; operator approved ${successfulReactivationIds.size} account reactivation${successfulReactivationIds.size === 1 ? '' : 's'} backed by a newer verified active SAAR; resolved ${collisionResolvedIds.size} evidence filename collisions; applied ${pendingSync.disabledStatusUpdates.length} disabled account status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'} from the newest dated SAAR; moved ${reworked.length} correction evidence file${reworked.length === 1 ? '' : 's'} to REWORK filenames in their organization folders${queuedAtCommit(queuedRework.size, reworked.length)}, extracting invalid ZIPs to loose PDFs; compressed ${compressed.length} verified loose PDFs selected by the operator or required for database ingestion and removed their source PDFs after ZIP verification; moved ${moved.length} operator-selected duplicate or superseded files to organization Archive folders${queuedArchives.size ? ` (${queuedArchives.size} committed file${queuedArchives.size === 1 ? '' : 's'} on the system folder at Commit)` : ''}; automatically re-evaluated first-scan evidence after user ingestion; deferred ${remainingCount} cleanup actions; ${pendingSync.unmatched.length} unmatched and ${pendingSync.rejected.length} rejected evidence files; scanned ${pendingSync.scanned} files in ${pendingSync.scanDurationMs} milliseconds`,
+          `${syncModeLabel(pendingSync.mode).toUpperCase()} APPLY: applied ${appliedCandidateCount} independently verified artifact updates, ${appliedExistingMatchCount} operator-confirmed existing profile matches${matchedResult.older.length ? ` (${matchedResult.older.length} matched document(s) renamed for their user and not recorded: the user has one as new or newer)` : ''}, and ${appliedNewUserCount} discovered users; ${missingEmailUsers} successfully committed discovered user${missingEmailUsers === 1 ? ' requires' : 's require'} manual Official Email entry; deferred ${remainingUpdateCount} update${remainingUpdateCount === 1 ? '' : 's'} after per-file verification failure; operator approved ${successfulReactivationIds.size} account reactivation${successfulReactivationIds.size === 1 ? '' : 's'} backed by a newer verified active SAAR; resolved ${collisionResolvedIds.size} evidence filename collisions; applied ${pendingSync.disabledStatusUpdates.length} disabled account status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'} from the newest dated SAAR; moved ${reworked.length} correction evidence file${reworked.length === 1 ? '' : 's'} to REWORK filenames in their organization folders${queuedAtCommit(queuedRework.size, reworked.length)}, extracting invalid ZIPs to loose PDFs; compressed ${compressed.length} verified loose PDFs selected by the operator or required for database ingestion and removed their source PDFs after ZIP verification; moved ${moved.length} operator-selected duplicate or superseded files to organization Archive folders${queuedArchives.size ? ` (${queuedArchives.size} committed file${queuedArchives.size === 1 ? '' : 's'} on the system folder at Commit)` : ''}; automatically re-evaluated first-scan evidence after user ingestion; deferred ${remainingCount} cleanup actions; ${pendingSync.unmatched.length} unmatched and ${pendingSync.rejected.length} rejected evidence files; scanned ${pendingSync.scanned} files in ${pendingSync.scanDurationMs} milliseconds`,
           pendingSync.systemId
         )
       );

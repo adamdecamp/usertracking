@@ -115,7 +115,7 @@ test('Sync uses what the content check learned instead of reading files again, e
     'readSaarOnce(entry.item,controller.signal,false)',
     'readSaarOnce(evidence,controller.signal,false)',
     'readSaarOnce(evidence,controller.signal,!existing.email.trim())',
-    'readSaarOnce(selected.evidence,controller.signal,true)'
+    'readSaarOnce(evidence,controller.signal,true)'
   ])
     assert.ok(page.includes(call), `${call} reuses the content check`);
   assert.doesNotMatch(
