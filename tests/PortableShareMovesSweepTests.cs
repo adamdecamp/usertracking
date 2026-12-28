@@ -1824,6 +1824,14 @@ internal static partial class PortableStorageTests
                 && SweepsAgain(item.Scenario, item.Kind)
                     ? "other same, copy made, " + item.Kind + " " + item.Style
                     : "",
+                // The archive that got a _1 name and other bytes is only known by the name kept for it once the system
+                // is opened, and the unarchived PDF is copied beside it.
+                item.Scenario.Name == "container-changed-taken"
+                && item.Kind == "archive-unarchive"
+                && item.Stop == "publication-manifest-committed#1"
+                && (item.Style == "reopen" || item.Style == "reopen-stopped")
+                    ? "unarchived, restored under another name, " + item.Style
+                    : "",
                 // Try Again on the released file's organize or rename while another file has its new name.
                 item.Scenario.Name == "released-taken"
                 && item.Style == "retry"

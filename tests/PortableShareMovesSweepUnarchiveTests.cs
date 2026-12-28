@@ -12,18 +12,21 @@ using System.Text.RegularExpressions;
 //  I6  a PDF on the system folder is the unarchived Document's, beside its ZIP in an Archive folder, at most once; an
 //      unarchived Document with no PDF there is listed for review (or was, until the operator dismissed it); no
 //      unarchived PDF still waits once a Commit has finished;
+//  I2  after a stop and a reopen, the PDF of a ZIP that Commit restored under a _1 name is copied beside it;
 //  I7  no unarchived PDF is on the system folder before the Commit's records are.
 // All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private static readonly string[] SweepRecordedUnarchives = { "archive-unarchive", "unarchive-relabel" };
 
-    // Each kind once, with a scenario that shows it: an archive name taken on the system folder only (the ZIP gets _1,
-    // and the PDF is copied beside it), and a file removed from the system folder before Commit (no ZIP in the archive,
-    // so the PDF is listed for review).
+    // Each kind with a scenario that shows it: an archive name taken on the system folder only (the ZIP gets _1, and
+    // the PDF is copied beside it), the same with a ZIP that Commit restores from the local copy, which is another
+    // container (SweepShipped takes the cases that open the system once the records are written), and a file removed
+    // from the system folder before Commit (no ZIP in the archive, so the PDF is listed for review).
     private static readonly string[][] SweepShippedUnarchives =
     {
         new[] { "taken", "archive-unarchive" },
+        new[] { "container-changed-taken", "archive-unarchive" },
         new[] { "missing", "unarchive-relabel" },
     };
 
@@ -140,6 +143,18 @@ internal static partial class PortableStorageTests
                 if (!beside.Contains(published, StringComparer.OrdinalIgnoreCase))
                     throw run.Broken("I5", "the line names " + published + ", which is not there" + state);
             }
+            // The ZIP is safe under its _1 name, so the PDF is copied beside it, not left for review (KeptNameOfZip).
+            if (
+                run.Case.Scenario.Name == "container-changed-taken"
+                && run.Case.Kind == "archive-unarchive"
+                && (run.Case.Style == "reopen" || run.Case.Style == "reopen-stopped")
+                && !(
+                    beside.Length == 1
+                    && own[0].StartsWith("COMMIT UNARCHIVE: ", StringComparison.Ordinal)
+                    && zips.Any(zip => zip.EndsWith("_1.pdf.zip", StringComparison.Ordinal) && own[0].Contains(zip))
+                )
+            )
+                throw run.Broken("I2", "the PDF of " + document.Name + " is not beside its _1 ZIP: " + own[0] + state);
         }
         string extra = pdfs.Keys.FirstOrDefault(path => !owned.Contains(path));
         if (extra != null)

@@ -6,85 +6,13 @@ using System.Linq;
 
 // Commit's part in Unarchive from the local copy (local-first PR 8g, PortableUnarchiveLocal.cs): after the records file
 // is written and before old copies are removed, each PDF waiting in System/Commit Files/Unarchive is copied beside its
-// ZIP's final place when that place is in an Archive folder and the ZIP is there, else it is set aside in Unarchive
-// Review and listed in the Recovery Center (PortableUnarchiveReview.cs). A copy is recorded in the PDF's sidecar as soon
-// as it is made, so a later Commit only writes its line and cleans up; the place it is copied beside is saved before
-// the copy, so a copy whose record was lost is found there. Each outcome has one audit line, appended with the file
-// move lines.
+// ZIP's final place (PortableUnarchivePlace.cs) when that place is in an Archive folder and the ZIP is there, else it
+// is set aside in Unarchive Review and listed in the Recovery Center (PortableUnarchiveReview.cs). A copy is recorded
+// in the PDF's sidecar as soon as it is made, so a later Commit only writes its line and cleans up; the place it is
+// copied beside is saved before the copy, so a copy whose record was lost is found there. Each outcome has one audit
+// line, appended with the file move lines.
 internal sealed partial class PortableStorage
 {
-    // Where the ZIP is once this Commit's records file is written: the entry that holds it now, found first by the ZIP's
-    // own name (its key, its name, or the old name of a move of it) with the ZIP's or the PDF's SHA-256. When the system
-    // folder still holds the ZIP's bytes at its name, that is its place: an entry that knows the name only as another
-    // name (an alias, an archive name given up for _N, the name of a move left for review) belongs to another file. Else
-    // such an entry with those hashes; else an entry at the ZIP's own name; else, when the ZIP's move waited at Unarchive
-    // and was cancelled, the entry back at its old name with those hashes; else the entry at the ZIP's name plus _N with
-    // the ZIP's SHA-256 (a resumed Commit gave the name up for _N and the move fields are gone); else the same name. So
-    // a ZIP no record names is never taken for another Document.
-    private static string FinalUnarchiveZip(
-        string sharedRoot,
-        string workspaceRoot,
-        Dictionary<string, Dictionary<string, object>> records,
-        UnarchivedPdf item
-    )
-    {
-        Func<Dictionary<string, object>, bool, bool> sameHash = (entry, pdf) =>
-            new[] { "sha256", "publishedSha256", "pdfSha256", "shareMoveSha256" }
-                .Select(field => MapField(entry, field))
-                .Any(hash => hash != null && (SamePath(hash, item.ZipSha256) || pdf && SamePath(hash, item.Sha256)));
-        Func<KeyValuePair<string, Dictionary<string, object>>, bool> own = pair =>
-            SamePath(pair.Key, item.Zip)
-            || SamePath(MapField(pair.Value, "destination"), item.Zip)
-            || SamePath(MapField(pair.Value, "shareSource"), item.Zip);
-        Func<Dictionary<string, object>, bool> named = entry =>
-        {
-            Dictionary<string, object> review = entry.ContainsKey("shareMoveReview")
-                ? ObjectDictionary(entry["shareMoveReview"])
-                : new Dictionary<string, object>();
-            return HasAlias(entry, item.Zip)
-                || SamePath(MapField(entry, "shareMoveReservedFrom"), item.Zip)
-                || SamePath(MapField(review, "intended"), item.Zip)
-                || SamePath(MapField(review, "reservedFrom"), item.Zip);
-        };
-        Func<Dictionary<string, object>, bool> zip = entry =>
-            (MapField(entry, "destination") ?? "").EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
-        Dictionary<string, object> found = records
-            .FirstOrDefault(pair => zip(pair.Value) && own(pair) && sameHash(pair.Value, true))
-            .Value;
-        if (found != null)
-            return MapField(found, "destination");
-        string path = SafeRelativePath(sharedRoot, item.Zip);
-        bool holds = ShareFileExists(sharedRoot, path) && SamePath(ShareHash(path), item.ZipSha256);
-        if (holds)
-            return item.Zip;
-        found =
-            records.Values.FirstOrDefault(entry => zip(entry) && named(entry) && sameHash(entry, true))
-            ?? records.FirstOrDefault(pair => zip(pair.Value) && own(pair)).Value
-            ?? (
-                item.From == null
-                    ? null
-                    : records.Values.FirstOrDefault(entry =>
-                        zip(entry) && SamePath(MapField(entry, "destination"), item.From) && sameHash(entry, true)
-                    )
-            )
-            ?? records.Values.FirstOrDefault(entry =>
-                sameHash(entry, false) && IsGivenUpName(sharedRoot, workspaceRoot, item.Zip, entry)
-            );
-        return found == null ? item.Zip : MapField(found, "destination");
-    }
-
-    // True when candidate is name with _N before its extension, in the same folder (ReserveArchiveName's free name).
-    private static bool IsGivenUpName(string name, string candidate)
-    {
-        string extension = name.EndsWith(".pdf.zip", StringComparison.OrdinalIgnoreCase) ? ".pdf.zip" : ".zip",
-            stem = name.Substring(0, name.Length - extension.Length) + "_";
-        return candidate != null
-            && candidate.Length > stem.Length + extension.Length
-            && candidate.StartsWith(stem, StringComparison.OrdinalIgnoreCase)
-            && candidate.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
-            && candidate.Substring(stem.Length, candidate.Length - stem.Length - extension.Length).All(char.IsDigit);
-    }
-
     // Commit, after the records file: copies each waiting PDF beside its ZIP, or lists it for review. The records are
     // already committed, so nothing here fails this Commit: a PDF that cannot be handled now stays for the next Commit
     // with a warning, and a line kept for it is dropped again so that Commit writes the one line. Returns the number
@@ -93,6 +21,7 @@ internal sealed partial class PortableStorage
         string sharedRoot,
         string workspaceRoot,
         Dictionary<string, Dictionary<string, object>> records,
+        List<ShareMoveName> names,
         Action requireLease,
         List<string> warnings
     )
@@ -132,6 +61,7 @@ internal sealed partial class PortableStorage
                         sharedRoot,
                         workspaceRoot,
                         records,
+                        names,
                         requireLease,
                         sidecar,
                         pdf,
@@ -152,6 +82,7 @@ internal sealed partial class PortableStorage
         string sharedRoot,
         string workspaceRoot,
         Dictionary<string, Dictionary<string, object>> records,
+        List<ShareMoveName> names,
         Action requireLease,
         string sidecar,
         string pdf,
@@ -192,7 +123,8 @@ internal sealed partial class PortableStorage
         }
         try
         {
-            zip = FinalUnarchiveZip(sharedRoot, workspaceRoot, records, item);
+            bool another;
+            zip = FinalUnarchiveZip(sharedRoot, workspaceRoot, records, names, item, out another);
             if (!SamePath(zip, item.Zip))
             {
                 // The ZIP's final name is kept, so a later Commit finds it after the move fields are gone.
@@ -203,6 +135,8 @@ internal sealed partial class PortableStorage
                 item.Reason = "the ZIP " + zip + " is no longer in an Archive folder";
             else if (!ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, zip)))
                 item.Reason = "the ZIP is not at " + zip + " on the system folder";
+            else if (another)
+                item.Reason = "another file has the name " + zip + " on the system folder";
             else if (!SamePath(FileHashWithRetry(pdf, EvidenceLimit), item.Sha256))
                 item.Reason = "the local PDF no longer matches the SHA-256 recorded at Unarchive";
             else

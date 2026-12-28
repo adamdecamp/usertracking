@@ -156,7 +156,7 @@ internal static partial class PortableStorageTests
                 new Dictionary<string, object>
                 {
                     { "database", database },
-                    { "csv", String.Join("\n", ReferenceCsvRows((object[])database["users"])) },
+                    { "csv", PublicationCsvText(ReferenceCsvRows((object[])database["users"])) },
                 }
             )
         );
@@ -171,7 +171,7 @@ internal static partial class PortableStorageTests
                 ((object[])user["artifacts"])
                     .Cast<Dictionary<string, object>>()
                     .Select(record =>
-                        PublicationCsv("GOV", (string)record["filename"], "Current", (string)user["email"])
+                        PublicationCsvRow("GOV", (string)record["filename"], "Current", (string)user["email"])
                     )
             )
             .ToArray();
@@ -191,10 +191,11 @@ internal static partial class PortableStorageTests
                     )
                 )
                 .Split('\n')
+                .Skip(1)
                 .OrderBy(row => row, StringComparer.Ordinal)
                 .ToArray(),
             expected = ReferenceCsvRows((object[])Decode(fixture.Storage.ReadManifest(fixture.Id))["users"])
-                .Concat(missing.Select(email => PublicationCsv("GOV", "", "Missing", email)))
+                .Concat(missing.Select(email => PublicationCsvRow("GOV", "", "Missing", email)))
                 .OrderBy(row => row, StringComparer.Ordinal)
                 .ToArray();
         Assert(
