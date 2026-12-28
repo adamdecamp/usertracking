@@ -76,11 +76,12 @@ internal sealed partial class PortableStorage
         public int Retired;
         public int OldCopies;
 
-        // key: what the line describes (ShareMoveAuditLine.Key, PortableShareMovesAudit.cs).
-        public void Audit(string key, string line)
+        // key: what the line describes (ShareMoveAuditLine.Key, PortableShareMovesAudit.cs). moveId: the move whose
+        // outcome it is, else null.
+        public void Audit(string key, string line, string moveId = null)
         {
             AuditLines.RemoveAll(item => item.Key == key);
-            AuditLines.Add(NewShareMoveAuditLine(key, line));
+            AuditLines.Add(NewShareMoveAuditLine(key, line, moveId));
         }
     }
 

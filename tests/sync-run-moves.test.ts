@@ -7,10 +7,12 @@ import {
   queuedMoveGoneMessage,
   queuedMovesStand,
   recordedQueuedPaths,
+  syncReviewNotCleared,
   syncReviewNotClearedMessage,
   withoutStaleSyncReview
 } from '../app/application/sync-run-moves.ts';
 import {decodeSavedSyncReview, type SavedLastResults, type SavedSyncReview} from '../app/application/last-results.ts';
+import {CommitInProgressError, PortableStorageBusyError, SessionLeaseLostError} from '../app/portable-request-utils.ts';
 import {decodePublishResponse} from '../app/infrastructure/portable-contracts.ts';
 import type {UserRecord} from '../app/domain/tracker-models.ts';
 import type {CollisionCandidate, SyncCandidate, SyncNewUser} from '../app/tracker-workflow-types.ts';
@@ -120,14 +122,13 @@ test('every place that drops a Sync review clears its saved copy, which ends the
     /\);dropSyncReview\(previous\.systemId\);const notice=userInformationEditNotice\(/,
     'a user edited'
   );
-  // The other places are a finished Apply and a Sync, which clear it themselves, and a change of the system folder,
-  // which keeps the saved review as closing the window does.
+  // The other places are a finished Apply, a Sync and a change of the system folder, which clear it themselves.
   const memoryOnly = [...page.matchAll(/pendingSyncBySystem\.current\.delete\(([^)]*)\)/g)].map(match =>
     defined(match[1], 'the system id')
   );
   assert.deepEqual(memoryOnly, [
     'systemId', // dropSyncReview
-    'replaced.id', // another system folder
+    'replaced.id', // another system folder, after its clear
     'systemId', // a Sync starts, after its clear
     'sourceSystem.id', // a Sync with nothing to review, cleared when it started
     'pendingSync.systemId' // Apply finished, after rememberSyncReview(…, null)
@@ -138,7 +139,7 @@ test('a Sync clears the saved review before its first request and does not start
   const start = section('async function syncMapped(', 'await persistSyncJob(h,syncJob);');
   assert.match(
     start,
-    /const uncleared=await rememberSyncReview\(systemId,null\);if\(uncleared\)throw new Error\(syncReviewNotClearedMessage,\{cause:uncleared\.error\}\);const prior=/
+    /const uncleared=await rememberSyncReview\(systemId,null\);if\(uncleared\)throw syncReviewNotCleared\(uncleared\.error\);const prior=/
   );
   assert.equal(syncReviewNotClearedMessage, 'The saved Sync review could not be cleared. Try again.');
   assert.ok(!start.slice(0, start.indexOf('const uncleared')).includes('commitSyncRuns('));
@@ -147,6 +148,31 @@ test('a Sync clears the saved review before its first request and does not start
     finish,
     /unsaved=forceFull&&\(await saving\);if\(unsaved\)await showOperationalError\(reviewNotSavedMessage/
   );
+});
+
+test('a Sync whose clear failed keeps the error that says what to do', () => {
+  for (const cause of [
+    new SessionLeaseLostError('Another operator has Full Access.'),
+    new CommitInProgressError('Commit in progress.'),
+    new PortableStorageBusyError('The launcher is busy.')
+  ])
+    assert.equal(syncReviewNotCleared(cause), cause, 'a lost lease still blocks the session');
+  const cause = new Error('The file is locked.'),
+    other = syncReviewNotCleared(cause);
+  assert.equal(other.message, syncReviewNotClearedMessage);
+  assert.equal(other.cause, cause);
+});
+
+test('a change of the system folder ends the open review while the old folder and its lease are still held', () => {
+  const change = section('async function mapFolder(', 'async function scan(');
+  assert.match(
+    change,
+    /await confirmFolder\(\);if\(replaced\)\{(?:\/\/[^\n]*\n)?if\(!readOnly\)await rememberSyncReview\(replaced\.id,null\);pendingSyncBySystem\.current\.delete\(replaced\.id\);setPendingSync\(null\);?\}/
+  );
+  const clear = change.indexOf('await rememberSyncReview(replaced.id,null)');
+  for (const later of ['releaseLease(replacedRoot', 'releaseLease(leavingRoot', 'systemRoots().delete(replaced.id)'])
+    assert.ok(clear > 0 && change.indexOf(later) > clear, later);
+  assert.match(change, /pendingSyncBySystem\.current\.has\(leaving\.id\)\?\['Its open Sync review is discarded\./);
 });
 
 test('saves and clears of the review keep their order, and a clear that fails is reported', () => {

@@ -1,4 +1,5 @@
 import type {PendingSync, SyncNewUser} from '../tracker-workflow-types.ts';
+import {CommitInProgressError, PortableStorageBusyError, SessionLeaseLostError} from '../portable-request-utils.ts';
 import {evidenceMoveBatchSize, evidenceMoveOutcomes} from './evidence-move-batch.ts';
 import {clearLastResult, savedReviewLabel, type LastResultsRequest, type SavedLastResults} from './last-results.ts';
 
@@ -12,6 +13,17 @@ import {clearLastResult, savedReviewLabel, type LastResultsRequest, type SavedLa
 
 /** A Sync does not start with this: a new run's moves could be held by the older review. */
 export const syncReviewNotClearedMessage = 'The saved Sync review could not be cleared. Try again.';
+
+/**
+ * The error a Sync stops with when that clear failed. A lost lease keeps its own error, which blocks the session until
+ * the operator reconnects, and a busy launcher or a running Commit says what to wait for.
+ */
+export const syncReviewNotCleared = (cause: unknown) =>
+  cause instanceof SessionLeaseLostError ||
+  cause instanceof CommitInProgressError ||
+  cause instanceof PortableStorageBusyError
+    ? cause
+    : new Error(syncReviewNotClearedMessage, {cause});
 
 /** A Commit cancels the file moves of a review that was not saved. */
 export const reviewNotSavedMessage =

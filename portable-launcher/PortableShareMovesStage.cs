@@ -379,7 +379,8 @@ internal sealed partial class PortableStorage
                     item.Action,
                     item.Reason,
                     ArtifactsAt(database, item.Source).Any()
-                )
+                ),
+                item.MoveId
             );
             plan.MapChanged = true;
         }

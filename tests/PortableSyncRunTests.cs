@@ -474,8 +474,8 @@ internal static partial class PortableStorageTests
         );
     }
 
-    // confirm-move: a waiting move's new, old and earlier name, a committed file, and a file that only the system folder
-    // has are confirmed. A name with nothing behind it is not, nor the new name of a move left for review, also when
+    // confirm-move: a waiting move's new, old and earlier name, a committed file, a new file of the local copy that the
+    // map does not have, and a file that only the system folder has are confirmed. A name with nothing behind it is not, nor the new name of a move left for review, also when
     // another file has it. The system folder is asked only about an earlier name and one this computer does not know, and
     // nothing is written.
     private static void RunConfirmMove(string parent)
@@ -491,7 +491,9 @@ internal static partial class PortableStorageTests
                 target = (string)Rename(fixture, middle, OrganizeName("ConfirmLast"))["renamed"],
                 intended = OrganizeCyber + OrganizeName("ConfirmTaken"),
                 loose = OrganizeCyber + OrganizeName("ConfirmLoose"),
-                nothing = OrganizeCyber + OrganizeName("ConfirmNothing");
+                nothing = OrganizeCyber + OrganizeName("ConfirmNothing"),
+                fresh = OrganizeCyber + OrganizeName("ConfirmFresh"),
+                local = Path.Combine(fixture.Storage.LocalWorkspacePath(fixture.SystemId), fresh.Replace('/', '\\'));
             AddSharedFile(fixture, loose, "confirm loose");
             AddSharedFile(fixture, intended, "confirm taken");
             SaveSyncReview(fixture);
@@ -504,12 +506,15 @@ internal static partial class PortableStorageTests
             );
             string before = Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId)),
                 answers = null;
+            Directory.CreateDirectory(Path.GetDirectoryName(local));
+            File.WriteAllBytes(local, TaggedPdf("confirm fresh"));
             string[] touches = Touches(
-                () => answers = ConfirmMoves(fixture, target, source, (string)kept["path"]),
+                () => answers = ConfirmMoves(fixture, target, source, (string)kept["path"], fresh),
                 fixture.Shared
             );
+            File.Delete(local);
             Assert(
-                answers == "yes yes yes" && touches.Length == 0,
+                answers == "yes yes yes yes" && touches.Length == 0,
                 "Names this computer knows are confirmed without the system folder: "
                     + answers
                     + " "

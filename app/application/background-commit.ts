@@ -81,7 +81,14 @@ export type CommitJobStatus = {
   finalManifestSha256: string;
   summary: Pick<
     PublishResponse,
-    'saved' | 'backup' | 'noChanges' | 'unchanged' | 'evidenceFastPath' | 'publishedReports' | 'publishedErrorReports'
+    | 'saved'
+    | 'backup'
+    | 'noChanges'
+    | 'unchanged'
+    | 'evidenceFastPath'
+    | 'publishedReports'
+    | 'publishedErrorReports'
+    | 'heldMoves'
   >;
 };
 export const decodeCommitJobStatus: RuntimeDecoder<CommitJobStatus> = value => {
@@ -116,7 +123,8 @@ export const decodeCommitJobStatus: RuntimeDecoder<CommitJobStatus> = value => {
       unchanged: optionalBoolean(summary, 'unchanged', context),
       evidenceFastPath: optionalBoolean(summary, 'evidenceFastPath', context),
       publishedReports: optionalNumber(summary, 'publishedReports', context, 0, 10_000_000),
-      publishedErrorReports: optionalNumber(summary, 'publishedErrorReports', context, 0, 10_000_000)
+      publishedErrorReports: optionalNumber(summary, 'publishedErrorReports', context, 0, 10_000_000),
+      heldMoves: optionalNumber(summary, 'heldMoves', context, 0, 10_000_000)
     }
   };
 };

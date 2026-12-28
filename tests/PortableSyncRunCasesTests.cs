@@ -14,6 +14,7 @@ internal static partial class PortableStorageTests
         RunHeldStopRerun(parent, false);
         RunHeldStopRerun(parent, true);
         RunHeldFromTheStop(parent);
+        RunHeldAfterKeptLine(parent);
         RunHeldOldCopy(parent);
         RunHeldLeftoverCopy(parent);
         RunHeldRecordWithoutHash(parent);
@@ -53,6 +54,7 @@ internal static partial class PortableStorageTests
                 byte[] request = MoveRequest(fixture);
                 string first = null,
                     second = null;
+                int waiting = -1;
                 if (background)
                 {
                     Assert(
@@ -90,8 +92,12 @@ internal static partial class PortableStorageTests
                     PortableStorage.FailAfterStageForTests = null;
                     ClearSyncReview(fixture);
                     second =
-                        RefusalMessage(() => fixture.Storage.PublishWorkspace(fixture.SystemId, request))
-                        ?? "Completed";
+                        RefusalMessage(() =>
+                            waiting = MoveCount(
+                                Decode(fixture.Storage.PublishWorkspace(fixture.SystemId, request)),
+                                "held"
+                            )
+                        ) ?? "Completed";
                 }
                 if (!published)
                     cancelled++;
@@ -99,6 +105,8 @@ internal static partial class PortableStorageTests
                     first != null
                         && first != "Completed"
                         && second == "Completed"
+                        // No review holds the move that waits, so the page does not say that one does.
+                        && waiting == (background ? -1 : 0)
                         && ReadOnlyPaths(fixture).SequenceEqual(new[] { source, renamed })
                         && !File.Exists(SharePath(fixture, other))
                         && File.Exists(SharePath(fixture, renamed))
@@ -138,27 +146,114 @@ internal static partial class PortableStorageTests
     }
 
     // The other way round: with no saved review the Commit is about to cancel the move and has kept its line when it stops,
-    // and the review is saved before the next one. The move waits then, and the line that was not true is not written.
+    // and the review is saved before the next one. The move waits then, and the line that was not true is not written, also
+    // when the file got another new name in between. The page is told how many moves wait, by a background Commit too.
     private static void RunHeldFromTheStop(string parent)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "sh-begin");
+        foreach (bool renamed in new[] { false, true })
+        {
+            MoveFixture fixture = NewMoveFixture(parent, renamed ? "sh-begin-rn" : "sh-begin");
+            using (fixture.Storage)
+            {
+                Dictionary<string, object> artifact = CommitDocument(fixture, "HeldBegin");
+                string source = (string)artifact["path"],
+                    target = QueueHeldOrganize(fixture, source, null),
+                    failure = StopAfterRecords(fixture, "move-lines-kept");
+                bool kept = File.Exists(MoveAuditFile(fixture));
+                SaveSyncReview(fixture);
+                if (renamed)
+                    target = (string)Rename(fixture, target, OrganizeName("HeldRenamed"))["renamed"];
+                Dictionary<string, object> result = Publish(fixture);
+                Assert(
+                    failure != null
+                        && kept
+                        && WaitsHeld(fixture, source, target)
+                        && MoveCount(result, "held") == 1
+                        && LoggedMoves(fixture) == ""
+                        && !File.Exists(MoveAuditFile(fixture)),
+                    "A move that a stopped Commit did not cancel after all has no line: "
+                        + failure
+                        + LoggedMoves(fixture)
+                );
+                if (renamed)
+                    continue;
+                PortableStorage.CommitJob job = fixture.Storage.CreateCommitJob(
+                    fixture.SystemId,
+                    MoveRequest(fixture)
+                );
+                Assert(
+                    fixture.Storage.MapForFullSession(fixture.SystemId, fixture.Shared, fixture.SystemId + "-session")
+                        && fixture.Storage.HandOffLeaseToCommitJob(
+                            fixture.SystemId,
+                            fixture.SystemId + "-session",
+                            job
+                        ),
+                    "The page's lease is handed to the job."
+                );
+                var runner = new CommitJobRunner(fixture.Storage)
+                {
+                    Options = () => CommitJobOptions(CommitJobClock),
+                    Startup = TestStartupEntry("held"),
+                };
+                Assert(runner.Start(fixture.SystemId, job.JobId, job.MappedPath, false), "The runner takes the job.");
+                WaitUntil(() => !runner.Active, 60, "the job ends");
+                Dictionary<string, object> status = RunnerStatus(runner, fixture.SystemId),
+                    summary = (Dictionary<string, object>)status["summary"];
+                Assert(
+                    Equals(status["outcome"], "completed")
+                        && summary.ContainsKey("heldMoves")
+                        && Equals(summary["heldMoves"], 1)
+                        && WaitsHeld(fixture, source, target),
+                    "The status of a background Commit gives the moves it left waiting: " + Json.Serialize(status)
+                );
+            }
+        }
+    }
+
+    // An earlier move of the file was cancelled for good, but its line could not be appended. The same move is queued
+    // again, now held. The Commit that leaves it waiting writes the earlier line, and so does the log once it is moved.
+    private static void RunHeldAfterKeptLine(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "sh-line");
         using (fixture.Storage)
         {
-            Dictionary<string, object> artifact = CommitDocument(fixture, "HeldBegin");
+            Dictionary<string, object> artifact = CommitDocument(fixture, "HeldLine");
             string source = (string)artifact["path"],
-                target = QueueHeldOrganize(fixture, source, null),
-                failure = StopAfterRecords(fixture, "move-lines-kept");
-            bool kept = File.Exists(MoveAuditFile(fixture));
-            SaveSyncReview(fixture);
-            Dictionary<string, object> result = Publish(fixture);
+                line = "COMMIT FILE MOVE CANCELLED: records still name " + source;
+            Queue(fixture, source, OrganizeTraining + Path.GetFileName(source), "organize", null);
+            PortableStorage.BeforeShareMoveAuditAppendForTests = id =>
+            {
+                throw new IOException("The audit log is busy.");
+            };
+            try
+            {
+                Publish(fixture);
+            }
+            finally
+            {
+                PortableStorage.BeforeShareMoveAuditAppendForTests = null;
+            }
             Assert(
-                failure != null
-                    && kept
-                    && WaitsHeld(fixture, source, target)
-                    && MoveCount(result, "held") == 1
-                    && LoggedMoves(fixture) == ""
+                LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                    && Logged(fixture, line) == 0
+                    && File.Exists(MoveAuditFile(fixture)),
+                "The move is cancelled and its line waits."
+            );
+            string target = QueueHeldOrganize(fixture, source, null);
+            SaveSyncReview(fixture);
+            Publish(fixture);
+            Assert(
+                WaitsHeld(fixture, source, target)
+                    && Logged(fixture, line) == 1
                     && !File.Exists(MoveAuditFile(fixture)),
-                "A move that a stopped Commit did not cancel after all has no line: " + failure + LoggedMoves(fixture)
+                "The line of the earlier move is written while the next one waits: " + LoggedMoves(fixture)
+            );
+            PointArtifact(artifact, target);
+            ClearSyncReview(fixture);
+            Publish(fixture);
+            Assert(
+                Logged(fixture, line) == 1 && Logged(fixture, "COMMIT FILE MOVES APPLIED: 1 ") == 1,
+                "Each of the two moves has its one line: " + LoggedMoves(fixture)
             );
         }
     }

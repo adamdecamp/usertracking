@@ -389,7 +389,7 @@ import {
   queuedMovesStand,
   recordedQueuedPaths,
   reviewNotSavedMessage,
-  syncReviewNotClearedMessage,
+  syncReviewNotCleared,
   withoutStaleSyncReview
 } from './application/sync-run-moves';
 import {LastResultsPanel, type LastResultsState} from './components/LastResultsPanel';
@@ -2728,7 +2728,10 @@ export default function Home() {
             readOnly || !leavingRoot
               ? `${leaving.name}'s system folder is not changed.`
               : `Pending changes to ${leaving.name} are committed to its system folder first; nothing else in it changes.`,
-            `${leaving.name} can be opened again later the same way.`
+            `${leaving.name} can be opened again later the same way.`,
+            ...(!readOnly && pendingSyncBySystem.current.has(leaving.id)
+              ? ['Its open Sync review is discarded. Run Sync again when you open it later.']
+              : [])
           ],
           confirmLabel: 'Choose Folder'
         }))
@@ -2850,14 +2853,17 @@ export default function Home() {
           ];
         }
         await confirmFolder();
+        if (replaced) {
+          // Its files carry this mapping's storage id and the system gets a new one, so the review cannot be reopened. Cleared while the lease is held.
+          if (!readOnly) await rememberSyncReview(replaced.id, null);
+          pendingSyncBySystem.current.delete(replaced.id);
+          setPendingSync(null);
+        }
         if (replaced && replaced.id !== stored.id) {
           if (replacedRoot) {
             if (!readOnly) await releaseLease(replacedRoot, sessionId).catch(() => undefined);
             systemRoots().delete(replaced.id);
           }
-          // The saved review stays, as when the window closes.
-          pendingSyncBySystem.current.delete(replaced.id);
-          setPendingSync(null);
           setFolderNames({});
           setStorageHealth({});
         } else if (leaving && leavingRoot && !readOnly)
@@ -3509,7 +3515,7 @@ export default function Home() {
       setFullRescanRun(forceFull);
       finishLauncherOperation = await startLauncherProtectedOperation();
       const uncleared = await rememberSyncReview(systemId, null);
-      if (uncleared) throw new Error(syncReviewNotClearedMessage, {cause: uncleared.error});
+      if (uncleared) throw syncReviewNotCleared(uncleared.error);
       const prior = pendingSyncBySystem.current.get(systemId);
       if (prior) await commitSyncRuns(h, prior.syncRunIds);
       pendingSyncBySystem.current.delete(systemId);

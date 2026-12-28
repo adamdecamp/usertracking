@@ -54,6 +54,10 @@ internal sealed partial class PortableStorage
         public string Id;
         public string AtUtc;
         public string Line;
+
+        // The id of the move that an outcome ("move:") is about: the same file can be moved again before its line is
+        // appended. Null for any other line, and for one that an earlier release kept.
+        public string Move;
     }
 
     private static string ShareMoveAuditPath(string workspaceRoot)
@@ -61,7 +65,7 @@ internal sealed partial class PortableStorage
         return LocalWorkspaceSystemPath(workspaceRoot, ShareMoveAuditFilename);
     }
 
-    private static ShareMoveAuditLine NewShareMoveAuditLine(string key, string line)
+    private static ShareMoveAuditLine NewShareMoveAuditLine(string key, string line, string moveId = null)
     {
         return new ShareMoveAuditLine
         {
@@ -69,6 +73,7 @@ internal sealed partial class PortableStorage
             Id = Guid.NewGuid().ToString("N"),
             AtUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
             Line = CleanLine(line, ShareMoveAuditTextLimit),
+            Move = moveId,
         };
     }
 
@@ -126,6 +131,7 @@ internal sealed partial class PortableStorage
                 Id = MapField(item, "id"),
                 AtUtc = MapField(item, "atUtc"),
                 Line = MapField(item, "line"),
+                Move = MapField(item, "move"),
             };
             Guid id;
             if (
@@ -168,6 +174,7 @@ internal sealed partial class PortableStorage
                                         { "id", line.Id },
                                         { "atUtc", line.AtUtc },
                                         { "line", line.Line },
+                                        { "move", line.Move },
                                     }
                             )
                             .ToArray()
@@ -178,21 +185,23 @@ internal sealed partial class PortableStorage
     }
 
     // Keeps this run's lines before the map write that makes their outcome final. A line with the same key is
-    // replaced, and a line for a move this run applies or leaves waiting, or for an old copy it removed, is dropped: that
-    // outcome did not last.
+    // replaced, and a line for a move this run applies, or for an old copy it removed, is dropped: that outcome did not
+    // last. For a move left waiting only a line of that same move is dropped, which a Commit kept before it stopped: the
+    // outcome of an earlier move of the file is final, and nothing replaces its line.
     private void RecordShareMoveAudit(string workspaceRoot, ShareMovePlan plan)
     {
         var replaced = new HashSet<string>(
             plan.Moves.Select(item => "move:" + item.Source)
-                .Concat(plan.Left.Select(entry => "move:" + MapField(entry, "shareSource")))
                 .Concat(plan.Settled)
                 .Concat(plan.AuditLines.Select(line => line.Key)),
             StringComparer.OrdinalIgnoreCase
         );
-        if (replaced.Count == 0)
+        var waiting = new HashSet<string>(plan.Left.Select(entry => MapField(entry, "shareMoveId")));
+        if (replaced.Count + waiting.Count == 0)
             return;
         List<ShareMoveAuditLine> stored = ReadShareMoveAudit(workspaceRoot);
-        if (stored.RemoveAll(line => replaced.Contains(line.Key)) == 0 && plan.AuditLines.Count == 0)
+        int dropped = stored.RemoveAll(line => replaced.Contains(line.Key) || waiting.Contains(line.Move));
+        if (dropped + plan.AuditLines.Count == 0)
             return;
         stored.AddRange(plan.AuditLines);
         WriteShareMoveAudit(workspaceRoot, stored);
@@ -320,7 +329,8 @@ internal sealed partial class PortableStorage
                     + " ("
                     + item.Action
                     + "): a Commit that stopped had moved the file there; "
-                    + item.Changed
+                    + item.Changed,
+                item.MoveId
             );
         }
     }

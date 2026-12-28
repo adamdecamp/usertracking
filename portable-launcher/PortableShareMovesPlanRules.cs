@@ -94,7 +94,11 @@ internal sealed partial class PortableStorage
             case RecordsRule.Cancel:
                 RevertLedgerEntry(records, entry, null, null);
                 plan.MapChanged = true;
-                plan.Audit("move:" + item.Source, "COMMIT FILE MOVE CANCELLED: records still name " + item.Source);
+                plan.Audit(
+                    "move:" + item.Source,
+                    "COMMIT FILE MOVE CANCELLED: records still name " + item.Source,
+                    item.MoveId
+                );
                 return false;
             default:
                 return true;
