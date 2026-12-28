@@ -94,9 +94,8 @@ internal static partial class PortableStorageTests
         user["first"] = "User";
         user["middle"] = "R" + (fixture.Revision++).ToString(CultureInfo.InvariantCulture);
         user["artifacts"] = fixture.Artifacts.Select(item => (object)new Dictionary<string, object>(item)).ToArray();
-        string csv = String.Join(
-            "\n",
-            fixture.Artifacts.Select(item => PublicationCsv("GOV", (string)item["filename"]))
+        string csv = PublicationCsvText(
+            fixture.Artifacts.Select(item => PublicationCsvRow("GOV", (string)item["filename"]))
         );
         return Encoding.UTF8.GetBytes(
             Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", csv } })

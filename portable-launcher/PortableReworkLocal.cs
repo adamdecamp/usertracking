@@ -24,6 +24,13 @@ internal sealed partial class PortableStorage
         string source
     )
     {
+        // The page drops the record next, and the next Commit needs it to finish a local ZIP that still waits.
+        RefuseMoveOfWaitingLocalZip(
+            systemId,
+            records,
+            source,
+            entry == null ? null : MapField(entry, "publishedSha256")
+        );
         string localRoot = LocalEvidenceRoot(systemId);
         RecoverTransactions(localRoot);
         string readRoot = Root(systemId),

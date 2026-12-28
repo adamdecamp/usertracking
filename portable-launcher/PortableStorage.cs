@@ -1974,11 +1974,7 @@ internal sealed partial class PortableStorage : IDisposable
                     throw new InvalidDataException(
                         "A locally prepared evidence file changed before Commit. The local changes were preserved."
                     );
-                relative = CanonicalPublicationRelative(
-                    requestedDatabase,
-                    relative,
-                    Path.GetFileName(HasFreeZipName(relative) ? relative : source)
-                );
+                relative = CommitPlaceOfWaitingZip(requestedDatabase, relative, source, sharedRoot, hashCache);
                 // A name that the ledger holds is another Document's.
                 if (IsLedgerOccupied(localEvidence, relative))
                     relative = originalRelative;
@@ -9427,14 +9423,15 @@ internal sealed partial class PortableStorage : IDisposable
                             SkipChangedRecordedEvidence(organization, filename, found, null, skips);
                         continue;
                     }
-                    bool expectedMatches = RecordedPublicationSourceMatches(
-                        source,
-                        expected,
-                        recordedZip,
-                        zipCanonical,
-                        records,
-                        hashCache
-                    );
+                    bool expectedMatches =
+                        RecordedPublicationSourceMatches(
+                            source,
+                            expected,
+                            recordedZip,
+                            zipCanonical,
+                            records,
+                            hashCache
+                        ) || IsCommittedAsAnotherZip(systemId, expected, source, written, hashCache);
                     if (!expectedMatches && found.Path != null)
                     {
                         // The only same-named file differs from the record; a mapped copy
@@ -9574,91 +9571,6 @@ internal sealed partial class PortableStorage : IDisposable
                 WriteLocalEvidenceMap(systemId, records);
         }
         return renamed;
-    }
-
-    // Two users can have a record of the same name, and only one of them was changed, so the e-mail address tells whose
-    // row it is. A row without one is changed by its filename.
-    private static string PublicationCsvFilenames(
-        string csv,
-        Dictionary<string, object> database,
-        Dictionary<string, string> renamed,
-        HashSet<string> isolatedEvidenceFilenames = null
-    )
-    {
-        if (renamed.Count == 0 && (isolatedEvidenceFilenames == null || isolatedEvidenceFilenames.Count == 0))
-            return csv;
-        var output = new StringBuilder(csv.Length);
-        var cells = new List<string>();
-        int start = 0;
-        bool quoted = false;
-        for (int index = 0; index <= csv.Length; index++)
-        {
-            if (index < csv.Length && csv[index] == '"')
-            {
-                if (quoted && index + 1 < csv.Length && csv[index + 1] == '"')
-                {
-                    index++;
-                    continue;
-                }
-                quoted = !quoted;
-            }
-            if (index < csv.Length && (quoted || csv[index] != ',' && csv[index] != '\r' && csv[index] != '\n'))
-                continue;
-            cells.Add(csv.Substring(start, index - start));
-            if (index < csv.Length && csv[index] == ',')
-            {
-                start = index + 1;
-                continue;
-            }
-            if (cells.Count > 12)
-            {
-                string organization = CsvCellValue(cells[3]),
-                    email = CsvCellValue(cells[2]).Trim(),
-                    filename = CsvCellValue(cells[12]),
-                    replacement;
-                if (
-                    isolatedEvidenceFilenames != null
-                    && isolatedEvidenceFilenames.Contains(
-                        organization + "\0" + (email.Length == 0 ? "" : email + "\0") + filename
-                    )
-                )
-                {
-                    cells[11] = CsvCell("Missing");
-                    cells[12] = CsvCell("");
-                }
-                else if (
-                    renamed.TryGetValue(filename, out replacement)
-                    && !KeepsFilename(database, email, filename, replacement)
-                )
-                    cells[12] = CsvCell(replacement);
-            }
-            output.Append(String.Join(",", cells));
-            cells.Clear();
-            if (index < csv.Length)
-            {
-                if (csv[index] == '\r' && index + 1 < csv.Length && csv[index + 1] == '\n')
-                {
-                    output.Append("\r\n");
-                    index++;
-                }
-                else
-                    output.Append(csv[index]);
-            }
-            start = index + 1;
-        }
-        return output.ToString();
-    }
-
-    private static string CsvCellValue(string cell)
-    {
-        return cell.Length >= 2 && cell[0] == '"' && cell[cell.Length - 1] == '"'
-            ? cell.Substring(1, cell.Length - 2).Replace("\"\"", "\"")
-            : cell;
-    }
-
-    private static string CsvCell(string value)
-    {
-        return "\"" + (value ?? "").Replace("\"", "\"\"") + "\"";
     }
 
     private Dictionary<string, Dictionary<string, object>> ReadLocalEvidenceMap(string systemId)

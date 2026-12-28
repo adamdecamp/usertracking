@@ -75,9 +75,8 @@ internal static partial class PortableStorageTests
 
     private static byte[] SweepRequest(Dictionary<string, object> database)
     {
-        string csv = String.Join(
-            "\n",
-            SweepArtifacts(database).Select(item => PublicationCsv("GOV", (string)item.Value["filename"]))
+        string csv = PublicationCsvText(
+            SweepArtifacts(database).Select(item => PublicationCsvRow("GOV", (string)item.Value["filename"]))
         );
         return Encoding.UTF8.GetBytes(
             Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", csv } })
