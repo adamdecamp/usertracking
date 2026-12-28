@@ -480,10 +480,7 @@ internal static partial class PortableStorageTests
                 {
                     Dictionary<string, object> held = ParityDocument(fixture, state, "ParityHeld"),
                         moved = ParityDocument(fixture, state, "ParityBeside");
-                    PointArtifact(
-                        moved,
-                        ParityArchive(fixture, (string)moved["path"], (string)moved["sha256"])
-                    );
+                    PointArtifact(moved, ParityArchive(fixture, (string)moved["path"], (string)moved["sha256"]));
                     QueueHeldOrganize(fixture, (string)held["path"], (string)held["sha256"]);
                     SaveSyncReview(fixture);
                     return null;

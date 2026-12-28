@@ -17,21 +17,27 @@ internal static partial class PortableStorageTests
 
     internal static void RunSyncRun(string parent)
     {
-        RunHeldMoveWaits(parent);
-        RunHeldMoveEnds(parent);
-        RunHeldReviewNotCleared(parent);
-        RunHeldMapFields(parent);
-        RunConfirmMove(parent);
-        RunSyncRunCases(parent);
+        Func<int, int> delay = PortableStorage.NetworkRetryDelayForTests;
+        // The files that are locked here stay locked through every retry.
+        PortableStorage.NetworkRetryDelayForTests = milliseconds => 0;
+        try
+        {
+            RunHeldMoveWaits(parent);
+            RunHeldMoveEnds(parent);
+            RunHeldReviewNotCleared(parent);
+            RunHeldMapFields(parent);
+            RunConfirmMove(parent);
+            RunSyncRunCases(parent);
+        }
+        finally
+        {
+            PortableStorage.NetworkRetryDelayForTests = delay;
+        }
     }
 
     private static string SyncRunFile(MoveFixture fixture)
     {
-        return Path.Combine(
-            fixture.Storage.LocalWorkspacePath(fixture.SystemId),
-            "System",
-            "sync-run.json.dpapi"
-        );
+        return Path.Combine(fixture.Storage.LocalWorkspacePath(fixture.SystemId), "System", "sync-run.json.dpapi");
     }
 
     private static string SyncReviewFile(MoveFixture fixture)
@@ -56,10 +62,7 @@ internal static partial class PortableStorageTests
                         { "version", 1 },
                         { "kind", "sync" },
                         { "systemId", "logical-system-id" },
-                        {
-                            "savedAtUtc",
-                            (saved ?? DateTime.UtcNow).ToString("o", CultureInfo.InvariantCulture)
-                        },
+                        { "savedAtUtc", (saved ?? DateTime.UtcNow).ToString("o", CultureInfo.InvariantCulture) },
                         { "savedBy", "Synthetic Operator" },
                         { "baseStateHash", new string('a', 64) },
                         {
@@ -88,9 +91,14 @@ internal static partial class PortableStorageTests
     }
 
     // An organize that a run made: queued and held, with the record still at the old name.
-    private static string QueueHeldOrganize(MoveFixture fixture, string source, string sha256)
+    private static string QueueHeldOrganize(
+        MoveFixture fixture,
+        string source,
+        string sha256,
+        string folder = OrganizeTraining
+    )
     {
-        string target = Queue(fixture, source, OrganizeTraining + Path.GetFileName(source), "organize", sha256);
+        string target = Queue(fixture, source, folder + Path.GetFileName(source), "organize", sha256);
         HoldMove(fixture, target);
         return target;
     }
@@ -115,15 +123,13 @@ internal static partial class PortableStorageTests
         using (fixture.Storage)
         {
             Dictionary<string, object> own = CommitDocument(fixture, "HeldOwn"),
-                other = RecordFile(
-                    fixture,
-                    AddSharedPdf(fixture, "HeldOther"),
-                    Sha256(TaggedPdf("rework HeldOther"))
-                );
+                other = RecordFile(fixture, AddSharedPdf(fixture, "HeldOther"), Sha256(TaggedPdf("rework HeldOther")));
             Publish(fixture);
-            string[] sources = { (string)own["path"], (string)other["path"] },
-                hashes = { (string)own["sha256"], (string)other["sha256"] },
-                targets = sources.Select((source, index) => QueueHeldOrganize(fixture, source, hashes[index])).ToArray();
+            string[] sources =  { (string)own["path"], (string)other["path"] },
+                hashes =  { (string)own["sha256"], (string)other["sha256"] },
+                targets = sources
+                    .Select((source, index) => QueueHeldOrganize(fixture, source, hashes[index]))
+                    .ToArray();
             SaveSyncReview(fixture);
             string entries = Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId));
             Func<bool> untouched = () =>
@@ -226,11 +232,11 @@ internal static partial class PortableStorageTests
                 { "of another run", newRun },
                 { "never saved", () => File.Delete(SyncReviewFile(fixture)) },
                 {
-                    "a run file that is damaged",
+                    "with a damaged run file",
                     () => File.WriteAllText(SyncRunFile(fixture), "{\"version\":1,\"protection\":\"tampered\"}")
                 },
                 {
-                    "a daily Sync",
+                    "from before a daily Sync",
                     () =>
                     {
                         fixture.Storage.RunSyncPipeline(fixture.SystemId, "held-rules", false, null, false);
@@ -243,19 +249,34 @@ internal static partial class PortableStorageTests
                     }
                 },
             };
+            string[] onlyRead = { "unreadable", "saved in the future", "never saved", "with a damaged run file" };
             int cancelled = 0;
             foreach (KeyValuePair<string, Action> end in ends)
             {
                 target = QueueHeldOrganize(fixture, source, sha256);
                 SaveSyncReview(fixture, now.AddDays(-7).AddMinutes(5));
-                using (cancelled % 2 == 0 ? HeldFileLock(SyncReviewFile(fixture)) : HeldFileLock(SyncRunFile(fixture)))
-                    Publish(fixture);
-                Publish(fixture);
+                string token = (string)MoveLedgerMap(fixture.Storage, fixture.SystemId)[target][HeldField];
+                // Two Commits cannot read the review, or the run file, just now.
+                if (cancelled < 2)
+                    using (HeldFileLock(cancelled == 0 ? SyncReviewFile(fixture) : SyncRunFile(fixture)))
+                        Publish(fixture);
                 Assert(
-                    WaitsHeld(fixture, source, target) && Logged(fixture, "COMMIT FILE MOVE") == cancelled,
-                    end.Key + ": the move waits while the review holds it, also when that cannot be read now."
+                    WaitsHeld(fixture, source, target)
+                        && Logged(fixture, "COMMIT FILE MOVE") == cancelled
+                        && (string)InvokePrivate(fixture.Storage, "LiveSyncRunToken", fixture.SystemId) == token,
+                    "The review holds the move, also in a Commit that cannot read it (" + cancelled + ")."
                 );
                 end.Value();
+                // A Commit asks no more of the two files than this, so these ends are not committed one by one.
+                if (onlyRead.Contains(end.Key))
+                {
+                    Assert(
+                        InvokePrivate(fixture.Storage, "LiveSyncRunToken", fixture.SystemId) == null,
+                        "A review " + end.Key + " no longer holds the move."
+                    );
+                    ClearSyncReview(fixture);
+                    continue;
+                }
                 Dictionary<string, object> result = Publish(fixture);
                 cancelled++;
                 Assert(
@@ -265,7 +286,10 @@ internal static partial class PortableStorageTests
                         && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
                         && EvidenceMapVersion(fixture.Storage, fixture.SystemId) == 1
                         && ReviewItems(fixture).Length == 0,
-                    "A review " + end.Key + " no longer holds the move, and the next Commit cancels it: " + MoveLines(result)
+                    "A review "
+                        + end.Key
+                        + " no longer holds the move, and the next Commit cancels it: "
+                        + MoveLines(result)
                 );
                 ClearSyncReview(fixture);
             }
@@ -355,7 +379,9 @@ internal static partial class PortableStorageTests
             Assert(
                 before == 2
                     && held == 4
-                    && refused.All(message => message == "InvalidDataException: A local evidence-map file move is invalid.")
+                    && refused.All(message =>
+                        message == "InvalidDataException: A local evidence-map file move is invalid."
+                    )
                     && later == "InvalidDataException: The local evidence map version is unsupported.",
                 "A hold makes the map version 4 and is a run token: "
                     + before
@@ -370,7 +396,11 @@ internal static partial class PortableStorageTests
             var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
             Dictionary<string, object> orphan = map[target];
             map.Remove(target);
-            foreach (string field in orphan.Keys.Where(key => key.StartsWith("shareMove", StringComparison.Ordinal)).ToArray())
+            foreach (
+                string field in orphan
+                    .Keys.Where(key => key.StartsWith("shareMove", StringComparison.Ordinal))
+                    .ToArray()
+            )
                 if (field != HeldField)
                     orphan.Remove(field);
             orphan.Remove("shareSource");

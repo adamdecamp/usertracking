@@ -8597,13 +8597,6 @@ internal static partial class PortableStorageTests
             && RunShareMoveSweep(Path.GetDirectoryName(root), args[1])
         )
             return 0;
-        if (Environment.GetEnvironmentVariable("RAPTOR_TMP_HOLD") != null)
-        {
-            var tmpTimer = System.Diagnostics.Stopwatch.StartNew();
-            RunSyncRun(Path.GetDirectoryName(root));
-            Console.WriteLine("HOLD GROUP OK " + tmpTimer.ElapsedMilliseconds);
-            return 0;
-        }
         string cleanInstallCache = Path.Combine(root, "clean-install-cache", "mappings.json"),
             cleanInstallShare = Path.Combine(root, "clean-install-share");
         Directory.CreateDirectory(cleanInstallShare);

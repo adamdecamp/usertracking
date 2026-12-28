@@ -6,9 +6,10 @@ using System.Linq;
 
 // Commit applies the move ledger (PortableShareMoves.cs) inside PublishWorkspace, for the foreground Commit and the
 // background job alike. This file plans the moves: the records check (PortableShareMovesPlanRules.cs), then what the
-// system folder holds, which decides how each move is done or whether it is left for review. PortableShareMovesStage.cs writes the moves-staging
-// journal, copies each file to its new name before the records file is written, and turns a move that cannot be done
-// back to its old name. PortableShareMovesRetire.cs removes the old copies after the records file and finishes the map.
+// system folder holds, which decides how each move is done or whether it is left for review.
+// PortableShareMovesStage.cs writes the moves-staging journal, copies each file to its new name before the records file
+// is written, and turns a move that cannot be done back to its old name. PortableShareMovesRetire.cs removes the old
+// copies after the records file and finishes the map.
 internal sealed partial class PortableStorage
 {
     private sealed class ShareMoveItem
@@ -205,7 +206,7 @@ internal sealed partial class PortableStorage
             RecoverTransactions(sharedRoot);
         HashSet<string> named = RecordPaths(database);
         Func<Dictionary<string, object>, bool> held = LiveHolds(systemId),
-            waits = baseCurrent ? held : entry => true;
+            waits = baseCurrent ? held : entry => entry.ContainsKey(ShareMoveHeldField);
         foreach (Dictionary<string, object> entry in entries)
         {
             var item = new ShareMoveItem

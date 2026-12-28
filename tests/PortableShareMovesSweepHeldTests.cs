@@ -44,13 +44,12 @@ internal static partial class PortableStorageTests
         "never-hash",
     };
 
-    // Each once with a scenario that shows it: a plain move, a second move that is done, and a name that is taken when
-    // the review is applied.
+    // Each once with a scenario that shows it: a file that has the new name already, which the receipt must not take for
+    // the Document, and a second move that is done.
     private static readonly string[][] SweepShippedHeld =
     {
-        new[] { "plain", "held-with-receipt" },
-        new[] { "two", "held-organize" },
-        new[] { "taken", "held-rename" },
+        new[] { "taken", "held-with-receipt" },
+        new[] { "two", "held-rename" },
     };
 
     private static IEnumerable<string> SweepHeldKindsOf(SweepScenario scenario)

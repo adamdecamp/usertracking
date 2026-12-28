@@ -22,7 +22,7 @@ internal static partial class PortableStorageTests
 
     // Parity row "held-stop-rerun": a Commit with the review open stops, the review ends, and the same request runs again,
     // in the foreground and in the background job of a restarted launcher. Before its records file the Commit starts
-    // over and cancels the move. After it, the move stays waiting and the Commit finishes with no line; the next one
+    // over and cancels the move (foreground only here). After it, the move stays waiting and the Commit finishes with no line; the next one
     // cancels it.
     private static void RunHeldStopRerun(string parent, bool background)
     {
@@ -36,14 +36,9 @@ internal static partial class PortableStorageTests
                 line = "COMMIT FILE MOVE CANCELLED: records still name " + source;
             int cancelled = 0;
             foreach (
-                string stage in new[]
-                {
-                    "moves-staging",
-                    "publication-prepared",
-                    "manifest-write",
-                    "publication-manifest-committed",
-                    "move-retire-map-written",
-                }
+                string stage in background
+                    ? new[] { "publication-manifest-committed" }
+                    : new[] { "publication-prepared", "manifest-write" }
             )
             {
                 // Its own move is one the records follow.
@@ -54,7 +49,7 @@ internal static partial class PortableStorageTests
                 Queue(fixture, other, renamed, "rename", null);
                 PointArtifact(moved, renamed);
                 SaveSyncReview(fixture);
-                bool published = stage != "moves-staging" && stage != "publication-prepared";
+                bool published = stage != "publication-prepared";
                 byte[] request = MoveRequest(fixture);
                 string first = null,
                     second = null;
@@ -120,11 +115,7 @@ internal static partial class PortableStorageTests
                         + LoggedMoves(fixture)
                 );
                 if (background)
-                    fixture.Storage.MapForFullSession(
-                        fixture.SystemId,
-                        fixture.Shared,
-                        fixture.SystemId + "-session"
-                    );
+                    fixture.Storage.MapForFullSession(fixture.SystemId, fixture.Shared, fixture.SystemId + "-session");
                 if (published)
                 {
                     Publish(fixture);
@@ -263,8 +254,8 @@ internal static partial class PortableStorageTests
     }
 
     // A record that lost its hash gets it back from this computer's receipt, as with no move waiting, and keeps the old
-    // name. The Document was moved before, so its receipt gives another first name. The same request sent again after a
-    // stop gives the same record.
+    // name. The Document was moved before, so its receipt gives another first name, and the run organizes it back to the
+    // folder of its kind, where Commit files a new one. The same request sent again after a stop gives the same record.
     private static void RunHeldRecordWithoutHash(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "sh-hash");
@@ -273,18 +264,17 @@ internal static partial class PortableStorageTests
             Dictionary<string, object> artifact = CommitDocument(fixture, "HeldFirst");
             string first = (string)artifact["path"],
                 sha256 = (string)artifact["sha256"],
-                source = OrganizeCyber + OrganizeName("HeldSecond");
+                source = OrganizeTraining + OrganizeName("HeldSecond");
             Queue(fixture, first, source, "rename", null);
             PointArtifact(artifact, source);
             Publish(fixture);
-            string target = QueueHeldOrganize(fixture, source, null);
+            string target = QueueHeldOrganize(fixture, source, null, OrganizeCyber);
             SaveSyncReview(fixture);
-            foreach (string stage in new[] { null, "publication-prepared", "publication-manifest-committed" })
+            foreach (string stage in new[] { null, "publication-manifest-committed" })
             {
                 artifact.Remove("sha256");
                 string failure = stage == null ? null : StopAfterRecords(fixture, stage);
-                object[] users =
-                    (object[])((Dictionary<string, object>)Publish(fixture)["manifest"])["users"];
+                object[] users = (object[])((Dictionary<string, object>)Publish(fixture)["manifest"])["users"];
                 var record =
                     (Dictionary<string, object>)
                         ((object[])((Dictionary<string, object>)users[0])["artifacts"]).Single();

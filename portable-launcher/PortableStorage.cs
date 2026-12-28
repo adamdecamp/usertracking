@@ -5553,6 +5553,7 @@ internal sealed partial class PortableStorage : IDisposable
         if (forceFull)
             RefuseFullRescanWhileMovesWait(systemId);
         else
+            // A daily Sync ends the Full Rescan run whose review was open, and the holds on its moves.
             EndSyncRun(systemId);
         lock (RootLock(systemId))
         {

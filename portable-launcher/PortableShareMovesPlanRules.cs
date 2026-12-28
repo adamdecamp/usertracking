@@ -10,8 +10,8 @@ using System.Linq;
 // Records name            Result
 // Q (and not P)           applied
 // P and Q                 left for review
-// P and not Q             left waiting while its hold is live (PortableSyncRun.cs) or when the Commit runs again after
-//                         its records file was written; else cancelled, with a line
+// P and not Q             left waiting while its hold is live (PortableSyncRun.cs), or when it has a hold, live or not,
+//                         and the Commit runs again after its records file was written; else cancelled, with a line
 // neither, P was named    left for review
 // neither, P never was    applied; a relabel or a restored SAAR is left for review (AppliesWithoutRecord)
 //
@@ -23,6 +23,7 @@ using System.Linq;
 // - a PDF unarchived from its ZIP waits as well (PublishUnarchivedPdfs).
 // The next Commit decides the move again. When a Commit is sent again, a hold may have ended since the one that
 // stopped. The records it published name P, and a cancel would be a line that Commit did not have, so the move waits.
+// A move with no hold was cancelled in the map before that Commit wrote its records, so it is not met there.
 internal sealed partial class PortableStorage
 {
     private enum RecordsRule

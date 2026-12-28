@@ -155,11 +155,7 @@ internal sealed partial class PortableStorage
             TimeSpan age =
                 DateTime.UtcNow
                 - DateTime
-                    .Parse(
-                        MapField(saved, "savedAtUtc"),
-                        CultureInfo.InvariantCulture,
-                        DateTimeStyles.RoundtripKind
-                    )
+                    .Parse(MapField(saved, "savedAtUtc"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)
                     .ToUniversalTime();
             return age <= SyncReviewLifetime && age >= -SyncReviewClockSkew ? token : null;
         }

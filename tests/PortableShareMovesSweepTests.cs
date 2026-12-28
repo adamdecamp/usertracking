@@ -1778,7 +1778,9 @@ internal static partial class PortableStorageTests
                 "stop " + item.Stop,
                 "scenario " + item.Scenario.Name,
                 "kind " + item.Kind + (item.Scenario.Main == "Released" ? " released" : ""),
-                (item.Kill ? "kill " : "throw ") + item.Style,
+                !SweepHeldKinds.Contains(item.Kind) ? (item.Kill ? "kill " : "throw ") + item.Style
+                : SweepStyles.Contains(item.Style) ? ""
+                : "held " + item.Style,
                 "other " + item.Other + " " + item.Style,
                 // Stopped with the review in the map: the request sent again still names the path that is too long.
                 item.Scenario.TooLong

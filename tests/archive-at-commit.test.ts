@@ -87,7 +87,7 @@ test('a Full Rescan run is open for its scan and for its Clean Up and Apply, and
   );
   assert.match(
     page,
-    /try\{setFullRescanRun\(pendingSync\.fullRescan\);finishLauncherOperation=await startLauncherProtectedOperation\(\);\/\/[^\n]*\nconst recorded=/
+    /try\{setFullRescanRun\(pendingSync\.fullRescan\);finishLauncherOperation=await startLauncherProtectedOperation\(\);const recorded=/
   );
   assert.equal((page.match(/syncInProgress\.current=false;setFullRescanRun\(false\);/g) ?? []).length, 2);
 });

@@ -65,7 +65,7 @@ export function LastResultsPanel({results, onOpenSync, onOpenReconciliation, onD
                 overwrite those newer changes. Run Sync again to review current evidence; files it already organized
                 resume from the protected Sync journals.
                 {sync.review.queuedMoves?.length
-                  ? ' Its file moves still waiting are cancelled at the next Commit once you discard it.'
+                  ? ' Once it is discarded, the next Commit cancels those of its file moves that the records do not follow.'
                   : ''}
               </p>
               <button type="button" className="full" onClick={() => onDiscard('sync')}>
