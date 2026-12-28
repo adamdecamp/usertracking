@@ -177,10 +177,7 @@ internal static partial class PortableStorageTests
                 );
                 if (renamed)
                     continue;
-                PortableStorage.CommitJob job = fixture.Storage.CreateCommitJob(
-                    fixture.SystemId,
-                    MoveRequest(fixture)
-                );
+                PortableStorage.CommitJob job = fixture.Storage.CreateCommitJob(fixture.SystemId, MoveRequest(fixture));
                 Assert(
                     fixture.Storage.MapForFullSession(fixture.SystemId, fixture.Shared, fixture.SystemId + "-session")
                         && fixture.Storage.HandOffLeaseToCommitJob(
