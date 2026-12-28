@@ -142,6 +142,7 @@ tests/outlook-held-user-by-organization.test.ts
 tests/outlook-held-same-name.test.ts
 tests/notification-recipient-count.test.ts
 tests/notification-overflow.test.ts
+tests/sync-possible-match-layout.test.ts
 tests/organization-contacts.test.ts
 tests/organization-recipient-choices.test.ts
 tests/contact-custom-position-spelling.test.ts

@@ -1169,6 +1169,22 @@ td small,
   grid-template-columns: 1fr;
   align-items: stretch;
 }
+/* The possible-match chooser stacks its label, list and hint. In the three-column row above, the hint's column
+   shrank to one character wide and made the box many screens tall. */
+.sync-new-user > label.sync-possible-match {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 6px;
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+.sync-new-user > label.sync-possible-match select {
+  width: 100%;
+  min-width: 0;
+}
+.sync-new-user > label.sync-possible-match small {
+  font-weight: 400;
+}
 .sync-type-input {
   display: flex;
   align-items: flex-end;
