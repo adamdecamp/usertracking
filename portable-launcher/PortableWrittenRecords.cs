@@ -162,6 +162,22 @@ internal sealed partial class PortableStorage
             && MatchesExpected(file, hashCache.Container(file), MapField(artifact, "sha256"));
     }
 
+    // As HoldsRecordedFile, also for a record at the new name of a move that waits: the file is at the old name until
+    // Commit.
+    private static bool HoldsFileOfRecord(
+        string sharedRoot,
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> artifact,
+        string path,
+        PublicationHashCache hashCache
+    )
+    {
+        Dictionary<string, object> entry;
+        string source = records.TryGetValue(path, out entry) ? MapField(entry, "shareSource") : null;
+        return HoldsRecordedFile(sharedRoot, artifact, path, hashCache)
+            || (!String.IsNullOrEmpty(source) && HoldsRecordedFile(sharedRoot, artifact, source, hashCache));
+    }
+
     // The records that database has at from for the users who have the Document at to in the last committed records.
     private static IEnumerable<Dictionary<string, object>> RecordsOfUsersAt(
         Dictionary<string, object> committed,

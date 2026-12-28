@@ -10,7 +10,8 @@ internal static partial class PortableStorageTests
 {
     internal static void RunOlderCommits(string parent)
     {
-        RunUnarchiveAnotherZip(parent);
+        foreach (string state in new[] { "", "committed", "reopened", "removed", "rehashed", "same PDF" })
+            RunUnarchiveAnotherZip(parent, state);
         RunCsvBackupRows();
         RunCsvBackupOfRenamedFile(parent);
         RunRootZipAfterStop(parent);
@@ -28,31 +29,65 @@ internal static partial class PortableStorageTests
         RunRenamedAfterCompletionFailure(parent, "", false);
         RunRenamedAfterCompletionFailure(parent, "", true);
         RunRenamedAfterCompletionFailure(parent, "DoD Cyber Cert", true);
+        foreach (string action in new[] { "archive", "rename" })
+        foreach (string state in new[] { "", "container", "conflict", "renamed" })
+            RunMoveWhileLocalFileWaits(parent, action, state);
+        RunMoveBesideAnotherLocalFile(parent);
     }
 
     // The ZIP of an unarchived PDF was replaced by another one before Commit (PortableUnarchivePlace.cs): the PDF is
-    // not copied beside a ZIP it did not come from, and is listed for review with the reason.
-    private static void RunUnarchiveAnotherZip(string parent)
+    // not copied beside a ZIP it did not come from, and is listed for review with the reason. state: "" for an archive
+    // that this computer has no entry for; else a Commit of this computer archived it, and its entry in the evidence map
+    // gives the hashes of the ZIP that was there. The page then opened the system again, removed the record, or gave it
+    // the hash of the other ZIP. "same PDF": the ZIP that is there now was made again of the same PDF, so the PDF is
+    // copied beside it.
+    private static void RunUnarchiveAnotherZip(string parent, string state)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "oc-zip");
+        MoveFixture fixture = NewMoveFixture(parent, "oc-zip" + state.Replace(" ", ""));
         using (fixture.Storage)
         {
-            CommitDocument(fixture, "Zip");
             string zip = "Organizations/GOV/GOV Archive/2026-01-01/Sample_Old_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf.zip";
-            AddSharedFile(fixture, zip, "unarchived");
+            bool same = state == "same PDF";
+            if (state == "")
+            {
+                CommitDocument(fixture, "Zip");
+                AddSharedFile(fixture, zip, "unarchived");
+            }
+            else
+                zip = (string)CommitArchivedDocument(fixture, "Zip")["path"];
             UnarchiveRoute(fixture, zip);
-            byte[] other = AddSharedFile(fixture, zip, "another file with the name");
+            byte[] other = same
+                ? TimestampedEvidenceZip(
+                    Path.GetFileName(UnarchivedPdfPath(zip)),
+                    TaggedPdf("share move commit Zip"),
+                    9
+                )
+                : AddSharedFile(fixture, zip, "another file with the name");
+            if (same)
+                File.WriteAllBytes(SharePath(fixture, zip), other);
+            if (state == "reopened")
+                ReopenOlderCommit(fixture);
+            if (state == "removed")
+                fixture.Artifacts.Clear();
+            if (state == "rehashed")
+                fixture.Artifacts[0]["sha256"] = Sha256(other);
             Publish(fixture);
             string[] lines = UnarchiveLines(fixture, "COMMIT UNARCHIVE");
             Assert(
-                !File.Exists(SharePath(fixture, UnarchivedPdfPath(zip)))
+                File.Exists(SharePath(fixture, UnarchivedPdfPath(zip))) == same
                     && File.ReadAllBytes(SharePath(fixture, zip)).SequenceEqual(other)
                     && lines.Length == 1
-                    && lines[0].StartsWith("COMMIT UNARCHIVE REVIEW: ", StringComparison.Ordinal)
-                    && lines[0].Contains("another file has the name " + zip)
-                    && UnarchiveReviews(fixture).Length == 1
+                    && lines[0]
+                        .StartsWith(
+                            same ? "COMMIT UNARCHIVE: " : "COMMIT UNARCHIVE REVIEW: ",
+                            StringComparison.Ordinal
+                        )
+                    && (same || lines[0].Contains("another file has the name " + zip))
+                    && UnarchiveReviews(fixture).Length == (same ? 0 : 1)
                     && PendingUnarchives(fixture) == 0,
-                "An unarchived PDF is never copied beside another ZIP that took the name of its own: "
+                "An unarchived PDF is copied beside a ZIP of its own name only when that ZIP holds it ("
+                    + state
+                    + "): "
                     + LoggedMoves(fixture)
             );
         }
@@ -501,6 +536,96 @@ internal static partial class PortableStorageTests
                     + String.Join(", ", ReadOnlyPaths(fixture))
                     + " | "
                     + Json.Serialize(result["completionErrors"])
+            );
+        }
+    }
+
+    // Commit stored a ZIP of the organization folder and failed to move the local file to Complete, so that file still
+    // waits. A move of the stored file is refused until a Commit finished the local one (RefuseMoveOfWaitingLocalZip):
+    // else no Commit finds the place of the local file, and each one is refused. state: "container" when another ZIP of
+    // the same PDF was on the system folder, "conflict" when another file had the name, "renamed" when the local file
+    // got another name since: the move is then not refused, and the record stays (HoldsFileOfRecord).
+    private static void RunMoveWhileLocalFileWaits(string parent, string action, string state)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "oc-wait" + action[0] + state);
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Aa");
+            string name = Path.GetFileName(DocumentPath("Wait")),
+                stored =
+                    state == "conflict"
+                        ? ConflictPath(DocumentPath("Wait"), TaggedPdf("own Wait"))
+                        : DocumentPath("Wait");
+            if (state == "container" || state == "conflict")
+                AddSharedFile(
+                    fixture,
+                    DocumentPath("Wait"),
+                    state == "container" ? "own Wait" : "a file nobody here recorded"
+                );
+            AddRootZip(fixture, name, "own Wait", 7, "DoD Cyber Cert");
+            PortableStorage.FailAfterStageForTests = "commit-completion-map-written";
+            Dictionary<string, object> result = Publish(fixture);
+            byte[] published = File.ReadAllBytes(SharePath(fixture, stored));
+            ReopenOlderCommit(fixture);
+            if (state == "renamed")
+                fixture.Storage.NormalizeEvidenceFilename(
+                    fixture.SystemId,
+                    "Organizations/GOV/" + name,
+                    Path.GetFileName(DocumentPath("Later"))
+                );
+            string target = action == "archive" ? ArchivePath(fixture, fixture.Artifacts[1]) : DocumentPath("Moved"),
+                hash = HashOf(fixture.Artifacts[1]);
+            Func<string> queue = () => RefusalMessage(() => Queue(fixture, stored, target, action, hash));
+            string refusal = queue(),
+                finished = refusal == null ? null : RefusalMessage(() => Publish(fixture)),
+                again = refusal == null ? null : queue();
+            PointArtifact(fixture.Artifacts[1], target);
+            string moved = RefusalMessage(() => Publish(fixture));
+            string[] paths = ReadOnlyPaths(fixture);
+            Assert(
+                ((object[])result["completionErrors"]).Any(item => Convert.ToString(item).StartsWith(name))
+                    && refusal == (state == "renamed" ? null : WaitingLocalZipRefusal)
+                    && finished == null
+                    && again == null
+                    && moved == null
+                    && paths.SequenceEqual(new[] { DocumentPath("Aa"), target })
+                    && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(published)
+                    && !File.Exists(SharePath(fixture, stored))
+                    && !MoveLedgerMap(fixture.Storage, fixture.SystemId)
+                        .Values.Any(entry => Equals(entry["pending"], true)),
+                "A stored file whose local file still waits moves after the next Commit ("
+                    + fixture.SystemId
+                    + "): "
+                    + String.Join(" | ", new[] { refusal, finished, again, moved }.Concat(paths))
+            );
+        }
+    }
+
+    private const string WaitingLocalZipRefusal =
+        "InvalidDataException: A local copy of this file still waits for Commit. Commit first, then change it again.";
+
+    // A new file with the name of a stored one waits in the organization folder, with a record of its own: the stored
+    // one can still be archived, and Commit stores both.
+    private static void RunMoveBesideAnotherLocalFile(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "oc-beside");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitDocument(fixture, "Beside");
+            string stored = (string)artifact["path"],
+                archived = ArchivePath(fixture, artifact);
+            byte[] first = File.ReadAllBytes(SharePath(fixture, stored)),
+                second = AddRootZip(fixture, Path.GetFileName(stored), "own Beside", 7, "DoD Cyber Cert");
+            Queue(fixture, stored, archived, "archive", null);
+            PointArtifact(artifact, archived);
+            Publish(fixture);
+            string[] paths = ReadOnlyPaths(fixture);
+            Assert(
+                paths.Length == 2
+                    && paths[0] == archived
+                    && File.ReadAllBytes(SharePath(fixture, archived)).SequenceEqual(first)
+                    && File.ReadAllBytes(SharePath(fixture, paths[1])).SequenceEqual(second),
+                "A stored file is archived while a new file of its name waits: " + String.Join(" | ", paths)
             );
         }
     }

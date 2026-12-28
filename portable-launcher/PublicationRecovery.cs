@@ -417,7 +417,7 @@ internal sealed partial class PortableStorage
                     item,
                     isolatedEvidenceFilenames,
                     (artifact, path) => NamesAnotherFile(sharedRoot, artifact, path, item, committed, hashCache),
-                    (artifact, path) => HoldsRecordedFile(sharedRoot, artifact, path, hashCache),
+                    (artifact, path) => HoldsFileOfRecord(sharedRoot, records, artifact, path, hashCache),
                     out keptReferences
                 );
             records.Remove(pair.Key);
@@ -681,8 +681,8 @@ internal sealed partial class PortableStorage
     }
 
     // Removes the records of a waiting file that is gone. One that has its path but names another file stays (kept),
-    // and so does one that has only its name and hash while the system folder has the file at the record's own path:
-    // Commit put it there, and stopped before the local file left the local copy.
+    // and so does one that has only its name and hash while the system folder has the record's own file: Commit
+    // put it there, and stopped before the local file left the local copy.
     private static int RemoveMissingDatabaseEvidence(
         Dictionary<string, object> database,
         Dictionary<string, object> item,

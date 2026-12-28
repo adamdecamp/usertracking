@@ -202,9 +202,10 @@ internal sealed partial class PortableStorage
     // The one helper for every ledger change: queue, idempotent hit, chain (rekey) and cancel (move back to P). Local
     // only: it reads and writes the local evidence map and never opens the system folder, except to look for the file
     // at the new name of a waiting move of a file no record names before that move is chained or cancelled
-    // (RefuseChangeOfMoveInPlace), and for another file at an alias it is asked for by (IsNameOfAnotherFile). Returns
-    // the file's logical path after the move. destination may be null only for an idempotent hit. sha256 is the
-    // expected hash H when the entry has no publishedSha256.
+    // (RefuseChangeOfMoveInPlace), for another file at an alias it is asked for by (IsNameOfAnotherFile), and to compare
+    // the file with a local one that waits under its name (RefuseMoveOfWaitingLocalZip). Returns the file's logical path
+    // after the move. destination may be null only for an idempotent hit. sha256 is the expected hash H when the entry has
+    // no publishedSha256.
     private string QueueShareMove(
         string systemId,
         string source,
@@ -318,6 +319,7 @@ internal sealed partial class PortableStorage
                 expected = sha256;
             if (!IsSha256(expected))
                 throw new InvalidDataException("A file move needs the file's expected SHA-256.");
+            RefuseMoveOfWaitingLocalZip(systemId, records, source, expected);
             RequireFreeLedgerKey(records, destination);
             if (IsMoveOnlyEntry(committed))
                 committed["sha256"] = expected.ToLowerInvariant();

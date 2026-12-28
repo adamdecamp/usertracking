@@ -14,8 +14,8 @@ internal sealed partial class PortableStorage
     // once the system was opened its move fields are gone, and it may have the bytes of the local copy, not those of
     // the ZIP that was unarchived; else an entry at the ZIP's own name; else, when the ZIP's move waited at Unarchive
     // and was cancelled, the entry back at its old name with those hashes; else the entry at the ZIP's name plus _N
-    // with the ZIP's SHA-256; else the same name. another: that name now has a file that is neither the ZIP nor holds
-    // its PDF.
+    // with the ZIP's SHA-256; else the same name. another: the file there now is neither the ZIP nor holds its PDF. An
+    // entry does not tell: it keeps the hashes of the ZIP that this computer stored when another file takes the name.
     //
     // names: the kept names of moved files, before this Commit drops the ones it no longer needs
     // (RecordShareMoveNames).
@@ -28,7 +28,37 @@ internal sealed partial class PortableStorage
         out bool another
     )
     {
-        another = false;
+        var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // The hash of the file on the system folder, read once, or null when none is there.
+        Func<string, string> hashAt = relative =>
+        {
+            string hash;
+            if (!hashes.TryGetValue(relative, out hash))
+            {
+                string path = SafeRelativePath(sharedRoot, relative);
+                hashes[relative] = hash = ShareFileExists(sharedRoot, path) ? ShareHash(path) : null;
+            }
+            return hash;
+        };
+        string zip = PlaceOfUnarchivedZip(sharedRoot, workspaceRoot, records, names, item, hashAt),
+            holds = hashAt(zip);
+        another =
+            holds != null
+            && !SamePath(holds, item.ZipSha256)
+            && !MatchesExpected(SafeRelativePath(sharedRoot, zip), holds, item.Sha256);
+        return zip;
+    }
+
+    // The place itself. hashAt: the hash of the file at a path on the system folder, or null.
+    private static string PlaceOfUnarchivedZip(
+        string sharedRoot,
+        string workspaceRoot,
+        Dictionary<string, Dictionary<string, object>> records,
+        List<ShareMoveName> names,
+        UnarchivedPdf item,
+        Func<string, string> hashAt
+    )
+    {
         Func<Dictionary<string, object>, bool, bool> sameHash = (entry, pdf) =>
             new[] { "sha256", "publishedSha256", "pdfSha256", "shareMoveSha256" }
                 .Select(field => MapField(entry, field))
@@ -54,9 +84,7 @@ internal sealed partial class PortableStorage
             .Value;
         if (found != null)
             return MapField(found, "destination");
-        string path = SafeRelativePath(sharedRoot, item.Zip),
-            holds = ShareFileExists(sharedRoot, path) ? ShareHash(path) : null;
-        if (holds != null && SamePath(holds, item.ZipSha256))
+        if (SamePath(hashAt(item.Zip), item.ZipSha256))
             return item.Zip;
         found = records.Values.FirstOrDefault(entry => zip(entry) && named(entry) && sameHash(entry, true));
         string kept = found == null ? KeptNameOfZip(records, names, item) : null;
@@ -75,7 +103,6 @@ internal sealed partial class PortableStorage
             ?? records.Values.FirstOrDefault(entry =>
                 sameHash(entry, false) && IsGivenUpName(sharedRoot, workspaceRoot, item.Zip, entry)
             );
-        another = found == null && holds != null && !MatchesExpected(path, holds, item.Sha256);
         return found == null ? item.Zip : MapField(found, "destination");
     }
 

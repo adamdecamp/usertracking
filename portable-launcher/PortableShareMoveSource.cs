@@ -11,7 +11,8 @@ using System.Linq;
 // whole file again, as it trusts a publication receipt; the copy it makes is still verified by hash. They are stored
 // only beside a hash of the file itself, never beside a recorded one, which can be that of the PDF inside a ZIP. Also
 // the lookup of the new name of a file no record names on the system folder (IsTakenOnSystemFolder), and of the new
-// name of its waiting move before that move is changed (RefuseChangeOfMoveInPlace). The path length of a queued move
+// name of its waiting move before that move is changed (RefuseChangeOfMoveInPlace), and the refusal of a move while the
+// local ZIP that Commit stored the file from still waits (RefuseMoveOfWaitingLocalZip). The path length of a queued move
 // is checked in PortablePathLength.cs.
 internal sealed partial class PortableStorage
 {
@@ -287,6 +288,76 @@ internal sealed partial class PortableStorage
                 && !(item[field] is long && (long)item[field] >= 0)
             )
                 throw InvalidShareMove("file move");
+    }
+
+    // Refuses a move of source while a local ZIP that no record names waits for Commit and is that file: it holds the same
+    // PDF, under the name that source has or was made of (IsConflictNameOf). A Commit stored it from a folder such as the
+    // organization folder and failed to move the local file to Complete. The next Commit finds the ZIP's place by the
+    // record of the stored file (CommitPlaceOfWaitingZip) and finishes it; once that record has another name, or the
+    // ledger holds the place, no Commit can. A new file of that name has a record of its own or another PDF. The system
+    // folder is read only for a ZIP of that name without the expected hash.
+    private void RefuseMoveOfWaitingLocalZip(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        string source,
+        string expected
+    )
+    {
+        string workspace = LocalWorkspaceRoot(systemId),
+            organization = String.Join("/", source.Split('/').Take(2)) + "/";
+        string[] waiting = records
+            .Values.Where(item => MapFlag(item, "pending"))
+            .Select(item => MapField(item, "destination"))
+            .Where(name =>
+                name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                && name.StartsWith(organization, StringComparison.OrdinalIgnoreCase)
+                && !IsArchiveEvidencePath(name)
+                && IsConflictNameOf(Path.GetFileName(source), Path.GetFileName(name))
+            )
+            .ToArray();
+        if (waiting.Length == 0)
+            return;
+        Dictionary<string, object> database;
+        try
+        {
+            database = ReadLocalWorkspaceDatabase(workspace);
+        }
+        catch (Exception error)
+        {
+            if (error is OutOfMemoryException)
+                throw;
+            // Without readable working records, the ZIP is not told from a new file with a record.
+            return;
+        }
+        if (
+            waiting.Any(name =>
+                !NamesWithZip(WithoutZip(name)).Any(path => ArtifactsAt(database, path).Any())
+                && IsStoredAs(
+                    Root(systemId),
+                    source,
+                    expected,
+                    RecordedPathUnder(workspace, MapField(records[name], "localPath"))
+                )
+            )
+        )
+            throw new InvalidDataException(
+                "A local copy of this file still waits for Commit. Commit first, then change it again."
+            );
+    }
+
+    // True when the ZIP at local is the file that expected is the hash of, or holds the PDF of the one at source on the
+    // system folder: Commit keeps a ZIP that is there already with the same PDF, so its hash can be another.
+    private static bool IsStoredAs(string sharedRoot, string source, string expected, string local)
+    {
+        string validationError;
+        if (local == null || !File.Exists(local) || !TryValidateEvidenceFile(local, out validationError))
+            return false;
+        if (LocalPublicationCandidateMatches(local, expected))
+            return true;
+        string stored = RecordedPathUnder(sharedRoot, source);
+        return stored != null
+            && ShareFileExists(sharedRoot, stored)
+            && MatchesExpected(stored, null, EvidencePdfSha256(local));
     }
 
     // One move that cannot be planned or copied is left for review instead of stopping the first Commit: the file is
