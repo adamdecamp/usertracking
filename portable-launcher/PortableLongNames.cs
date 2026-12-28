@@ -355,7 +355,8 @@ internal sealed partial class PortableStorage
         string directory,
         string folder,
         string filename,
-        int zipped = 0
+        int zipped = 0,
+        Func<string, bool> held = null
     )
     {
         for (int index = 0; ; index++)
@@ -364,7 +365,7 @@ internal sealed partial class PortableStorage
                 directory,
                 ArchiveName(sharedRoot, workspaceRoot, folder, filename, ArchiveExtension(filename), index, zipped)
             );
-            if (!File.Exists(path))
+            if (!File.Exists(path) && (held == null || !held(path)))
                 return path;
         }
     }
@@ -375,17 +376,18 @@ internal sealed partial class PortableStorage
         string workspaceRoot,
         string directory,
         string folder,
-        string filename
+        string filename,
+        Func<string, bool> held = null
     )
     {
         folder = folder.Replace(Path.DirectorySeparatorChar, '/').TrimEnd('/') + "/";
         // Commit stores a PDF as its ZIP.
         int zipped = filename.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? ".zip".Length : 0,
             room = ArchiveNameRoom(sharedRoot, workspaceRoot, folder) - zipped;
-        string plain = UniqueDestination(directory, filename);
+        string plain = UniqueDestination(directory, filename, held);
         return Path.GetFileName(plain).Length <= room
             ? plain
-            : FreeArchivePath(sharedRoot, workspaceRoot, directory, folder, filename, zipped);
+            : FreeArchivePath(sharedRoot, workspaceRoot, directory, folder, filename, zipped, held);
     }
 
     // The path in the Complete folder for source, a committed local file of the organization folder directory: source

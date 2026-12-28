@@ -925,6 +925,8 @@ internal static partial class PortableStorageTests
                 if (run.Locks.Count == 0 && relative == run.Main.Target)
                     SweepLock(run);
             };
+        // A Commit that stops is compared with none.
+        SweepListing listed = run.Case.Stop == "completed" ? SweepList(run) : null;
         try
         {
             SweepWatch(
@@ -956,6 +958,8 @@ internal static partial class PortableStorageTests
             throw run.Broken("I4", "the Commit failed: " + failure);
         if (!stopped && run.Case.Stop != "completed")
             throw run.Broken("sweep", "the stop point was not reached");
+        if (!stopped)
+            SweepCheckListing(run, listed);
         bool locked = run.Locks.Count > 0,
             kill = stopped && run.Case.Kill;
         if (locked && (kill || !scenario.Held))
@@ -1001,12 +1005,14 @@ internal static partial class PortableStorageTests
     // The page takes the launcher's records from the result.
     private static void SweepCommit(SweepRun run)
     {
+        SweepListing listed = SweepList(run);
         string result = null,
             failure = RefusalMessage(() =>
                 result = run.Fixture.Storage.PublishWorkspace(run.Fixture.SystemId, run.Request)
             );
         if (failure != null)
             throw run.Broken("I4", "the Commit failed: " + failure);
+        SweepCheckListing(run, listed);
         run.Page = (Dictionary<string, object>)Decode(result)["manifest"];
     }
 
@@ -1881,6 +1887,7 @@ internal static partial class PortableStorageTests
                         );
                 }
             total = cases.Count;
+            SweepListsScan = !shipped;
             foreach (
                 SweepCase item in shipped
                     ? SweepShipped(cases)
@@ -1893,6 +1900,7 @@ internal static partial class PortableStorageTests
             )
             {
                 count++;
+                SweepLists = !shipped || count % 2 == 1;
                 string failure = RunSweepCase(start, item);
                 if (failure == null)
                     continue;
@@ -1915,6 +1923,7 @@ internal static partial class PortableStorageTests
         finally
         {
             PortableStorage.NetworkRetryDelayForTests = delay;
+            SweepLists = SweepListsScan = true;
         }
         Console.WriteLine(
             "File move sweep: "

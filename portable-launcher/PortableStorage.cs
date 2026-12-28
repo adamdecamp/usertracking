@@ -307,6 +307,10 @@ internal sealed partial class PortableStorage : IDisposable
         public bool HasMetadata;
         public long Size;
         public long LastModifiedUnixMs;
+
+        // Set for a file the move ledger decides about (ListedEntry in PortableShareMovesListing.cs).
+        public string ListedAs;
+        public string ReceiptOf;
     }
 
     private sealed class PendingEvidenceValidation
@@ -3110,8 +3114,6 @@ internal sealed partial class PortableStorage : IDisposable
         string cleanRuleSet = CleanLine(ruleSetVersion, 100);
         if (String.IsNullOrWhiteSpace(cleanRuleSet))
             throw new InvalidDataException("The Sync rule-set version is missing.");
-        if (fullRescan)
-            RefuseFullRescanWhileMovesWait(systemId);
         lock (RootLock(systemId))
         {
             string sharedRoot = Root(systemId),
@@ -3137,6 +3139,7 @@ internal sealed partial class PortableStorage : IDisposable
                     : null,
                 localAliases = scanningSharedRoot ? null : LocalEvidenceAliases(systemId);
             RecoverTransactions(root);
+            ShareListing view = scanningSharedRoot ? ShareListingView(systemId, cleanOrganization, false) : null;
             SyncJournalState journal = StartOrResumeSyncJournal(root, journalRuleSet, fullRescan);
             using (var journalWriter = new SyncJournalWriter(this, journal.Path))
             {
@@ -3161,20 +3164,31 @@ internal sealed partial class PortableStorage : IDisposable
                             next.Add(IndexItem(item.Value));
                 var pending = new Stack<Tuple<string, int, bool>>();
                 pending.Push(Tuple.Create(scanRoot, 0, false));
-                while (pending.Count > 0)
+                while (pending.Count > 0 || (view != null && !view.HoldsNothing))
                 {
-                    Tuple<string, int, bool> current = pending.Pop();
+                    bool walking = pending.Count > 0;
+                    Tuple<string, int, bool> current = walking ? pending.Pop() : Tuple.Create(scanRoot, 1, false);
                     if (current.Item2 > 25)
                         throw new InvalidDataException("Folder nesting limit exceeded.");
-                    DirectoryScanEntry[] directoryEntries = EnumerateDirectoryEntries(root, current.Item1);
+                    DirectoryScanEntry[] directoryEntries = walking
+                        ? EntriesToList(root, current.Item1, view)
+                        : view.HeldFiles(publishedEvidence);
                     foreach (DirectoryScanEntry directoryEntry in directoryEntries.Where(item => !item.IsDirectory))
                     {
                         string file = directoryEntry.Path;
                         discoveredFiles++;
                         if (discoveredFiles >= 100000)
                             throw new InvalidDataException("File scan limit exceeded.");
-                        string filename = Path.GetFileName(file),
-                            relative = Relative(root, file).Replace(Path.DirectorySeparatorChar, '/');
+                        if (IsNameTakenRow(directoryEntry))
+                        {
+                            result.Add(NameTakenRow(directoryEntry));
+                            continue;
+                        }
+                        string filename = Path.GetFileName(directoryEntry.ListedAs ?? file),
+                            relative =
+                                directoryEntry.ListedAs
+                                ?? Relative(root, file).Replace(Path.DirectorySeparatorChar, '/'),
+                            receipt = directoryEntry.ReceiptOf ?? relative;
                         if (
                             dailyIncomingOnly
                             && !IsOrganizationIntakeEvidencePath(relative)
@@ -3237,7 +3251,7 @@ internal sealed partial class PortableStorage : IDisposable
                         bool externalSharedAddition =
                             supportedExtension
                             && scanningSharedRoot
-                            && !PublishedEvidenceMatches(publishedEvidence, relative, journalSize, journalModified);
+                            && !PublishedEvidenceMatches(publishedEvidence, receipt, journalSize, journalModified);
                         Dictionary<string, object> resumed;
                         if (
                             (!legacyImport || !reworkEvidence)
@@ -3487,6 +3501,7 @@ internal sealed partial class PortableStorage : IDisposable
                     { "maxValidationDurationMs", maxValidationDurationMs },
                     { "networkRoot", IsNetworkRoot(root) },
                 };
+                AddListingCounts(view, diagnostics);
                 return json.Serialize(
                     new Dictionary<string, object>
                     {
@@ -3546,7 +3561,8 @@ internal sealed partial class PortableStorage : IDisposable
                     result,
                     seen,
                     ref skippedZips,
-                    ref skippedArchives
+                    ref skippedArchives,
+                    ShareListingView(systemId, cleanOrganization, true)
                 );
             }
             else
@@ -3626,7 +3642,8 @@ internal sealed partial class PortableStorage : IDisposable
         List<Dictionary<string, object>> result,
         HashSet<string> seen,
         ref int skippedZips,
-        ref int skippedArchives
+        ref int skippedArchives,
+        ShareListing view = null
     )
     {
         string scanRoot = OrganizationScopeRoot(root, organization);
@@ -3634,18 +3651,21 @@ internal sealed partial class PortableStorage : IDisposable
             return;
         var pending = new Stack<Tuple<string, int>>();
         pending.Push(Tuple.Create(scanRoot, 0));
-        while (pending.Count > 0)
+        while (pending.Count > 0 || (view != null && !view.HoldsNothing))
         {
-            Tuple<string, int> current = pending.Pop();
+            bool walking = pending.Count > 0;
+            Tuple<string, int> current = walking ? pending.Pop() : Tuple.Create(scanRoot, 1);
             if (current.Item2 > 25)
                 throw new InvalidDataException("Folder nesting limit exceeded while refreshing evidence locations.");
-            DirectoryScanEntry[] directoryEntries = EnumerateDirectoryEntries(root, current.Item1);
+            DirectoryScanEntry[] directoryEntries = walking
+                ? EntriesToList(root, current.Item1, view)
+                : view.HeldFiles(null);
             foreach (DirectoryScanEntry directoryEntry in directoryEntries.Where(item => !item.IsDirectory))
             {
                 string file = directoryEntry.Path;
                 if (result.Count >= 100000)
                     throw new InvalidDataException("Evidence location limit exceeded.");
-                string filename = Path.GetFileName(file);
+                string filename = Path.GetFileName(directoryEntry.ListedAs ?? file);
                 if (
                     current.Item2 == 0
                     && (
@@ -3666,7 +3686,8 @@ internal sealed partial class PortableStorage : IDisposable
                     continue;
                 if (filename.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                     skippedZips++;
-                string relative = Relative(root, file).Replace(Path.DirectorySeparatorChar, '/');
+                string relative =
+                    directoryEntry.ListedAs ?? Relative(root, file).Replace(Path.DirectorySeparatorChar, '/');
                 long size = directoryEntry.HasMetadata ? directoryEntry.Size : 0L,
                     modified = directoryEntry.HasMetadata ? directoryEntry.LastModifiedUnixMs : 0L;
                 string metadataError = "";
@@ -5082,6 +5103,8 @@ internal sealed partial class PortableStorage : IDisposable
                 scanRoot = OrganizationScopeRoot(root, cleanOrganization);
             bool localWorkspace = IsLocalWorkspaceRoot(systemId, root);
             RecoverTransactions(root);
+            ShareListing view = localWorkspace ? null : ShareListingView(systemId, null, false);
+            Func<string, bool> held = view == null ? (Func<string, bool>)null : view.NameHeld;
             string cleanRuleSet = CleanLine(ruleSetVersion, 100);
             if (String.IsNullOrWhiteSpace(cleanRuleSet))
                 cleanRuleSet = "legacy";
@@ -5151,6 +5174,8 @@ internal sealed partial class PortableStorage : IDisposable
                 foreach (DirectoryScanEntry sourceEntry in directoryEntries.Where(item => !item.IsDirectory))
                 {
                     string source = sourceEntry.Path;
+                    if (view != null && view.Keeps(source))
+                        continue;
                     if (
                         fastDaily
                         && !current.Item5
@@ -5247,7 +5272,8 @@ internal sealed partial class PortableStorage : IDisposable
                             string directory = orgLocation.Item1;
                             string destination = UniqueDestination(
                                     directory,
-                                    WithReworkMarker(Path.GetFileName(source))
+                                    WithReworkMarker(Path.GetFileName(source)),
+                                    held
                                 ),
                                 sourceHash = Sha256Bytes(File.ReadAllBytes(source)),
                                 transaction = BeginTransaction(root, "rework", source, destination, sourceHash, "");
@@ -5300,7 +5326,9 @@ internal sealed partial class PortableStorage : IDisposable
                                 current.Item1,
                                 "rework-extract",
                                 "Rework",
-                                ReworkMarker
+                                ReworkMarker,
+                                0,
+                                held
                             );
                             effectiveSource = extractedPath;
                             filename = Path.GetFileName(extractedPath);
@@ -5400,7 +5428,8 @@ internal sealed partial class PortableStorage : IDisposable
                             LocalWorkspaceRoot(systemId),
                             directory,
                             Relative(root, directory),
-                            filename
+                            filename,
+                            held
                         );
                         string sourceHash = Sha256Bytes(File.ReadAllBytes(effectiveSource)),
                             transaction = BeginTransaction(
@@ -5676,13 +5705,14 @@ internal sealed partial class PortableStorage : IDisposable
         };
     }
 
-    private static string UniqueDestination(string directory, string filename)
+    // held: the paths that are taken with no file there as well.
+    private static string UniqueDestination(string directory, string filename, Func<string, bool> held = null)
     {
         string safeName = Path.GetFileName(filename),
             extension = Path.GetExtension(safeName),
             stem = Path.GetFileNameWithoutExtension(safeName),
             destination = Path.Combine(directory, safeName);
-        for (int index = 1; File.Exists(destination); index++)
+        for (int index = 1; File.Exists(destination) || (held != null && held(destination)); index++)
             destination = Path.Combine(
                 directory,
                 stem + "_" + index.ToString(CultureInfo.InvariantCulture) + extension
@@ -10923,6 +10953,7 @@ internal sealed partial class PortableStorage : IDisposable
         {
             string root = Root(systemId);
             RecoverTransactions(root);
+            ShareListing view = ShareListingView(systemId, null, false);
             if (requestBytes == null || requestBytes.LongLength == 0 || requestBytes.LongLength > 20L * 1024 * 1024)
                 throw new InvalidDataException("The active-evidence recovery request is empty or too large.");
             Dictionary<string, object> request = ObjectDictionary(
@@ -10978,6 +11009,8 @@ internal sealed partial class PortableStorage : IDisposable
                             normalizedRecorded = Relative(root, recorded);
                         if (File.Exists(recorded) && !ContainsManagedStorageDirectory(normalizedRecorded))
                             continue;
+                        if (WaitsAtOldName(view, recordedPath))
+                            continue;
                     }
                     List<string> archivedFiles;
                     if (!archivesByOrganization.TryGetValue(organization, out archivedFiles))
@@ -10991,7 +11024,7 @@ internal sealed partial class PortableStorage : IDisposable
                                     filename,
                                     Path.GetFileName(path),
                                     !String.IsNullOrWhiteSpace(expectedHash)
-                                )
+                                ) && !StaysInArchive(view, path)
                             )
                             .ToList(),
                         verified = new List<string>();
@@ -11037,6 +11070,7 @@ internal sealed partial class PortableStorage : IDisposable
                             OrganizationArtifactStorageFolder(folder, organization)
                         ),
                         destination = Path.Combine(destinationDirectory, filename);
+                    RefuseHeldName(view, destination);
                     Directory.CreateDirectory(destinationDirectory);
                     string sourceHash = Sha256Bytes(File.ReadAllBytes(source));
                     if (File.Exists(destination))
