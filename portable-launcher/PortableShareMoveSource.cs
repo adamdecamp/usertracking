@@ -295,7 +295,8 @@ internal sealed partial class PortableStorage
     // folder such as the organization folder and failed to move the local file to Complete. The next Commit finds the
     // ZIP's place by the record of the stored file (CommitPlaceOfWaitingZip) and finishes it; once that record has
     // another name, or the ledger holds the place, no Commit can. A new file of that name has a record of its own or
-    // another PDF. The system folder is read only for a ZIP of that name without the expected hash.
+    // another PDF. Without a record of source there is none to keep, and "Commit first" would not help: Commit refuses
+    // the ZIP by itself then. The system folder is read only for a ZIP of that name without the expected hash.
     private void RefuseMoveOfWaitingLocalZip(
         string systemId,
         Dictionary<string, Dictionary<string, object>> records,
@@ -330,7 +331,8 @@ internal sealed partial class PortableStorage
             return;
         }
         if (
-            waiting.Any(name =>
+            NamesWithZip(WithoutZip(source)).Any(path => ArtifactsAt(database, path).Any())
+            && waiting.Any(name =>
                 !NamesWithZip(WithoutZip(name)).Any(path => ArtifactsAt(database, path).Any())
                 && IsStoredAs(
                     Root(systemId),
@@ -346,12 +348,16 @@ internal sealed partial class PortableStorage
     }
 
     // True when the ZIP at local is the file that expected is the hash of, or holds the PDF of the one at source on the
-    // system folder: Commit keeps a ZIP that is there already with the same PDF, so its hash can be another.
+    // system folder: Commit keeps a ZIP that is there already with the same PDF, so its hash can be another. Also for a
+    // local ZIP that cannot be read now, such as one another program has open: it may be that file.
     private static bool IsStoredAs(string sharedRoot, string source, string expected, string local)
     {
         string validationError;
-        if (local == null || !File.Exists(local) || !TryValidateEvidenceFile(local, out validationError))
+        bool readable;
+        if (local == null || !File.Exists(local))
             return false;
+        if (!TryValidateEvidenceFile(local, out validationError, out readable))
+            return !readable;
         if (LocalPublicationCandidateMatches(local, expected))
             return true;
         string stored = RecordedPathUnder(sharedRoot, source);

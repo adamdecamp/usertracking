@@ -32,7 +32,7 @@ internal static partial class PortableStorageTests
         foreach (string action in new[] { "archive", "rename" })
         foreach (string state in new[] { "", "container", "conflict", "renamed" })
             RunMoveWhileLocalFileWaits(parent, action, state);
-        foreach (string state in new[] { "", "container", "conflict" })
+        foreach (string state in new[] { "", "container", "conflict", "locked", "no record" })
             RunReworkWhileLocalFileWaits(parent, state);
         RunMoveBesideAnotherLocalFile(parent);
     }
@@ -604,6 +604,8 @@ internal static partial class PortableStorageTests
 
     // As RunMoveWhileLocalFileWaits, for Rework of the stored ZIP, which queues no move: the page drops the record, by
     // which the next Commit finds the waiting ZIP's place. Refused before anything is extracted, and done after a Commit.
+    // locked: another program has the local ZIP open, so it cannot be compared. no record: the record is gone already, so
+    // Commit is refused and there is nothing left to keep: Rework is not refused.
     private static void RunReworkWhileLocalFileWaits(string parent, string state)
     {
         MoveFixture fixture = NewMoveFixture(parent, "oc-rw" + state.Length);
@@ -615,7 +617,7 @@ internal static partial class PortableStorageTests
                     ? ConflictPath(DocumentPath("Wait"), TaggedPdf("own Wait"))
                     : DocumentPath("Wait"),
                 folder = Path.Combine(fixture.Storage.LocalWorkspacePath(fixture.SystemId), "Organizations", "GOV");
-            if (state != "")
+            if (state == "container" || state == "conflict")
                 AddSharedFile(
                     fixture,
                     DocumentPath("Wait"),
@@ -627,7 +629,27 @@ internal static partial class PortableStorageTests
             ReopenOlderCommit(fixture);
             Func<string> rework = () =>
                 RefusalMessage(() => fixture.Storage.MoveEvidenceToRework(fixture.SystemId, stored));
-            string refusal = rework();
+            string refusal;
+            if (state == "no record")
+            {
+                fixture.Artifacts.RemoveAt(1);
+                string blocked = CommitFailure(fixture);
+                refusal = rework();
+                Assert(
+                    blocked != null
+                        && blocked.Contains("is not associated with a Document in the user records")
+                        && refusal == null
+                        && Directory.GetFiles(folder, "REWORK_*").Length == 1,
+                    "A stored ZIP that no record names is reworked: " + blocked + " | " + refusal
+                );
+                return;
+            }
+            FileStream open =
+                state == "locked"
+                    ? File.Open(Path.Combine(folder, name), FileMode.Open, FileAccess.Read, FileShare.None)
+                    : null;
+            using (open)
+                refusal = rework();
             int extracted = Directory.GetFiles(folder, "REWORK_*").Length;
             string finished = RefusalMessage(() => Publish(fixture)),
                 again = rework();
