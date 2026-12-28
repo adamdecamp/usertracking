@@ -340,7 +340,7 @@ internal sealed partial class PortableStorage
                 !waiting && (!review.ContainsKey("recordsNamedSource") || MapFlag(review, "recordsNamedSource"))
                     ? source
                     : null;
-            HashSet<string> identity = ShareMoveIdentity(entry, before, source);
+            HashSet<string> identity = IdentityAtOpen(systemId, entry, before, shared, waiting);
             if (NamesOwnFile(shared, source, identity))
                 continue;
             bool recorded = NamesOwnFile(shared, destination, identity);

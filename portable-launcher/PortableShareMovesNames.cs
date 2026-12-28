@@ -349,7 +349,7 @@ internal sealed partial class PortableStorage
             committedHash;
         Dictionary<string, object> committed;
         TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out committed, out committedHash);
-        HashSet<string> identity = ShareMoveIdentity(entry, committed, key);
+        HashSet<string> identity = IdentityOfReviewed(systemId, entry, committed, key, review);
         List<ShareMoveName> names = ReadShareMoveNames(workspaceRoot);
         string[] between = NamesInBetween(entry, key, review),
             given = ReviewedNames(review).Concat(between).ToArray();

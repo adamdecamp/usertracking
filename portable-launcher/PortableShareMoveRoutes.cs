@@ -200,12 +200,14 @@ internal sealed partial class PortableStorage
     }
 
     // Archive of a file whose move waits for Commit: an idempotent hit for an archive, else a chain to the archive
-    // name worked out from local knowledge. Null when relative names no waiting move.
+    // name worked out from local knowledge. dropFromRecords: as for a file with no waiting move (QueueCommittedArchive).
+    // Null when relative names no waiting move.
     private string ArchiveWaitingShareMove(
         string systemId,
         string relative,
         string requestedFilename,
-        bool allowReworkSource
+        bool allowReworkSource,
+        bool dropFromRecords
     )
     {
         var records = ReadLocalEvidenceMap(systemId);
@@ -227,7 +229,10 @@ internal sealed partial class PortableStorage
         return json.Serialize(
             new Dictionary<string, object>
             {
-                { "archived", QueueShareMove(systemId, relative, destination, "archive", bucket, null, true) },
+                {
+                    "archived",
+                    QueueShareMove(systemId, relative, destination, "archive", bucket, null, !dropFromRecords)
+                },
                 { "queued", true },
             }
         );

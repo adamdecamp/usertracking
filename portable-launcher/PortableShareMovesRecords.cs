@@ -173,7 +173,7 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> committed,
             entry;
         TryReadLocalWorkspaceBaseDatabase(root, out committed, out committedHash);
-        HashSet<string> identity = ShareMoveIdentity(reviewed, committed, (string)response["from"]);
+        HashSet<string> identity = IdentityOfReviewed(systemId, reviewed, committed, (string)response["from"], review);
         response["sha256"] = identity.ToArray();
         var records = ReadLocalEvidenceMap(systemId);
         string source = (string)response["from"];

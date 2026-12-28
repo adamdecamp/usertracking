@@ -107,6 +107,15 @@ internal sealed partial class PortableStorage
         return json.Serialize(result);
     }
 
+    // The page drops an archived file from the records and records no archive name, so its archive needs none, as when
+    // it is queued with no move waiting. A hold stays: until the records are saved they name the old path. Set before
+    // the checks of a waiting move, which then are those of a move that Commit applies with no record.
+    private static void SetArchiveOfDroppedFile(Dictionary<string, object> entry)
+    {
+        SetShareMoveAction(entry, "archive", null);
+        entry["shareMoveRecordsNamedSource"] = false;
+    }
+
     // An archive asked for again: alreadyCompleted, plus queued when the archive found is still waiting for Commit (its
     // file is still at the old name on the system folder), so the page's audit text says the move happens at Commit.
     private string CompletedArchiveResult(string archived, bool waiting)

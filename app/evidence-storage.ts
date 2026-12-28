@@ -94,7 +94,7 @@ import {
 } from './evidence-storage-helpers';
 import {relabelArtifactsForUserIdentity} from './application/user-information-edit';
 import {atCommitSuffix} from './application/move-review.ts';
-import {keptNameAfterCommitMessage} from './application/sync-run-moves.ts';
+import {keptAfterCommitMessage} from './application/sync-run-moves.ts';
 import {hasReworkMarker} from './rework-marker';
 import {
   browserCleanupDirectory,
@@ -1800,7 +1800,7 @@ export async function resolveEvidenceCollision(
           archivedAtCommit,
           winnerPath: candidate.incoming.path,
           winnerFilename: candidate.incoming.filename,
-          followUpError: keptNameAfterCommitMessage
+          followUpError: keptAfterCommitMessage(candidate.stage)
         };
       throw new Error(`The authoritative incoming file still conflicts with ${result.collisionPath}.`);
     }
@@ -1856,8 +1856,11 @@ export async function archiveFlattenedSaars(
   onProgress?: (processed: number, total: number, filename: string) => void,
   /** Whether this Sync's content check already found the form fillable; undefined reads the file. */
   knownFillable?: (item: ScannedEvidence) => boolean | undefined,
-  /** Hears of each file as it is compressed or archived, also when the Sync is stopped before the result. */
-  onChanged?: (audit: string) => void
+  /**
+   * Hears of each file as it is compressed or archived, also when the Sync is stopped before the result. waitingFrom: the
+   * file's path, when its archive waits for Commit.
+   */
+  onChanged?: (audit: string, waitingFrom?: string) => void
 ): Promise<FlattenedSaarArchiveResult> {
   const candidates = evidence.filter(item => requiresSaarFormClassification(item.filename)),
     result: FlattenedSaarArchiveResult = {archived: [], compressed: [], errors: [], removedPaths: new Set<string>()};
@@ -1946,7 +1949,8 @@ export async function archiveFlattenedSaars(
         );
       result.archived.push({source: original.path, archived, queued});
       onChanged?.(
-        `FLATTENED SAAR ARCHIVE: ${original.path} moved to permanent organization SAAR Archive ${archived}${atCommitSuffix({queued})}`
+        `FLATTENED SAAR ARCHIVE: ${original.path} moved to permanent organization SAAR Archive ${archived}${atCommitSuffix({queued})}`,
+        queued ? original.path : undefined
       );
       result.removedPaths.add(scanPathKey(original.path));
     } catch (error) {

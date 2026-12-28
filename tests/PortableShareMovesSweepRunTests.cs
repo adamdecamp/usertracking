@@ -9,6 +9,9 @@ using System.Linq;
 // relabel-run one of a matched user. rework-run organizes the file in the scan, which holds its move, and reworks it in
 // Apply (PortableShareMovesSweepReworkTests.cs). collision-run keeps the incoming file: the other one is archived and
 // dropped from the records, and the kept file is recorded where it is, as its new name is not free before the Commit.
+// drop-run organizes the file in the scan and then archives it as Clean Up does an older file, dropped from the records.
+// update-organize-run and update-rename-run move a file that somebody changed on the system folder before the scan: the
+// move is queued with the recorded hash, and Apply records the hash the file has now at the new name.
 // Moves whose review is still open are the held kinds (PortableShareMovesSweepHeldTests.cs).
 internal static partial class PortableStorageTests
 {
@@ -19,10 +22,14 @@ internal static partial class PortableStorageTests
         "archive-run",
         "relabel-run",
         "collision-run",
+        "drop-run",
+        "update-organize-run",
+        "update-rename-run",
     };
 
     // Each once with a scenario that shows it: a name taken after it was looked up, a changed file, another container,
-    // and a second move. rename-run, which takes the way of organize-run, is swept in full runs only.
+    // and a second move; a file changed before the scan with a plain move and with its new name taken. rename-run,
+    // which takes the way of organize-run, is swept in full runs only.
     private static readonly string[][] SweepShippedRuns =
     {
         new[] { "taken", "organize-run" },
@@ -30,15 +37,48 @@ internal static partial class PortableStorageTests
         new[] { "container", "relabel-run" },
         new[] { "plain", "collision-run" },
         new[] { "two", "rework-run" },
+        new[] { "plain", "drop-run" },
+        new[] { "plain", "update-organize-run" },
+        new[] { "taken", "update-rename-run" },
     };
 
     private static IEnumerable<string> SweepRunKinds(SweepScenario scenario)
     {
         return SweepRuns.Where(kind =>
-            (scenario.Main != "Released" || (kind != "relabel-run" && kind != "collision-run"))
-            // The dropped record has no hash to lose.
-            && (kind != "collision-run" || (!scenario.NoHash && !scenario.NeverHash))
+            (
+                scenario.Main != "Released"
+                || (kind != "relabel-run" && kind != "collision-run" && !IsSweepDrop(kind) && !IsSweepUpdate(kind))
+            )
+            // The dropped record has no hash to lose, and Apply gives the changed file's record one.
+            && ((!IsSweepDrop(kind) && !IsSweepUpdate(kind)) || (!scenario.NoHash && !scenario.NeverHash))
         );
+    }
+
+    // The page drops the archived file from the records.
+    private static bool IsSweepDrop(string kind)
+    {
+        return kind == "collision-run" || kind == "drop-run";
+    }
+
+    private static bool IsSweepUpdate(string kind)
+    {
+        return kind.StartsWith("update-", StringComparison.Ordinal);
+    }
+
+    // The Commit that stopped left the move for review and wrote the changed file's record, with its new hash, at the old
+    // name. Try Again then gives the same record another name before the local copy's starting point has that Commit's
+    // records, so opening the system asks the operator to reconcile the two, as after any other edit of a record that a
+    // stopped Commit wrote (SweepNeedsReconciling). An error in the backup does not stop a Commit.
+    private static bool SweepUpdateNeedsReconciling(string kind, List<string> stops, string stop, bool kill)
+    {
+        int written = stops.IndexOf("manifest-write-before-checksum#1"),
+            finished = stops.IndexOf("publication-local-finalize#1"),
+            index = stops.IndexOf(stop);
+        return IsSweepUpdate(kind)
+            && written >= 0
+            && index >= written
+            && index < finished
+            && (kill || stop != "commit-backup#1");
     }
 
     private static void SweepInRun(SweepRun run, SweepDocument document)
@@ -52,6 +92,13 @@ internal static partial class PortableStorageTests
         // name does not have the name taken.
         bool inRun = run.Where != "second operator";
         Dictionary<string, object> answer;
+        // Once, before the scan: the second operator finds the file changed already.
+        if (IsSweepUpdate(kind) && inRun)
+        {
+            document.Updated = TimestampedEvidenceZip("Updated.pdf", TaggedPdf("updated " + document.Name), 9);
+            File.WriteAllBytes(SharePath(fixture, source), document.Updated);
+            document.Pdf = SweepPdfHash(document.Updated, source);
+        }
         if (kind == "relabel-run")
             answer = Decode(
                 fixture.Storage.RelabelUserEvidence(
@@ -64,9 +111,9 @@ internal static partial class PortableStorageTests
                     inRun
                 )
             );
-        else if (kind == "organize-run")
+        else if (kind == "organize-run" || kind == "update-organize-run")
             answer = Decode(fixture.Storage.OrganizeEvidence(fixture.SystemId, source, "DTA Training", inRun));
-        else if (kind == "rename-run")
+        else if (kind == "rename-run" || kind == "update-rename-run")
             answer = Decode(
                 fixture.Storage.NormalizeEvidenceFilename(fixture.SystemId, source, "Renamed_" + name, inRun)
             );
@@ -74,12 +121,17 @@ internal static partial class PortableStorageTests
             answer = Decode(
                 fixture.Storage.ArchiveEvidence(
                     fixture.SystemId,
-                    source,
+                    kind != "drop-run"
+                        ? source
+                        : (string)
+                            Decode(fixture.Storage.OrganizeEvidence(fixture.SystemId, source, "DTA Training", inRun))[
+                                "organized"
+                            ],
                     "",
                     kind == "collision-run",
                     recorded,
                     inRun,
-                    kind == "collision-run"
+                    IsSweepDrop(kind)
                 )
             );
         if (!Equals(answer["queued"], true))
@@ -87,8 +139,8 @@ internal static partial class PortableStorageTests
         document.Target = (string)
             answer[
                 kind == "relabel-run" ? "path"
-                : kind == "organize-run" ? "organized"
-                : kind == "rename-run" ? "renamed"
+                : answer.ContainsKey("organized") ? "organized"
+                : answer.ContainsKey("renamed") ? "renamed"
                 : "archived"
             ];
         bool held = MoveLedgerMap(fixture.Storage, fixture.SystemId)[document.Target].ContainsKey(HeldField);
@@ -96,6 +148,13 @@ internal static partial class PortableStorageTests
             throw run.Broken("sweep", "the move is " + (held ? "" : "not ") + "held");
         if (kind == "collision-run")
             SweepKeepIncoming(run, document);
+        if (kind == "drop-run")
+        {
+            SweepUser(run.Page, document.Name)["artifacts"] = new object[0];
+            document.Recorded = false;
+        }
+        if (IsSweepUpdate(kind))
+            SweepArtifact(run.Page, document.Name)["sha256"] = SharedSha256(fixture, source);
         if (inRun)
             ClearSyncReview(fixture);
     }

@@ -899,10 +899,14 @@ internal static partial class PortableStorageTests
             Dictionary<string, object>[] answers = new[] { loose, older }
                 .Select(path => ReworkBatch(fixture, path, false))
                 .ToArray();
+            bool stayed = File.Exists(SharePath(fixture, recorded));
+            // The run that the refusal names does it at once.
+            answers = answers.Concat(new[] { ReworkBatch(fixture, recorded, true) }).ToArray();
             Assert(
                 refused
                     == "InvalidDataException: A record names this file, and its folder under Organizations is not an organization's folder. Mark it REWORK in a Full Rescan."
-                    && File.Exists(SharePath(fixture, recorded))
+                    && stayed
+                    && !File.Exists(SharePath(fixture, recorded))
                     && answers.All(answer =>
                         Equals(answer["sourceRemoved"], true)
                         && !answer.ContainsKey("queued")

@@ -91,7 +91,7 @@ test('Sync reuses what its content check learned and the directory filters cheap
     handler = readSource(new URL('../app/pdf-check-handler.ts', import.meta.url), 'utf8');
   assert.match(
     page,
-    /item=>syncDigests\.current\.find\(item\)\?\.saarFields\?\.fillable,line=>run\.audits\.push\(line\)\)/
+    /item=>syncDigests\.current\.find\(item\)\?\.saarFields\?\.fillable,run\.archived\)/
   );
   assert.match(
     storage,

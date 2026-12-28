@@ -5,6 +5,8 @@ import test from 'node:test';
 import {
   followOrganizedFile,
   heldMovesNote,
+  keptAfterCommitMessage,
+  organizingEvidenceDetail,
   queuedMoveGoneMessage,
   queuedMovesStand,
   queuedMovesStopNote,
@@ -369,6 +371,13 @@ test('a run keeps the last path of each waiting move, and every audit line until
   run.apply({path: 'e'}, {path: 'f'});
   assert.deepEqual(run.review(), {queuedMoves: ['d']});
   assert.equal(run.summary(), ' 1 file move on the system folder waits for Commit.');
+  run.archived('compressed');
+  run.archived('at once', undefined);
+  run.archived('queued', 'saar.zip');
+  run.archived('renamed before', 'D');
+  assert.deepEqual(run.review(), {queuedMoves: ['d']}, 'an archive is not one that Apply records');
+  assert.equal(run.summary(), ' 2 file moves on the system folder wait for Commit.', 'each file once');
+  assert.deepEqual(run.audits.splice(0), ['compressed', 'at once', 'queued', 'renamed before']);
   run.apply(item, {path: 'a', queued: true, cancelled: true});
   assert.deepEqual(run.review(), {}, 'a move that was taken back');
   assert.deepEqual(renamed, ['b', 'd', 'c', 'f', 'a']);
@@ -400,6 +409,19 @@ test('the automatic steps of a Sync give their queued paths to the review and lo
   assert.equal(queuedMovesStopNote, ' File moves already queued are cancelled or applied at the next Commit.');
 });
 
+test('only the launcher leaves the organize step for Commit, and the flattened SAARs it queues are counted', () => {
+  const sync = section('async function syncMapped(', 'async function sync('),
+    evidence = readSource(new URL('../app/evidence-storage.ts', import.meta.url), 'utf8');
+  assert.match(organizingEvidenceDetail(true), /a file on the system folder moves at Commit\. Corrected files/);
+  assert.equal(
+    organizingEvidenceDetail(false),
+    'Moving accepted evidence into document-type folders. Corrected files that pass every rule lose the REWORK marker.'
+  );
+  assert.match(sync, /organizingEvidenceDetail\(isPortableRoot\(h\)\),'files'/);
+  assert.match(sync, /saarFields\?\.fillable,run\.archived\)/);
+  assert.match(evidence, /\$\{atCommitSuffix\(\{queued\}\)\}`,queued\?original\.path:undefined\);/);
+});
+
 test('a Sync does not start while a Commit or a record change runs, nor a Commit while a Sync runs', () => {
   assert.match(
     page,
@@ -415,8 +437,12 @@ test('a kept incoming file whose name is free only after the Commit says who fin
   const evidence = readSource(new URL('../app/evidence-storage.ts', import.meta.url), 'utf8');
   assert.match(
     evidence,
-    /if\(archivedAtCommit&&scanPathKey\(result\.collisionPath\)===scanPathKey\(candidate\.existing\.path\)\)return\{archived,archivedAtCommit,winnerPath:candidate\.incoming\.path,winnerFilename:candidate\.incoming\.filename,followUpError:keptNameAfterCommitMessage\};/
+    /if\(archivedAtCommit&&scanPathKey\(result\.collisionPath\)===scanPathKey\(candidate\.existing\.path\)\)return\{archived,archivedAtCommit,winnerPath:candidate\.incoming\.path,winnerFilename:candidate\.incoming\.filename,followUpError:keptAfterCommitMessage\(candidate\.stage\)\};/
   );
+  assert.match(keptAfterCommitMessage('Filename Normalization'), /current name until then;.* or the Document Renamer /);
+  const folderOnly = keptAfterCommitMessage('Document-Type Organization');
+  assert.match(folderOnly, /stays in its current folder until then; the next Full Rescan after that Commit puts it/);
+  assert.doesNotMatch(folderOnly, /Document Renamer|name/);
 });
 
 test('the answer of a relabel is read although it gives one hash and not a list', () => {

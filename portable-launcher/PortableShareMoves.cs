@@ -210,7 +210,8 @@ internal sealed partial class PortableStorage
     // (RefuseChangeOfMoveInPlace), for another file at an alias it is asked for by (IsNameOfAnotherFile), and to compare
     // the file with a local one that waits under its name (RefuseMoveOfWaitingLocalZip). Returns the file's logical path
     // after the move. destination may be null only for an idempotent hit. sha256 is the expected hash H when the entry has
-    // no publishedSha256.
+    // no publishedSha256. recordsNamedSource: a move that waits already keeps what it was queued with, except that false
+    // says of an archive that the caller drops the file from the records (SetArchiveOfDroppedFile).
     private string QueueShareMove(
         string systemId,
         string source,
@@ -254,15 +255,23 @@ internal sealed partial class PortableStorage
             {
                 string key = MapField(entry, "destination"),
                     shareSource = MapField(entry, "shareSource");
-                bool sameAction = String.Equals(MapField(entry, "shareMoveAction"), action, StringComparison.Ordinal);
+                bool sameAction = String.Equals(MapField(entry, "shareMoveAction"), action, StringComparison.Ordinal),
+                    dropped = action == "archive" && !recordsNamedSource;
                 if ((sameAction && !SamePath(source, key)) || destination == null || SamePath(destination, key))
                 {
                     if (destination == null && !sameAction)
                         throw new InvalidDataException("The file move has no destination.");
+                    if (dropped && sameAction && MapFlag(entry, "shareMoveRecordsNamedSource"))
+                    {
+                        entry["shareMoveRecordsNamedSource"] = false;
+                        WriteLocalEvidenceMap(systemId, records);
+                    }
                     return key;
                 }
                 if (action == "rework")
                     SetReworkAction(entry);
+                if (dropped)
+                    SetArchiveOfDroppedFile(entry);
                 RefuseMoveOfStoppedCommit(workspace, entry);
                 RefuseChangeOfMoveInPlace(systemId, entry);
                 records.Remove(key);

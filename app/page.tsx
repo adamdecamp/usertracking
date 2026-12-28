@@ -4222,7 +4222,7 @@ export default function Home() {
           (processed, total, filename) =>
             updateProcessing('Checking SAAR Form Structure', processed, total, filename, 'SAARs'),
           item => syncDigests.current.find(item)?.saarFields?.fillable,
-          line => run.audits.push(line)
+          run.archived
         );
         throwIfSyncCancelled(controller.signal);
         const blockedPaths = new Set([
@@ -4286,7 +4286,7 @@ export default function Home() {
           'Organizing Evidence by Document Type',
           0,
           organizationMoves.length,
-          organizingEvidenceDetail,
+          organizingEvidenceDetail(isPortableRoot(h)),
           'files'
         );
         await runEvidenceMoveBatches(

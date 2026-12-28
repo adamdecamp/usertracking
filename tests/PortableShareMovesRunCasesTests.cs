@@ -6,10 +6,266 @@ using System.Text;
 
 // The moves of a Full Rescan run (PortableShareMovesRunTests.cs), the harder cases: a batch with files that are refused
 // and one that the launcher is killed in, a move that Try Again retries while a run's review is open, a stored file
-// whose local ZIP still waits, a local file at a listed path, and a file in an older layout. All names and files are
-// synthetic.
+// whose local ZIP still waits, a local file at a listed path, a file in an older layout, files that are hashed from
+// their staged copies, a file changed before the scan, and an organized file that Clean Up archives and drops from the
+// records. All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
+    // Records with no hash: an archive, a relabel and a Rework after the scan hash the staged copy, so no line says that
+    // the file was read from the system folder. Staged bytes that are no valid evidence are not used: the file itself
+    // answers, and is refused, or moved with its own hash. With working records that cannot be read, a record may name
+    // the file, so its move is held.
+    private static void RunMovesFromStagedCopies(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smrun-stage");
+        using (fixture.Storage)
+        {
+            string[] sources = new[] { "StageA", "StageB", "StageC" }
+                .Select(tag => AddSharedPdf(fixture, tag))
+                .ToArray();
+            foreach (string source in sources)
+                RecordFile(fixture, source, null);
+            string broken = AddSharedPdf(fixture, "StageD"),
+                loose = AddSharedPdf(fixture, "StageE");
+            Publish(fixture);
+            fixture.Storage.RunSyncPipeline(fixture.SystemId, "run-rules", true, null, false);
+            var answers = new List<Dictionary<string, object>>();
+            string[] touches = Touches(
+                () =>
+                {
+                    answers.Add(RunResult(RunBatch(fixture, "evidence-batch", new[] { sources[0], "archive" })[0]));
+                    answers.Add(
+                        Decode(
+                            fixture.Storage.RelabelUserEvidence(
+                                fixture.SystemId,
+                                sources[1],
+                                "GOV",
+                                "DoD Cyber Cert",
+                                ReworkPdfName("StageB2"),
+                                null,
+                                true
+                            )
+                        )
+                    );
+                    answers.Add(RunResult(RunBatch(fixture, "evidence-batch", new[] { sources[2], "rework" })[0]));
+                },
+                fixture.Shared
+            );
+            Assert(
+                answers.All(answer => Equals(answer["queued"], true) && !answer.ContainsKey("legacyHash"))
+                    && !touches.Any(touch => touch.StartsWith("hash ", StringComparison.Ordinal))
+                    && !File.Exists(MoveAuditFile(fixture)),
+                "Files hashed from their staged copies are not said to be read: "
+                    + Json.Serialize(answers)
+                    + String.Join(", ", touches)
+            );
+            foreach (string source in new[] { broken, loose })
+            {
+                var file = new FileInfo(SharePath(fixture, source));
+                DateTime time = file.LastWriteTimeUtc;
+                byte[] invalid = Encoding.UTF8.GetBytes(new string('x', (int)file.Length));
+                File.WriteAllBytes(
+                    (string)InvokePrivate(
+                        fixture.Storage,
+                        "StagedEvidencePath",
+                        fixture.Shared,
+                        source,
+                        file.Length,
+                        new DateTimeOffset(time).ToUnixTimeMilliseconds(),
+                        ".pdf"
+                    ),
+                    invalid
+                );
+                if (source != broken)
+                    continue;
+                File.WriteAllBytes(file.FullName, invalid);
+                File.SetLastWriteTimeUtc(file.FullName, time);
+            }
+            Dictionary<string, object> refused =
+                    RunBatch(fixture, "organize-batch", new[] { broken, "DTA Training" })[0],
+                read = RunResult(RunBatch(fixture, "organize-batch", new[] { loose, "DTA Training" })[0]);
+            string[] hashes = Strings(read["sha256"]);
+            Assert(
+                Equals(refused["ok"], false)
+                    && !MoveLedgerMap(fixture.Storage, fixture.SystemId)
+                        .ContainsKey(OrganizeTraining + Path.GetFileName(broken))
+                    && Equals(read["legacyHash"], true)
+                    && hashes.SequenceEqual(new[] { SharedSha256(fixture, loose) }),
+                "Staged bytes that are no evidence are not used: " + Json.Serialize(new object[] { refused, read })
+            );
+            string blind = AddSharedPdf(fixture, "StageF");
+            File.WriteAllText(
+                (string)InvokePrivate(
+                    null,
+                    "LocalWorkspaceManifestPath",
+                    fixture.Storage.LocalWorkspacePath(fixture.SystemId)
+                ),
+                "damaged"
+            );
+            string blindAt = (string)
+                RunResult(RunBatch(fixture, "organize-batch", new[] { blind, "DTA Training" })[0])["organized"];
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                map[blindAt].ContainsKey(HeldField) && !map[(string)read["organized"]].ContainsKey(HeldField),
+                "A move is held when the records cannot be read: " + Json.Serialize(map[blindAt])
+            );
+        }
+    }
+
+    // Somebody changed two committed Documents before the scan, one with its size kept. The run organizes both with their
+    // recorded hash, and Apply records the hash they have now at the new name: Commit moves them as they are now, reads
+    // give the new bytes and not the local copy's, and the next move has their hash. One more cannot be read at Commit:
+    // it is left for review, and its record goes back to its old name.
+    private static void RunMoveOfChangedFile(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smrun-new");
+        using (fixture.Storage)
+        {
+            string other = AddSharedPdf(fixture, "NewC");
+            Dictionary<string, object> last = RecordFile(fixture, other, SharedSha256(fixture, other));
+            Dictionary<string, object>[] own =
+            {
+                CommitDocument(fixture, "NewA"),
+                CommitDocument(fixture, "NewB"),
+                last,
+            };
+            fixture.Artifacts.Remove(last);
+            fixture.Artifacts.Add(last);
+            string[] sources = own.Select(artifact => (string)artifact["path"]).ToArray();
+            byte[][] changed = sources
+                .Select(
+                    (path, index) =>
+                    {
+                        byte[] bytes = File.ReadAllBytes(SharePath(fixture, path));
+                        // The second keeps its size and its PDF: only the time in the ZIP's first header differs.
+                        if (index == 1)
+                            bytes[10] ^= 1;
+                        else if (index == 2)
+                            bytes = TaggedPdf("updated by hand 2");
+                        else
+                            bytes = TimestampedEvidenceZip("Updated.pdf", TaggedPdf("updated by hand"), 9);
+                        File.WriteAllBytes(SharePath(fixture, path), bytes);
+                        return bytes;
+                    }
+                )
+                .ToArray();
+            string[] targets = RunBatch(
+                    fixture,
+                    "organize-batch",
+                    sources.Select(path => new[] { path, "DTA Training" }).ToArray()
+                )
+                .Select(outcome => (string)RunResult(outcome)["organized"])
+                .ToArray();
+            for (int index = 0; index < own.Length; index++)
+            {
+                PointArtifact(own[index], targets[index]);
+                own[index]["sha256"] = Sha256(changed[index]);
+            }
+            Dictionary<string, object> result;
+            using (Lock(fixture, sources[2]))
+                result = Publish(fixture);
+            string[] recorded = { targets[0], targets[1], sources[2] };
+            Assert(
+                MoveCount(result, "applied") == 2
+                    && MoveCount(result, "reviewed") == 1
+                    && ReadOnlyPaths(fixture).SequenceEqual(recorded)
+                    && own.Select(HashOf).SequenceEqual(changed.Select(Sha256))
+                    && recorded
+                        .Select((path, index) => new { path, index })
+                        .All(item =>
+                            File.ReadAllBytes(SharePath(fixture, item.path)).SequenceEqual(changed[item.index])
+                            && fixture
+                                .Storage.ReadRelativeFile(fixture.SystemId, item.path)
+                                .SequenceEqual(changed[item.index])
+                        )
+                    && OrganizationFiles(fixture).Length == 3,
+                "A file changed before the scan is moved as it is, or its record goes back: " + LoggedMoves(fixture)
+            );
+            Dictionary<string, object> again = RunResult(
+                RunBatch(fixture, "organize-batch", new[] { targets[0], "DoD Cyber Cert" })[0]
+            );
+            PostReview(fixture, "retry", sources[2], sources[2]);
+            PointArtifact(own[0], sources[0]);
+            PointArtifact(own[2], targets[2]);
+            Dictionary<string, object> next = Publish(fixture);
+            Assert(
+                Strings(again["sha256"]).Contains(HashOf(own[0]))
+                    && MoveCount(next, "applied") == 2
+                    && ReadOnlyPaths(fixture).SequenceEqual(new[] { sources[0], targets[1], targets[2] })
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                    && ReviewItems(fixture).Length == 0,
+                "The next move has the file's hash, and Try Again finishes the other: "
+                    + Json.Serialize(again)
+                    + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // The scan organizes three recorded files, and Clean Up archives them and drops them from the records. The first had
+    // an archive waiting already, asked for without saying so; the third is a relabel by then. Before Apply a Commit
+    // leaves all three waiting, and the one after it archives them with no record.
+    private static void RunArchiveOfDroppedFile(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smrun-drop");
+        using (fixture.Storage)
+        {
+            string[] sources = new[] { "DropA", "DropB", "DropC" }.Select(tag => AddSharedPdf(fixture, tag)).ToArray();
+            foreach (string source in sources)
+                RecordFile(fixture, source, SharedSha256(fixture, source));
+            Publish(fixture);
+            string[] waiting = RunBatch(
+                    fixture,
+                    "organize-batch",
+                    sources.Select(path => new[] { path, "DTA Training" }).ToArray()
+                )
+                .Select(outcome => (string)RunResult(outcome)["organized"])
+                .ToArray();
+            RunResult(RunBatch(fixture, "evidence-batch", new[] { waiting[0], "archive" })[0]);
+            waiting[2] = (string)
+                Decode(
+                    fixture.Storage.RelabelUserEvidence(
+                        fixture.SystemId,
+                        waiting[2],
+                        "GOV",
+                        "DTA Training",
+                        ReworkPdfName("DropC2"),
+                        null,
+                        true
+                    )
+                )["path"];
+            SaveSyncReview(fixture);
+            string[] archived = waiting
+                .Select(path =>
+                    (string)
+                        Decode(fixture.Storage.ArchiveEvidence(fixture.SystemId, path, "", false, null, true, true))[
+                            "archived"
+                        ]
+                )
+                .ToArray();
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Dictionary<string, object> open = Publish(fixture);
+            string[] untouched = OrganizationFiles(fixture);
+            fixture.Artifacts.Clear();
+            ClearSyncReview(fixture);
+            Dictionary<string, object> applied = Publish(fixture);
+            Assert(
+                archived.All(path =>
+                    map[path].ContainsKey(HeldField)
+                    && Equals(map[path]["shareMoveRecordsNamedSource"], false)
+                    && (string)map[path]["shareMoveAction"] == "archive"
+                )
+                    && MoveCount(open, "held") == 3
+                    && untouched.SequenceEqual(sources.OrderBy(path => path, StringComparer.Ordinal))
+                    && MoveCount(applied, "applied") == 3
+                    && MoveCount(applied, "reviewed") == 0
+                    && OrganizationFiles(fixture).SequenceEqual(archived.OrderBy(path => path, StringComparer.Ordinal)),
+                "Files that were organized before Clean Up are archived with no record: "
+                    + Json.Serialize(map)
+                    + LoggedMoves(fixture)
+            );
+        }
+    }
+
     // Commit stored a local ZIP and could not finish it, so the file still waits (RefuseMoveOfWaitingLocalZip). In a run
     // every move and the Rework of the stored file are refused as outside one, and the next Commit finishes.
     private static void RunMovesWhileLocalZipWaits(string parent)

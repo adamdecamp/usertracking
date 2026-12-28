@@ -358,6 +358,7 @@ internal sealed partial class PortableStorage
         Dictionary<string, string> renamed
     )
     {
+        string sharedRoot = Root(systemId);
         foreach (ShareMoveItem item in plan.Reviews)
         {
             HashSet<string> identity = ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256);
@@ -367,10 +368,16 @@ internal sealed partial class PortableStorage
                 || plan.Committed == null
                 || !NamesOwnFile(plan.Committed, item.Destination, identity)
             )
-                RetargetRecordPaths(database, item.Destination, item.Source, renamed, identity);
+                RetargetRecordPaths(
+                    database,
+                    item.Destination,
+                    item.Source,
+                    renamed,
+                    WithHashesOfChangedFile(plan, sharedRoot, records, database, item.Entry, item.Destination, identity)
+                );
             RevertLedgerEntry(records, item.Entry, item.Action, item.Reason);
             // A record at a name in between stayed there while another file's record has the new name.
-            SendReviewedRecordsBack(plan, Root(systemId), records, database, renamed, item.Entry, item.Source, true);
+            SendReviewedRecordsBack(plan, sharedRoot, records, database, renamed, item.Entry, item.Source, true);
             plan.Audit(
                 "move:" + item.Source,
                 ShareMoveReviewLine(

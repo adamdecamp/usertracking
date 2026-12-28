@@ -1,5 +1,5 @@
 import type {Artifact} from '../domain/tracker-models.ts';
-import type {PendingSync, SyncNewUser} from '../tracker-workflow-types.ts';
+import type {CollisionStage, PendingSync, SyncNewUser} from '../tracker-workflow-types.ts';
 import {CommitInProgressError, PortableStorageBusyError, SessionLeaseLostError} from '../portable-request-utils.ts';
 import {evidenceMoveBatchSize, evidenceMoveOutcomes} from './evidence-move-batch.ts';
 import {isOwnRecordAt} from './move-review.ts';
@@ -119,12 +119,22 @@ export const queuedMovesStopNote = ' File moves already queued are cancelled or 
  */
 export const syncBusyMessage = 'Wait for the current Commit or record change to finish, then start Sync.';
 
-/** Apply kept the incoming file: its name is free only once a Commit has archived the other one. */
-export const keptNameAfterCommitMessage =
-  'The other file is archived at Commit. The file you kept has its current name until then; the next Full Rescan or the Document Renamer after that Commit gives it the shared name.';
+/**
+ * Apply kept the incoming file: its place is free only once a Commit has archived the other one. In the organize step
+ * the kept file has the shared name already and only its folder differs, which the Document Renamer does not change.
+ */
+export const keptAfterCommitMessage = (stage: CollisionStage) =>
+  stage === 'Document-Type Organization'
+    ? 'The other file is archived at Commit. The file you kept stays in its current folder until then; the next Full Rescan after that Commit puts it into its document-type folder.'
+    : 'The other file is archived at Commit. The file you kept has its current name until then; the next Full Rescan or the Document Renamer after that Commit gives it the shared name.';
 
-export const organizingEvidenceDetail =
-  'Accepted evidence goes into its document-type folder; a file on the system folder moves at Commit. Corrected files that pass every rule lose the REWORK marker.';
+/** atCommit: the launcher leaves a move on the system folder for Commit; a folder mapped in the browser has none. */
+export const organizingEvidenceDetail = (atCommit: boolean) =>
+  `${
+    atCommit
+      ? 'Accepted evidence goes into its document-type folder; a file on the system folder moves at Commit.'
+      : 'Moving accepted evidence into document-type folders.'
+  } Corrected files that pass every rule lose the REWORK marker.`;
 
 type MoveResult = {
   path: string;
@@ -158,13 +168,16 @@ export function followOrganizedFile<T extends {artifacts: Artifact[]}>(users: T[
 /**
  * What a Sync's automatic steps did. `apply` gives a file its new path (`rename`) and keeps the path of a move that
  * waits for Commit, for `PendingSync.queuedMoves`. `audits` are the lines not written yet: each group of steps writes
- * them when it ends (`write`), and the Sync once more in the end, so a stop in between loses none.
+ * them when it ends (`write`), and the Sync once more in the end, so a stop in between loses none. `archived` takes the
+ * line of a flattened SAAR and, when its archive waits for Commit, the path it had. Such a file is counted once, also when
+ * it was renamed before; Apply does not record it, so it is not in `PendingSync.queuedMoves`.
  */
 export function syncRunMoves<Item extends {path: string}, Result extends MoveResult>(
   rename: (item: Item, result: Result) => void,
   append: (lines: string[], systemId: string) => Promise<void>
 ) {
   const queued = new Map<string, string>(),
+    archives = new Set<string>(),
     audits: string[] = [];
   return {
     audits,
@@ -173,15 +186,21 @@ export function syncRunMoves<Item extends {path: string}, Result extends MoveRes
       if (result.queued && !result.cancelled && !result.collisionPath) queued.set(pathKey(result.path), result.path);
       rename(item, result);
     },
+    archived: (line: string, waitingFrom?: string) => {
+      audits.push(line);
+      if (waitingFrom !== undefined) archives.add(pathKey(waitingFrom));
+    },
     write: async (systemId: string) => {
       const lines = audits.splice(0);
       if (lines.length) await append(lines, systemId);
     },
     /** `PendingSync.queuedMoves`, absent when no move waits. */
     review: () => (queued.size ? {queuedMoves: [...queued.values()]} : {}),
-    summary: () =>
-      queued.size
-        ? ` ${queued.size} file move${queued.size === 1 ? ' on the system folder waits' : 's on the system folder wait'} for Commit.`
-        : ''
+    summary: () => {
+      const waiting = new Set([...queued.keys(), ...archives]).size;
+      return waiting
+        ? ` ${waiting} file move${waiting === 1 ? ' on the system folder waits' : 's on the system folder wait'} for Commit.`
+        : '';
+    }
   };
 }

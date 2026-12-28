@@ -234,10 +234,12 @@ internal sealed partial class PortableStorage
     {
         Dictionary<string, object> committed = plan.Committed,
             review = ObjectDictionary(entry["shareMoveReview"]);
-        HashSet<string> identity = ShareMoveIdentity(entry, committed, key);
-        if (between && NamesOwnFile(database, key, identity))
+        HashSet<string> own = ShareMoveIdentity(entry, committed, key);
+        if (between && NamesOwnFile(database, key, own))
             return;
         foreach (string name in between ? NamesInBetween(entry, key, review) : ReviewedNames(review))
+        {
+            HashSet<string> identity = WithHashesOfChangedFile(plan, sharedRoot, records, database, entry, name, own);
             if (
                 !IsNameClaimed(records, database, name, identity, between ? null : MapField(review, "atUtc") ?? "")
                 && NamesOwnFile(database, name, identity)
@@ -265,6 +267,7 @@ internal sealed partial class PortableStorage
                         IsTakenName(review, name)
                     )
                 );
+        }
     }
 
     // The names a request may give a move left for review: the intended name, then the planned one it replaced.

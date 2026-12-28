@@ -4719,7 +4719,13 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
-            string waitingMove = ArchiveWaitingShareMove(systemId, relative, requestedFilename, allowReworkSource);
+            string waitingMove = ArchiveWaitingShareMove(
+                systemId,
+                relative,
+                requestedFilename,
+                allowReworkSource,
+                dropFromRecords
+            );
             if (waitingMove != null)
                 return waitingMove;
             // A file on the system folder is archived at Commit (PortableShareMovesArchive.cs).

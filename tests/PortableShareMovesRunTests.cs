@@ -21,6 +21,9 @@ internal static partial class PortableStorageTests
             RunMovesOfRun(parent);
             RunMovesOntoTakenNames(parent);
             RunMoveOfLeftoverCopy(parent);
+            RunMovesFromStagedCopies(parent);
+            RunMoveOfChangedFile(parent);
+            RunArchiveOfDroppedFile(parent);
             RunMovesWhileLocalZipWaits(parent);
             RunRetryWhileReviewIsOpen(parent);
             RunBatchWithRefusedFiles(parent);
@@ -238,14 +241,35 @@ internal static partial class PortableStorageTests
                     RunBatch(fixture, "normalize-batch", new[] { source, Path.GetFileName(free) })[0]
                 ),
                 chained = RunResult(RunBatch(fixture, "organize-batch", new[] { free, "DTA Training" })[0]);
+            Dictionary<string, object>[] onto =
+            {
+                RunResult(RunBatch(fixture, "normalize-batch", new[] { free, renamed })[0]),
+                Decode(
+                    fixture.Storage.RelabelUserEvidence(
+                        fixture.SystemId,
+                        free,
+                        "GOV",
+                        "DoD Cyber Cert",
+                        renamed,
+                        (string)own["sha256"],
+                        true
+                    )
+                ),
+            };
             Assert(
                 Equals(first["queued"], true)
                     && Equals(chained["collision"], true)
                     && (string)chained["existing"] == chainedAt
+                    && onto.All(answer =>
+                        Equals(answer["collision"], true)
+                        && !answer.ContainsKey("queued")
+                        && (string)answer["existing"] == OrganizeCyber + renamed
+                    )
                     && MoveLedgerMap(fixture.Storage, fixture.SystemId).ContainsKey(free)
                     && ShareSnapshot(fixture) == before,
                 "A move chained onto a waiting one is a collision too, and the first move stays: "
                     + Json.Serialize(chained)
+                    + Json.Serialize(onto)
             );
         }
     }

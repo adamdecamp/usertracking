@@ -542,7 +542,7 @@ internal static partial class PortableStorageTests
             // The archive of a file dropped from the records, in a request from before another operator's Commit, is
             // left for review (ReviewShareMovesAfterRebase), also when the file is in the Archive already.
             bool overtaken =
-                run.Case.Kind == "collision-run"
+                IsSweepDrop(run.Case.Kind)
                 && run.Case.Other != null
                 && lines.Any(line =>
                     line.StartsWith("COMMIT FILE MOVE REVIEW: " + document.Source + " ", StringComparison.Ordinal)
