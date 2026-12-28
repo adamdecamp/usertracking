@@ -64,6 +64,9 @@ export function LastResultsPanel({results, onOpenSync, onOpenReconciliation, onD
                 <b>Summary Only:</b> User records were saved after this review was prepared, so applying it would
                 overwrite those newer changes. Run Sync again to review current evidence; files it already organized
                 resume from the protected Sync journals.
+                {sync.review.queuedMoves?.length
+                  ? ' Its file moves still waiting are cancelled at the next Commit once you discard it.'
+                  : ''}
               </p>
               <button type="button" className="full" onClick={() => onDiscard('sync')}>
                 Discard Saved Review

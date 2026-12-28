@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 
@@ -107,5 +108,28 @@ internal sealed partial class PortableStorage
         {
             return new string[0];
         }
+    }
+
+    // The entries by the place of their local file. A move-only entry has none.
+    private Dictionary<string, Dictionary<string, object>> LocalEvidenceAliases(string systemId)
+    {
+        return ReadLocalEvidenceMap(systemId)
+            .Values.Where(item => !IsMoveOnlyEntry(item))
+            .ToDictionary(
+                item => Convert.ToString(item["localPath"], CultureInfo.InvariantCulture),
+                item => item,
+                StringComparer.OrdinalIgnoreCase
+            );
+    }
+
+    // The name that a local file is known by: that of its entry, else its place.
+    private string LocalPublicEvidencePath(string systemId, string physicalPath)
+    {
+        string relative = Relative(LocalWorkspaceRoot(systemId), physicalPath)
+            .Replace(Path.DirectorySeparatorChar, '/');
+        Dictionary<string, object> item;
+        return LocalEvidenceAliases(systemId).TryGetValue(relative, out item)
+            ? Convert.ToString(item["destination"], CultureInfo.InvariantCulture)
+            : relative;
     }
 }

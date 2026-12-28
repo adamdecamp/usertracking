@@ -169,6 +169,8 @@ export type PendingSync = {
   archiveCandidates: ArchiveCandidate[];
   zipCandidates: ZipCandidate[];
   reworkCandidates: ReworkCandidate[];
+  /** The new path of each file whose move this run left for the next Commit (absent when it left none). */
+  queuedMoves?: string[] | undefined;
   /** Files that belong to an open SAAR request; listed unticked and left in place (absent in reviews saved before it). */
   saarRequestReturns?: SyncSaarReturn[] | undefined;
   collisionCandidates: CollisionCandidate[];

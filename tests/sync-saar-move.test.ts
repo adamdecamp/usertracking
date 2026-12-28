@@ -256,7 +256,7 @@ test('saving the review after a move keeps the records fingerprint it was first 
   assert.ok(remember.length > 0);
   assert.match(
     remember,
-    /\(keepBase&&syncReviewBases\.get\(systemId\)\)\|\|recordsFingerprint\(baseSystems,baseUsers,/
+    /previous=syncReviewBases\.get\(systemId\),base=request&&review\?\(keepBase&&previous\)\|\|recordsFingerprint\(baseSystems,baseUsers,/
   );
   assert.match(remember, /if\(base\)syncReviewBases\.set\(systemId,base\);else syncReviewBases\.delete\(systemId\);/);
   assert.match(remember, /savedSyncReview\(review,await base,currentActor\(\)\)/);

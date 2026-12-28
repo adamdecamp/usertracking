@@ -680,6 +680,8 @@ export type PublishResponse = {
   deferredLocalPdfs?: number | undefined;
   reusedFiles?: number | undefined;
   archivedConflicts?: number | undefined;
+  /** File moves the Commit left waiting because the saved Sync review they belong to can still be applied. */
+  heldMoves?: number | undefined;
 };
 export const decodePublishResponse: RuntimeDecoder<PublishResponse> = value => {
   const context = 'Workspace publication',
@@ -707,7 +709,9 @@ export const decodePublishResponse: RuntimeDecoder<PublishResponse> = value => {
     compressedForPublication: optionalNumber(record, 'compressedForPublication', context),
     deferredLocalPdfs: optionalNumber(record, 'deferredLocalPdfs', context),
     reusedFiles: optionalNumber(record, 'reusedFiles', context),
-    archivedConflicts: optionalNumber(record, 'archivedConflicts', context)
+    archivedConflicts: optionalNumber(record, 'archivedConflicts', context),
+    heldMoves:
+      record.moves === undefined ? undefined : optionalNumber(objectValue(record.moves, context), 'held', context)
   };
 };
 

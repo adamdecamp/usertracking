@@ -178,11 +178,13 @@ internal sealed partial class PortableStorage
     }
 
     // Keeps this run's lines before the map write that makes their outcome final. A line with the same key is
-    // replaced, and a line for a move this run applies or an old copy it removed is dropped: that outcome did not last.
+    // replaced, and a line for a move this run applies or leaves waiting, or for an old copy it removed, is dropped: that
+    // outcome did not last.
     private void RecordShareMoveAudit(string workspaceRoot, ShareMovePlan plan)
     {
         var replaced = new HashSet<string>(
             plan.Moves.Select(item => "move:" + item.Source)
+                .Concat(plan.Left.Select(entry => "move:" + MapField(entry, "shareSource")))
                 .Concat(plan.Settled)
                 .Concat(plan.AuditLines.Select(line => line.Key)),
             StringComparer.OrdinalIgnoreCase
@@ -354,6 +356,7 @@ internal sealed partial class PortableStorage
             { "applied", plan.Moves.Count(item => item.Changed == null) },
             { "healed", plan.Moves.Count(item => item.Uploaded) },
             { "reviewed", plan.Reviews.Count },
+            { "held", plan.Held },
             { "retired", plan.Retired },
             { "retirePending", retirePending },
             { "oldCopies", plan.OldCopies + retirePending },

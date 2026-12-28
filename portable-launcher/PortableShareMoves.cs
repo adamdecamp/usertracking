@@ -35,6 +35,7 @@ internal sealed partial class PortableStorage
         "shareMoveReservedFrom",
         ShareMoveLengthField,
         ShareMoveTicksField,
+        ShareMoveHeldField,
     };
 
     private static string MapField(Dictionary<string, object> item, string key)
@@ -80,9 +81,12 @@ internal sealed partial class PortableStorage
 
     // Version 2 while any ledger field is present, so an older launcher refuses the map instead of publishing records
     // that name Q without moving the file; version 3 while a rework waits or is left for review, which a launcher from
-    // before PR 9b does not know; version 1 otherwise.
+    // before PR 9b does not know; version 4 while a move has a hold (PortableSyncRun.cs), which one from before PR 9d
+    // would cancel; version 1 otherwise.
     private static int LocalEvidenceMapVersion(Dictionary<string, Dictionary<string, object>> records)
     {
+        if (records.Values.Any(item => item.ContainsKey(ShareMoveHeldField)))
+            return 4;
         if (records.Values.Any(IsRework))
             return 3;
         return records.Values.Any(HasShareLedgerFields) ? 2 : 1;

@@ -73,18 +73,6 @@ internal sealed partial class PortableStorage
         return found == null ? item.Zip : MapField(found, "destination");
     }
 
-    // True when candidate is name with _N before its extension, in the same folder (ReserveArchiveName's free name).
-    private static bool IsGivenUpName(string name, string candidate)
-    {
-        string extension = name.EndsWith(".pdf.zip", StringComparison.OrdinalIgnoreCase) ? ".pdf.zip" : ".zip",
-            stem = name.Substring(0, name.Length - extension.Length) + "_";
-        return candidate != null
-            && candidate.Length > stem.Length + extension.Length
-            && candidate.StartsWith(stem, StringComparison.OrdinalIgnoreCase)
-            && candidate.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
-            && candidate.Substring(stem.Length, candidate.Length - stem.Length - extension.Length).All(char.IsDigit);
-    }
-
     // Commit, after the records file: copies each waiting PDF beside its ZIP, or lists it for review. The records are
     // already committed, so nothing here fails this Commit: a PDF that cannot be handled now stays for the next Commit
     // with a warning, and a line kept for it is dropped again so that Commit writes the one line. Returns the number
@@ -93,6 +81,7 @@ internal sealed partial class PortableStorage
         string sharedRoot,
         string workspaceRoot,
         Dictionary<string, Dictionary<string, object>> records,
+        ShareMovePlan plan,
         Action requireLease,
         List<string> warnings
     )
@@ -132,6 +121,7 @@ internal sealed partial class PortableStorage
                         sharedRoot,
                         workspaceRoot,
                         records,
+                        plan,
                         requireLease,
                         sidecar,
                         pdf,
@@ -152,6 +142,7 @@ internal sealed partial class PortableStorage
         string sharedRoot,
         string workspaceRoot,
         Dictionary<string, Dictionary<string, object>> records,
+        ShareMovePlan plan,
         Action requireLease,
         string sidecar,
         string pdf,
@@ -193,6 +184,9 @@ internal sealed partial class PortableStorage
         try
         {
             zip = FinalUnarchiveZip(sharedRoot, workspaceRoot, records, item);
+            // Where the ZIP will be is not decided yet: the PDF waits with its move (PortableShareMovesPlanRules.cs).
+            if (plan.Left.Any(entry => SamePath(MapField(entry, "destination"), zip)))
+                return false;
             if (!SamePath(zip, item.Zip))
             {
                 // The ZIP's final name is kept, so a later Commit finds it after the move fields are gone.

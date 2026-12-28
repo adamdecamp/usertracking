@@ -141,6 +141,8 @@ function isSavedSyncReview(saved: unknown, systemId: string, storageId: string):
     return false;
   // Optional: reviews saved before files could be left for SAAR Requests do not have it.
   if (review.saarRequestReturns !== undefined && !Array.isArray(review.saarRequestReturns)) return false;
+  if (review.queuedMoves !== undefined && !Array.isArray(review.queuedMoves)) return false;
+  if (!items(review.queuedMoves).every(path => text(path, 2000))) return false;
   if (!items(review.syncRunIds).every(id => text(id, 100))) return false;
   if (
     items(review.systems).some(item => record(item)?.id !== systemId) ||
@@ -275,6 +277,8 @@ export const syncReviewItemCount = (review: SavedSyncReviewBody) =>
 export const savedResultLabel = (review: SavedSyncReviewBody) =>
   review.fullRescan ? 'Full Rescan Review' : 'Sync Review';
 const savedTime = (value: string) => new Date(value).toLocaleString([], {dateStyle: 'short', timeStyle: 'short'});
+export const savedReviewLabel = (saved: SavedSyncReview) =>
+  `${savedResultLabel(saved.review)} from ${savedTime(saved.savedAtUtc)}`;
 
 /** One logon notice describing what can be reopened; empty when nothing is saved. */
 export function lastResultsNotice(saved: SavedLastResults, syncCurrent: boolean) {
@@ -282,7 +286,7 @@ export function lastResultsNotice(saved: SavedLastResults, syncCurrent: boolean)
   if (saved.sync) {
     const items = syncReviewItemCount(saved.sync.review);
     parts.push(
-      `${savedResultLabel(saved.sync.review)} from ${savedTime(saved.sync.savedAtUtc)} (${items} item${items === 1 ? '' : 's'})${syncCurrent ? '' : ', summary only because records changed after it was saved'}`
+      `${savedReviewLabel(saved.sync)} (${items} item${items === 1 ? '' : 's'})${syncCurrent ? '' : ', summary only because records changed after it was saved'}`
     );
   }
   if (saved.reconciliation) {

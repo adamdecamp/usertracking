@@ -70,12 +70,13 @@ internal static partial class PortableStorageTests
     // The Document that moves, and the second one when there is one.
     private static string[] SweepMovers(SweepCase item)
     {
-        bool pdf = SweepPdfReworks.Contains(item.Kind);
+        bool held = SweepHeldKinds.Contains(item.Kind),
+            pdf = SweepPdfReworks.Contains(item.Kind) || (held && item.Kind != "held-with-receipt");
         string main =
             !pdf ? item.Scenario.Main
             : item.Scenario.Main == "Released" ? "Loose"
             : "Filed";
-        return item.Scenario.Second ? new[] { main, pdf ? "Spare" : "Beta" } : new[] { main };
+        return item.Scenario.Second ? new[] { main, pdf && !held ? "Spare" : "Beta" } : new[] { main };
     }
 
     private static bool IsSweepPdf(string path)

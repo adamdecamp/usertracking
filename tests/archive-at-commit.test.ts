@@ -83,11 +83,11 @@ test('every archive caller sends the recorded hash it has', () => {
 test('a Full Rescan run is open for its scan and for its Clean Up and Apply, and closed afterwards', () => {
   assert.match(
     page,
-    /try\{setFullRescanRun\(forceFull\);finishLauncherOperation=await startLauncherProtectedOperation\(\);const prior=/
+    /try\{setFullRescanRun\(forceFull\);finishLauncherOperation=await startLauncherProtectedOperation\(\);const uncleared=/
   );
   assert.match(
     page,
-    /try\{setFullRescanRun\(pendingSync\.fullRescan\);finishLauncherOperation=await startLauncherProtectedOperation\(\);const matchedResult=/
+    /try\{setFullRescanRun\(pendingSync\.fullRescan\);finishLauncherOperation=await startLauncherProtectedOperation\(\);\/\/[^\n]*\nconst recorded=/
   );
   assert.equal((page.match(/syncInProgress\.current=false;setFullRescanRun\(false\);/g) ?? []).length, 2);
 });

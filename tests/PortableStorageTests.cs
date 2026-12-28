@@ -8566,7 +8566,9 @@ internal static partial class PortableStorageTests
         );
         Assert(
             PortableStorage.ValidApplicationVersion(PortableStorage.CurrentApplicationVersion)
-                && PortableStorage.CompareApplicationVersions("1.3.17", "1.3.16") > 0,
+                && PortableStorage.CompareApplicationVersions("1.3.17", "1.3.16") > 0
+                && PortableStorage.CompareApplicationVersions("1.9.10", "1.9.9") > 0
+                && PortableStorage.CompareApplicationVersions("1.9.9", "1.9.10") < 0,
             "The launcher must enforce a deterministic semantic client-version policy before allowing an older editor to overwrite a newer database."
         );
         string root = Path.GetFullPath(args[0]);
@@ -8595,6 +8597,13 @@ internal static partial class PortableStorageTests
             && RunShareMoveSweep(Path.GetDirectoryName(root), args[1])
         )
             return 0;
+        if (Environment.GetEnvironmentVariable("RAPTOR_TMP_HOLD") != null)
+        {
+            var tmpTimer = System.Diagnostics.Stopwatch.StartNew();
+            RunSyncRun(Path.GetDirectoryName(root));
+            Console.WriteLine("HOLD GROUP OK " + tmpTimer.ElapsedMilliseconds);
+            return 0;
+        }
         string cleanInstallCache = Path.Combine(root, "clean-install-cache", "mappings.json"),
             cleanInstallShare = Path.Combine(root, "clean-install-share");
         Directory.CreateDirectory(cleanInstallShare);
@@ -8680,6 +8689,7 @@ internal static partial class PortableStorageTests
         RunShareMoveOrganize(Path.GetDirectoryName(root));
         RunShareMoveOrganizeCases(Path.GetDirectoryName(root));
         RunShareMoveListing(Path.GetDirectoryName(root));
+        RunSyncRun(Path.GetDirectoryName(root));
         RunUnarchiveLocal(Path.GetDirectoryName(root));
         RunUnarchiveCases(Path.GetDirectoryName(root));
         RunReworkLocal(Path.GetDirectoryName(root));

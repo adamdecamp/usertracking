@@ -278,11 +278,12 @@ internal sealed partial class PortableStorage
         );
     }
 
-    // Rework drops the file from the records on purpose, so from here on its move needs none.
+    // Rework drops the file from the records on purpose, so from here on its move needs none, and no review holds it.
     private static void SetReworkAction(Dictionary<string, object> entry)
     {
         SetShareMoveAction(entry, "rework", null);
         entry["shareMoveRecordsNamedSource"] = false;
+        entry.Remove(ShareMoveHeldField);
     }
 
     // A waiting move that keeps its new name becomes a rework.

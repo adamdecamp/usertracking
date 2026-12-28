@@ -46,7 +46,8 @@ internal sealed partial class PortableStorage
     }
 
     // Clean Up, Unarchive, and Session Commit archive several files the same way. Each item
-    // names one of four allowed actions and gets exactly the single-file operation's result.
+    // names one of the allowed actions and gets exactly the single-file operation's result.
+    // confirm-move changes nothing: Apply asks whether a file or a waiting move is behind a path (ConfirmMove).
     public string EvidenceActionBatch(string systemId, byte[] body, Func<bool> leaseStillHeld)
     {
         return RunEvidenceMoveBatch(
@@ -83,6 +84,8 @@ internal sealed partial class PortableStorage
                     return CompressEvidence(systemId, path);
                 if (action == "unarchive")
                     return UnarchiveEvidence(systemId, path, BatchFlag(item, "fullRescanRun"));
+                if (action == "confirm-move")
+                    return ConfirmMove(systemId, path);
                 throw new InvalidDataException("The evidence batch action is not supported.");
             }
         );

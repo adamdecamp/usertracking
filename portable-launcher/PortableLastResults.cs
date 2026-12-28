@@ -58,7 +58,10 @@ internal sealed partial class PortableStorage
                 }
                 catch
                 {
-                    TryDelete(path);
+                    if (kind == "sync")
+                        TryEndSyncRun(systemId);
+                    else
+                        TryDelete(path);
                 }
             }
         }
@@ -94,10 +97,14 @@ internal sealed partial class PortableStorage
         return "{\"saved\":true}";
     }
 
+    // Clearing the Sync review ends its run and the holds on its file moves, and fails when it cannot be removed.
     public string ClearLastResult(string systemId, string kind)
     {
         lock (RootLock(systemId))
-            TryDelete(LastResultPath(LocalWorkspaceRoot(systemId), kind ?? ""));
+            if (kind == "sync")
+                EndSyncRun(systemId);
+            else
+                TryDelete(LastResultPath(LocalWorkspaceRoot(systemId), kind ?? ""));
         return "{\"cleared\":true}";
     }
 

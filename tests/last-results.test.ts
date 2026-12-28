@@ -202,7 +202,7 @@ test('the page saves, restores, and clears last results at each Sync and Reconci
   const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8');
   assert.match(
     page,
-    /setPendingSync\(review\);rememberSyncReview\(sourceSystem\.id,review,baseSystems,baseUsers\);/,
+    /setPendingSync\(review\);const saving=rememberSyncReview\(sourceSystem\.id,review,baseSystems,baseUsers\),/,
     'a new review is saved with the records it was built from'
   );
   assert.match(
@@ -212,12 +212,12 @@ test('the page saves, restores, and clears last results at each Sync and Reconci
   );
   assert.match(
     page,
-    /setPendingSync\(null\);rememberSyncReview\(systemId,null\);/,
-    'starting another Sync clears the saved review'
+    /const uncleared=await rememberSyncReview\(systemId,null\);if\(uncleared\)throw /,
+    'starting another Sync clears the saved review first'
   );
   assert.match(
     page,
-    /setPendingSync\(null\);rememberSyncReview\(pendingSync\.systemId,null\);/,
+    /saveGenerations\.current\(pendingSync\.systemId\)\)\)\{dropSyncReview\(pendingSync\.systemId\);/,
     'a stale review is cleared'
   );
   assert.match(

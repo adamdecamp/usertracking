@@ -156,6 +156,7 @@ tests/next-steps-a11y.test.ts
 tests/pending-evidence-moves.test.ts
 tests/commit-preparation.test.ts
 tests/last-results.test.ts
+tests/sync-run-moves.test.ts
 tests/sync-unchanged-save.test.ts
 tests/guide-return-link.test.ts
 tests/individual-email-cc.test.ts
