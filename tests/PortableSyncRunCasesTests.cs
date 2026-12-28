@@ -593,9 +593,19 @@ internal static partial class PortableStorageTests
             Queue(fixture, given, target, "rename", null);
             HoldMove(fixture, target);
             SaveSyncReview(fixture);
-            foreach (string stage in new[] { null, "publication-manifest-committed", "move-names-kept", "reopened" })
+            foreach (
+                string stage in new[]
+                {
+                    null,
+                    "file at the old name open elsewhere",
+                    "publication-manifest-committed",
+                    "move-names-kept",
+                    "reopened",
+                }
+            )
             {
-                if (stage != null)
+                bool locked = stage == "file at the old name open elsewhere";
+                if (stage != null && !locked)
                     Assert(
                         StopAfterRecords(fixture, stage == "reopened" ? "move-names-kept" : stage) != null,
                         "The Commit stops: " + stage
@@ -605,7 +615,13 @@ internal static partial class PortableStorageTests
                     ReopenOlderCommit(fixture);
                     artifact = fixture.Artifacts.Single();
                 }
-                Publish(fixture);
+                // The place cannot be worked out while that file cannot be read, and the next Commit still finds it.
+                using (
+                    locked
+                        ? File.Open(SharePath(fixture, archived), FileMode.Open, FileAccess.Read, FileShare.None)
+                        : null
+                )
+                    Publish(fixture);
                 Assert(
                     WaitsHeld(fixture, given, target)
                         && LocalUnarchiveFiles(fixture, false).Length == local

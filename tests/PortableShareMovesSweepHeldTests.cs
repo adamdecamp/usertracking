@@ -63,13 +63,20 @@ internal static partial class PortableStorageTests
     // A Commit added the hash that no record of the Document gave, and its records are the local copy's starting point.
     // Then the second operator moves the file, and the request from before, with no hash, is sent again. Both changed the
     // record since that starting point, so opening the system asks the operator to reconcile the two, as it does for a
-    // record that lost its hash with no move waiting (SweepNeedsReconciling).
-    private static bool SweepHeldNeedsReconciling(SweepScenario scenario, string kind, string stop, string other)
+    // record that lost its hash with no move waiting (SweepNeedsReconciling). An error in the backup does not stop a
+    // Commit, so that Commit completed too.
+    private static bool SweepHeldNeedsReconciling(
+        SweepScenario scenario,
+        string kind,
+        string stop,
+        bool kill,
+        string other
+    )
     {
         return SweepHeldKinds.Contains(kind)
             && scenario.NeverHash
             && other == "same"
-            && (stop == "completed" || stop == "publication-local-finalize#1");
+            && (stop == "completed" || stop == "publication-local-finalize#1" || (stop == "commit-backup#1" && !kill));
     }
 
     // Queues the move and leaves the record where it is. The second operator, who has no such review, queues the same
