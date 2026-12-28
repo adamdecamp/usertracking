@@ -606,7 +606,7 @@ internal static partial class PortableStorageTests
     // which the next Commit finds the waiting ZIP's place. Refused before anything is extracted, and done after a Commit.
     private static void RunReworkWhileLocalFileWaits(string parent, string state)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "oc-rework" + state);
+        MoveFixture fixture = NewMoveFixture(parent, "oc-rw" + state.Length);
         using (fixture.Storage)
         {
             CommitDocument(fixture, "Aa");
