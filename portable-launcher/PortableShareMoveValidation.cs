@@ -91,8 +91,6 @@ internal sealed partial class PortableStorage
         int fields = item.Count;
         ValidateShareMoveStamp(item, source != null);
         ValidateShareMoveHold(item, source != null);
-        if (item.Count != fields)
-            HeldEvidenceMap.LeaveUnheld(); // A batch does not hold a map with an entry changed like this.
         if (source != null)
         {
             if (
@@ -176,5 +174,9 @@ internal sealed partial class PortableStorage
             )
         )
             throw InvalidShareMove("move-only entry");
+        // The checks above took a field out (ValidateShareMoveStamp, ValidateShareMoveHold): a batch does not hold
+        // a map with an entry changed like this.
+        if (item.Count != fields)
+            HeldEvidenceMap.LeaveUnheld();
     }
 }

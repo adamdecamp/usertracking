@@ -1027,6 +1027,47 @@ internal static partial class PortableStorageTests
                 failure != null && reads == 2 && File.ReadAllBytes(EvidenceMapPath(storage, id)).SequenceEqual(file),
                 "A write that fails before it changes the file has already dropped the held copy: " + failure + reads
             );
+            // A hold is of one map file. A second system of the same storage object has a map of the same length and
+            // write time with one hash that differs: its read is from its own file, and so is the first system's next.
+            string otherId = "held-map-copy-other",
+                otherShare = Path.Combine(parent, otherId + "-share"),
+                otherHash = new string('b', 64);
+            Directory.CreateDirectory(otherShare);
+            Assert(
+                storage.MapForFullSession(otherId, otherShare, otherId + "-session"),
+                "The second system is mapped."
+            );
+            storage.PublishWorkspace(otherId, ChangedEvidenceRequest());
+            map = MoveLedgerMap(storage, id);
+            map[sources[2]]["sha256"] = otherHash;
+            InvokePrivate(storage, "WriteLocalEvidenceMap", otherId, map);
+            var mapFile = new FileInfo(EvidenceMapPath(storage, id));
+            var otherFile = new FileInfo(EvidenceMapPath(storage, otherId));
+            File.SetLastWriteTimeUtc(otherFile.FullName, mapFile.LastWriteTimeUtc);
+            otherFile.Refresh();
+            reads = MapFileReads(() =>
+            {
+                using (HoldMap(storage))
+                {
+                    first = MoveLedgerMap(storage, id);
+                    second = MoveLedgerMap(storage, otherId);
+                    third = MoveLedgerMap(storage, id);
+                }
+            });
+            Assert(
+                reads == 3
+                    && mapFile.Length == otherFile.Length
+                    && mapFile.LastWriteTimeUtc == otherFile.LastWriteTimeUtc
+                    && (string)second[sources[2]]["sha256"] == otherHash
+                    && Json.Serialize(first) == fromFile
+                    && Json.Serialize(third) == fromFile,
+                "Another system's map is never answered from a hold: "
+                    + reads
+                    + " "
+                    + (mapFile.Length - otherFile.Length)
+                    + " "
+                    + second[sources[2]]["sha256"]
+            );
         }
     }
 }
