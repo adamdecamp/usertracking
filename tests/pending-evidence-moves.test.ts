@@ -425,6 +425,96 @@ test('released files and deleted users are archived at commit, and a blocked del
   assert.match(elementAt(blocked.audit, 0), /kept for the next commit: x\.pdf\.zip: access denied/);
 });
 
+// A Full Rescan with the launcher runs the queue before its scan (local-first PR 9f). No Commit Session ran, so the
+// change record and the audit lines name the Full Rescan, and a request that stays is kept in the queue: the next
+// Commit or Full Rescan runs it. A Commit keeps its own wording.
+test('the queue run by a Full Rescan names the Full Rescan in its lines and change records, a Commit names the Commit', async () => {
+  const people = () => [
+      user(
+        'u1',
+        'Doe',
+        [
+          file('Doe', 'DoD Cyber Cert', 'DoD_Cyber_Cert'),
+          {...file('Doe', 'User Agreement', 'User_Agreement'), filename: 'BUSY.pdf.zip'}
+        ],
+        {disabled: true}
+      ),
+      user('u2', 'Roe', [], {})
+    ],
+    queue = () => {
+      const [doe, roe] = people();
+      if (!doe || !roe) throw new Error('two users');
+      return {
+        users: [doe, roe],
+        system: system([
+          move('archive-user', doe),
+          move('restore-saar', roe),
+          move('archive-file', doe, {
+            file: {kind: 'SAAR', filename: 'BUSY.pdf.zip', path: 'Organizations/GOV/GOV SAAR/BUSY.pdf.zip'}
+          })
+        ])
+      };
+    },
+    texts = async (fullRescan: boolean) => {
+      const {users, system: queued} = queue(),
+        result = fullRescan
+          ? await runPendingEvidenceMoves(queued, users, operations().ops, true)
+          : await runPendingEvidenceMoves(queued, users, operations().ops);
+      return {
+        retained: result.retained,
+        audit: result.audit,
+        changes: result.users.map(item => item.changes?.at(-1)?.description)
+      };
+    };
+  const archived = 'Organizations/GOV/GOV Archive/2026-11-25/Doe_Test_(GOV)_DoD_Cyber_Cert_01OCT2026.pdf.zip',
+    busy = 'BUSY.pdf.zip: The shared folder is busy.';
+  assert.deepEqual(await texts(true), {
+    retained: 2,
+    audit: [
+      'FULL RESCAN QUEUED FILE MOVES: Roe, Test; restored the disabled SAAR to Organizations/GOV/GOV SAAR/restored.pdf.zip',
+      `FULL RESCAN QUEUED FILE MOVES: Doe, Test; archived 1 disabled-user file (${archived}); 1 kept in the queue: ${busy}`,
+      `FULL RESCAN QUEUED FILE MOVES: Organizations/GOV/GOV SAAR/BUSY.pdf.zip kept in the queue: ${busy}`
+    ],
+    changes: [
+      'Full Rescan archived 1 file queued when the user was disabled; 1 kept in the queue.',
+      'Full Rescan restored the disabled SAAR to the active SAAR folder as Roe_Test_(GOV)_GEN_SAAR_01OCT2026.pdf.zip.'
+    ]
+  });
+  assert.deepEqual(await texts(false), {
+    retained: 2,
+    audit: [
+      'SESSION COMMIT FILE MOVES: Roe, Test; restored the disabled SAAR to Organizations/GOV/GOV SAAR/restored.pdf.zip',
+      `SESSION COMMIT FILE MOVES: Doe, Test; archived 1 disabled-user file (${archived}); 1 kept for the next commit: ${busy}`,
+      `SESSION COMMIT FILE MOVES: Organizations/GOV/GOV SAAR/BUSY.pdf.zip kept for the next commit: ${busy}`
+    ],
+    changes: [
+      'Commit Session archived 1 file queued when the user was disabled; 1 kept for the next commit.',
+      'Commit Session restored the disabled SAAR to the active SAAR folder as Roe_Test_(GOV)_GEN_SAAR_01OCT2026.pdf.zip.'
+    ]
+  });
+  // A request that fails outright is kept the same way.
+  const failed = await runPendingEvidenceMoves(
+    system([move('relabel-user', elementAt(people(), 0))]),
+    people(),
+    operations({
+      relabel: async () => {
+        throw new Error('The shared folder is busy.');
+      }
+    }).ops,
+    true
+  );
+  assert.deepEqual(failed.audit, [
+    'FULL RESCAN QUEUED FILE MOVES: request kept in the queue; Doe, Test: The shared folder is busy.'
+  ]);
+  // The page says which of the two runs the queue, and the drain passes it on.
+  const page = read('app/page.tsx');
+  assert.match(
+    page,
+    /audit:async lines=>warnAuditFailure\(await appendAudits\(lines,systemId\)\),fullRescan\}\);async function publishSystemWorkspace\(/
+  );
+  assert.match(page, /onSaved\?:\(\)=>void,fullRescan=false\)=>drainQueuedEvidenceMoves\(\{/);
+});
+
 test('record changes queue their file moves, and every publish runs them before publishing', () => {
   const page = read('app/page.tsx'),
     preparation = read('app/application/commit-preparation.ts'),
@@ -450,7 +540,7 @@ test('record changes queue their file moves, and every publish runs them before 
   );
   assert.match(
     preparation,
-    /const result=await runPendingEvidenceMoves\(system,input\.users,input\.operations\(\)\),systems=[^;]*;await input\.save\(systems,result\.users\);if\(result\.audit\.length\)await input\.audit\(result\.audit\);return\{systems,users:result\.users,warnings:result\.warnings\}/,
+    /const result=await runPendingEvidenceMoves\(system,input\.users,input\.operations\(\),input\.fullRescan\),systems=[^;]*;await input\.save\(systems,result\.users\);if\(result\.audit\.length\)await input\.audit\(result\.audit\);return\{systems,users:result\.users,warnings:result\.warnings\}/,
     'the drain saves the moved references, then audits, then returns the saved records'
   );
   assert.match(

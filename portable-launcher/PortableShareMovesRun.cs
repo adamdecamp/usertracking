@@ -13,6 +13,8 @@ using System.Linq;
 //   file as it is now (StagedCopy), so it is not read from the system folder again;
 // - the move of a file that the records name is held while the run's review is open (RunHold, PortableSyncRun.cs).
 // Try Again, Rework and a move chained onto a waiting one set no hold; a chained move keeps the one it has.
+// - an organize or a rename is refused for a file that the records name while a move of it waits that this run does not
+//   hold (RefuseRunMoveOfEarlierMove).
 //
 // A file that the ledger cannot hold is still moved at once in a run, as before: one outside Organizations/ (an older
 // layout), or one in a folder there whose name is not an organization's (MovesAtOnceInRun). Such a move never gets a
@@ -23,10 +25,43 @@ using System.Linq;
 // (SettleMovesBeforeFullRescan, PortableSyncRun.cs).
 internal sealed partial class PortableStorage
 {
+    private const string EarlierMoveRefusal =
+        "An earlier move of this file still waits for Commit. Commit first, then run Sync again.";
+
     // The hold for the move of a file that the records name (recorded), else null.
     private string RunHold(string systemId, bool fullRescanRun, bool recorded)
     {
         return fullRescanRun && recorded ? SyncRunToken(systemId) : null;
+    }
+
+    // Before a run chains an organize or a rename onto a waiting move (entry), or cancels that move. A move that waits
+    // from before the run and that the records follow (the settle step leaves it, PortableSyncRun.cs) has no hold of
+    // this run, and a chained move sets none. A Commit with the run's review open would do the chained move and point
+    // the records at its new name before that review is applied or dropped. So the run leaves the file where the
+    // earlier move puts it, and says so for that file. Not refused: a move that this run holds, and one of a file that
+    // no record names, which Commit does whatever the review says. Records that cannot be read may name the file.
+    private void RefuseRunMoveOfEarlierMove(string systemId, Dictionary<string, object> entry, bool fullRescanRun)
+    {
+        if (!fullRescanRun || !HasPendingShareMove(entry))
+            return;
+        string workspace = LocalWorkspaceRoot(systemId),
+            held = MapField(entry, ShareMoveHeldField);
+        if (held != null && SamePath(held, ReadSyncRunToken(SyncRunPath(workspace))))
+            return;
+        bool recorded;
+        try
+        {
+            HashSet<string> named = RecordPaths(ReadLocalWorkspaceDatabase(workspace));
+            recorded = new[] { MapField(entry, "destination"), MapField(entry, "shareSource") }
+                .Concat(Aliases(entry))
+                .Any(named.Contains);
+        }
+        catch (Exception)
+        {
+            recorded = true;
+        }
+        if (recorded)
+            throw new InvalidDataException(EarlierMoveRefusal);
     }
 
     // Commit keeps its receipts by organization, so it could not apply the move of such a file.

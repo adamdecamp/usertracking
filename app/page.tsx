@@ -2290,7 +2290,8 @@ export default function Home() {
     nextSystems: SystemRecord[],
     nextUsers: UserRecord[],
     onProgress?: (done: number, total: number, label: string) => void,
-    onSaved?: () => void
+    onSaved?: () => void,
+    fullRescan = false
   ) =>
     drainQueuedEvidenceMoves({
       systemId,
@@ -2303,7 +2304,8 @@ export default function Home() {
         setSystems(saved);
         setUsers(savedUsers);
       },
-      audit: async lines => warnAuditFailure(await appendAudits(lines, systemId))
+      audit: async lines => warnAuditFailure(await appendAudits(lines, systemId)),
+      fullRescan
     });
   async function publishSystemWorkspace(
     h: StorageRoot,
@@ -3550,7 +3552,8 @@ export default function Home() {
           baseSystems,
           baseUsers,
           (done, total, label) => updateProcessing(queuedMovesPhase, done, total, label, 'requests'),
-          () => (ended = syncEndedEarly(true))
+          () => (ended = syncEndedEarly(true)),
+          true
         ));
         const kept = queuedMovesKeptWarning(baseSystems, systemId);
         if (kept) notify(kept, 'warning');

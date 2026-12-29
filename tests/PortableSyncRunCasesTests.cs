@@ -31,6 +31,9 @@ internal static partial class PortableStorageTests
         RunSettleLeavesFollowedMoves(parent);
         RunSettleUnreadableRecords(parent);
         RunSettleLeavesMoveOfStoppedCommit(parent);
+        RunSettleLeavesMoveNamedAtBothNames(parent);
+        RunSettleOneOrganization(parent);
+        RunSettleRunLeavesEarlierMove(parent);
     }
 
     // Parity row "held-stop-rerun": a Commit with the review open stops, the review ends, and the same request runs again,
@@ -868,6 +871,16 @@ internal static partial class PortableStorageTests
                     && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 2,
                 "An archive of a run and a rename outside one wait."
             );
+            // A daily Sync ends the run and cancels nothing: the settle step is of a Full Rescan only.
+            string entries = Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId));
+            fixture.Storage.RunSyncPipeline(fixture.SystemId, "settle-rules", false, null, false);
+            Assert(
+                Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == entries
+                    && KeptMoveLines(fixture).Length == 0
+                    && !File.Exists(SyncRunFile(fixture))
+                    && ShareSnapshot(fixture) == before,
+                "A daily Sync cancels no waiting move: " + String.Join(" | ", KeptMoveLines(fixture))
+            );
             StartFullRescan(fixture);
             string[] kept = KeptMoveLines(fixture),
                 listed = FullRescanListing(fixture);
@@ -925,7 +938,7 @@ internal static partial class PortableStorageTests
             string entries = Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId)),
                 before = ShareSnapshot(fixture);
             string[] touches = Touches(
-                () => InvokePrivate(fixture.Storage, "SettleMovesBeforeFullRescan", fixture.SystemId),
+                () => InvokePrivate(fixture.Storage, "SettleMovesBeforeFullRescan", fixture.SystemId, ""),
                 fixture.Shared
             );
             Assert(
@@ -1063,6 +1076,186 @@ internal static partial class PortableStorageTests
                 "A move that a stopped Commit did is not cancelled before a Full Rescan: "
                     + stopped
                     + String.Join(" | ", KeptMoveLines(fixture))
+            );
+        }
+    }
+
+    // Records that name the file at both names of its waiting move: the settle step leaves the move as it is, and
+    // Commit leaves it for review.
+    private static void RunSettleLeavesMoveNamedAtBothNames(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "settle-both");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitDocument(fixture, "SettleBoth");
+            string source = (string)artifact["path"],
+                target = Queue(fixture, source, OrganizeTraining + Path.GetFileName(source), "organize", null);
+            RecordFile(fixture, target, (string)artifact["sha256"]);
+            SaveRecords(fixture);
+            string entries = Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId));
+            StartFullRescan(fixture);
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                Json.Serialize(map) == entries
+                    && (string)map[target]["shareSource"] == source
+                    && KeptMoveLines(fixture).Length == 0,
+                "A move whose file the records name at both names is not cancelled before a Full Rescan: "
+                    + String.Join(" | ", KeptMoveLines(fixture))
+            );
+        }
+    }
+
+    private static string StartFullRescanOf(MoveFixture fixture, string organization)
+    {
+        ClearSyncReview(fixture);
+        return RefusalMessage(() =>
+            fixture.Storage.RestoreActiveEvidence(
+                fixture.SystemId,
+                Encoding.UTF8.GetBytes(
+                    Json.Serialize(
+                        new Dictionary<string, object> { { "items", new object[0] }, { "organization", organization } }
+                    )
+                )
+            )
+        );
+    }
+
+    // A Full Rescan of one organization lists only that organization's folder, so it cancels only the leftover moves
+    // from or to that folder: it could not ask again for a move anywhere else. The others wait as before. An
+    // organization name that is not valid stops the Full Rescan with nothing cancelled.
+    private static void RunSettleOneOrganization(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "settle-scope");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> inside = CommitDocument(fixture, "SettleInside"),
+                leaving = CommitDocument(fixture, "SettleLeaving");
+            string[] sources = { (string)inside["path"], (string)leaving["path"] };
+            string insideAt = QueueHeldOrganize(fixture, sources[0], null),
+                leavingAt = Queue(
+                    fixture,
+                    sources[1],
+                    "Organizations/OTH/OTH DoD Cyber Cert/" + Path.GetFileName(sources[1]).Replace("(GOV)", "(OTH)"),
+                    "relabel",
+                    null
+                ),
+                entries = Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId)),
+                before = ShareSnapshot(fixture);
+            string invalid = StartFullRescanOf(fixture, "GOV/GOV Archive"),
+                elsewhere = StartFullRescanOf(fixture, "ELSE");
+            Assert(
+                invalid != null
+                    && elsewhere == null
+                    && Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == entries
+                    && KeptMoveLines(fixture).Length == 0,
+                "A Full Rescan of another organization cancels no move: " + invalid + " | " + elsewhere
+            );
+            ClearSyncReview(fixture);
+            Directory.CreateDirectory(SharePath(fixture, "Organizations/OTH"));
+            string scoped = RefusalMessage(() =>
+                fixture.Storage.RunSyncPipeline(fixture.SystemId, "settle-rules", true, "OTH", false)
+            );
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                LedgerCount(map) == 1
+                    && (string)map[insideAt]["shareSource"] == sources[0]
+                    && !map.ContainsKey(leavingAt)
+                    && KeptMoveLines(fixture).SequenceEqual(new[] { SettledLine + sources[1] }),
+                "The Sync pipeline of one organization cancels the leftover move to its folder and no other: "
+                    + scoped
+                    + " "
+                    + String.Join(" | ", KeptMoveLines(fixture))
+            );
+            string own = StartFullRescanOf(fixture, "GOV");
+            Assert(
+                own == null
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                    && KeptMoveLines(fixture)
+                        .SequenceEqual(
+                            sources.Select(source => SettledLine + source).OrderBy(line => line, StringComparer.Ordinal)
+                        )
+                    && ShareSnapshot(fixture) == before,
+                "A Full Rescan of the organization cancels the leftover move in its folder: "
+                    + String.Join(" | ", KeptMoveLines(fixture))
+            );
+        }
+    }
+
+    // A move that waits from before the run, with the records at its new name (a rename outside a run that was saved,
+    // as the queue of record changes leaves one): the settle step leaves it and the run lists the file at the new name.
+    // The run's organize or rename of that file, and a rename back to the old name, are refused for that file and the
+    // move stays as it was, so a Commit with the run's review open does the earlier move and no more. The earlier move
+    // of a file that no record names is chained, and so is the run's own held move.
+    private static void RunSettleRunLeavesEarlierMove(string parent)
+    {
+        const string refusal =
+            "An earlier move of this file still waits for Commit. Commit first, then run Sync again.";
+        MoveFixture fixture = NewMoveFixture(parent, "settle-chain");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> edited = CommitDocument(fixture, "SettleChain"),
+                own = CommitDocument(fixture, "SettleOwn");
+            string loose = AddSharedPdf(fixture, "SettleChainLoose"),
+                source = (string)edited["path"],
+                ownSource = (string)own["path"],
+                renamed = (string)Rename(fixture, source, OrganizeName("SettleChainNew"))["renamed"],
+                looseAt = (string)Organize(fixture, loose, "DTA Training")["organized"];
+            PointArtifact(edited, renamed);
+            SaveRecords(fixture);
+            StartFullRescan(fixture);
+            string[] listed = FullRescanListing(fixture);
+            string entries = Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId));
+            string[] refused = new[]
+            {
+                RunBatch(fixture, "organize-batch", new[] { renamed, "DTA Training" }),
+                RunBatch(fixture, "normalize-batch", new[] { renamed, OrganizeName("SettleChainOther") }),
+                RunBatch(fixture, "normalize-batch", new[] { renamed, Path.GetFileName(source) }),
+            }
+                .Select(outcomes =>
+                    Equals(outcomes[0]["ok"], false) ? (string)outcomes[0]["error"] : Json.Serialize(outcomes[0])
+                )
+                .ToArray();
+            Assert(
+                listed.SequenceEqual(
+                    new[] { looseAt, renamed, ownSource }.OrderBy(path => path, StringComparer.Ordinal)
+                )
+                    && refused.All(error => error == refusal)
+                    && Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == entries,
+                "A run does not change the move of a recorded file that waits from before it: "
+                    + String.Join(" | ", refused)
+                    + " "
+                    + String.Join(", ", listed)
+            );
+            string looseNew = RunMove(fixture, "normalize-batch", looseAt, ReworkPdfName("SettleChainLooseNew")),
+                ownAt = RunMove(fixture, "organize-batch", ownSource, "DTA Training"),
+                ownNew = RunMove(fixture, "normalize-batch", ownAt, OrganizeName("SettleOwnNew"));
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                LedgerCount(map) == 3
+                    && (string)map[looseNew]["shareSource"] == loose
+                    && (string)map[ownNew]["shareSource"] == ownSource
+                    && HeldBy(fixture, ownNew) != null
+                    && HeldBy(fixture, renamed) == null,
+                "The run chains the earlier move of an unrecorded file and its own held move: "
+                    + String.Join(", ", map.Keys)
+            );
+            SaveSyncReview(fixture);
+            Dictionary<string, object> open = Publish(fixture);
+            Assert(
+                MoveCount(open, "held") == 1
+                    && MoveCount(open, "applied") == 2
+                    && MoveLines(open) == ""
+                    && ReadOnlyPaths(fixture)
+                        .SequenceEqual(new[] { renamed, ownSource }.OrderBy(path => path, StringComparer.Ordinal))
+                    && OrganizationFiles(fixture)
+                        .SequenceEqual(
+                            new[] { looseNew, renamed, ownSource }.OrderBy(path => path, StringComparer.Ordinal)
+                        )
+                    && HeldBy(fixture, ownNew) != null,
+                "A Commit with the run's review open does the earlier move and leaves the run's own waiting: "
+                    + LoggedMoves(fixture)
+                    + " "
+                    + String.Join(", ", OrganizationFiles(fixture))
             );
         }
     }

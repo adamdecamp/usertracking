@@ -110,8 +110,13 @@ export async function withoutStaleSyncReview(
 export const heldMovesNote = (count = 0) =>
   count > 0 ? ` ${count} file move${count === 1 ? ' waits' : 's wait'} for the open Sync review.` : '';
 
-/** A Sync that ends early: what becomes of the moves it queued. The launcher may finish a batch the page left. */
-export const queuedMovesStopNote = ' File moves already queued are cancelled or applied at the next Commit.';
+/**
+ * A Sync that ends early: what becomes of the moves it queued. The launcher may finish a batch the page left. A Full
+ * Rescan that starts before a Commit cancels those whose files the records still name at the old place, in the
+ * folders it covers (the settle step, local-first PR 9f).
+ */
+export const queuedMovesStopNote =
+  ' File moves already queued are cancelled or applied at the next Commit, or cancelled before that by a Full Rescan that covers their folder.';
 
 /**
  * What a Sync that ends early says of the saved records. recorded: a Full Rescan with the launcher first ran the file

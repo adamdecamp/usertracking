@@ -502,7 +502,11 @@ test('the automatic steps of a Sync give their queued paths to the review and lo
     failed: 'Sync failed. The saved records were not replaced.'
   });
   assert.match(sync, /stopNote=isPortableRoot\(h\)\?queuedMovesStopNote:''/);
-  assert.equal(queuedMovesStopNote, ' File moves already queued are cancelled or applied at the next Commit.');
+  // A Full Rescan that starts before a Commit cancels the moves that its settle step covers (local-first PR 9f).
+  assert.equal(
+    queuedMovesStopNote,
+    ' File moves already queued are cancelled or applied at the next Commit, or cancelled before that by a Full Rescan that covers their folder.'
+  );
 });
 
 // Local-first PR 9f: a Full Rescan starts while file moves wait. The launcher's listings show only the moves it has
@@ -514,13 +518,20 @@ test('a Full Rescan with the launcher records the queued file moves and saves th
     start = sync.slice(sync.indexOf('try{'), sync.indexOf('throwIfSyncCancelled(controller.signal)'));
   assert.equal(
     start,
-    "try{finishLauncherOperation=await startLauncherProtectedOperation();const uncleared=await rememberSyncReview(systemId,null);if(uncleared)throw syncReviewNotCleared(uncleared.error);const prior=pendingSyncBySystem.current.get(systemId);if(prior)await commitSyncRuns(h,prior.syncRunIds);pendingSyncBySystem.current.delete(systemId);setPendingSync(null);await persistSyncJob(h,syncJob);if(forceFull&&isPortableRoot(h)){({systems:baseSystems,users:baseUsers}=await recordQueuedMoves(h,systemId,baseSystems,baseUsers,(done,total,label)=>updateProcessing(queuedMovesPhase,done,total,label,'requests'),()=>(ended=syncEndedEarly(true))));const kept=queuedMovesKeptWarning(baseSystems,systemId);if(kept)notify(kept,'warning')}setFullRescanRun(forceFull);const shared=await readManifest(h,controller.signal,true);"
+    "try{finishLauncherOperation=await startLauncherProtectedOperation();const uncleared=await rememberSyncReview(systemId,null);if(uncleared)throw syncReviewNotCleared(uncleared.error);const prior=pendingSyncBySystem.current.get(systemId);if(prior)await commitSyncRuns(h,prior.syncRunIds);pendingSyncBySystem.current.delete(systemId);setPendingSync(null);await persistSyncJob(h,syncJob);if(forceFull&&isPortableRoot(h)){({systems:baseSystems,users:baseUsers}=await recordQueuedMoves(h,systemId,baseSystems,baseUsers,(done,total,label)=>updateProcessing(queuedMovesPhase,done,total,label,'requests'),()=>(ended=syncEndedEarly(true)),true));const kept=queuedMovesKeptWarning(baseSystems,systemId);if(kept)notify(kept,'warning')}setFullRescanRun(forceFull);const shared=await readManifest(h,controller.signal,true);"
   );
   // Both requests of the run come after it, and the run reads the records that the drain saved.
   const read = sync.indexOf('const shared=await readManifest(h,controller.signal,true);'),
     recovery = sync.indexOf('await restoreActiveArchivedEvidence(h,sourceUsers,');
   assert.ok(read > 0 && read < recovery && recovery < sync.indexOf('const query=`sync-pipeline?'));
   assert.equal(sync.split('recordQueuedMoves(').length - 1, 1);
+  // Archive recovery, the first request, says which one organization the Full Rescan covers: the launcher then cancels
+  // only the leftover moves from or to that organization's folder (SettleMovesBeforeFullRescan).
+  assert.match(sync, /await restoreActiveArchivedEvidence\(h,sourceUsers,controller\.signal,organization\)/);
+  assert.match(
+    readSource(new URL('../app/evidence-storage.ts', import.meta.url), 'utf8'),
+    /portableRequest\(root,'restore-active',\{method:'POST',headers:\{'Content-Type':'application\/json'\},body:JSON\.stringify\(\{items:eligible,\.\.\.\(organization\?\{organization\}:\{\}\)\}\),signal\}\)/
+  );
   // The review's fingerprint is taken from the records that the drain saved.
   assert.match(sync, /rememberSyncReview\(sourceSystem\.id,review,baseSystems,baseUsers\)/);
   // The drain says when it saved, so a Sync that ends early does not say that nothing was saved.

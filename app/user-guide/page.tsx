@@ -609,7 +609,8 @@ export default function Guide() {
           <li>
             At commit, a file that is already missing is logged and skipped. A file that cannot be moved for another
             reason (for example, the system folder is busy) stays queued and is tried again the next time the queue is
-            run; the commit summary lists it as a warning, and a Full Rescan says how many requests stayed queued.
+            run; the commit summary lists it as a warning, and a Full Rescan started from the Windows launcher says how
+            many requests stayed queued.
           </li>
         </ul>
         <h3>User Directory</h3>
@@ -832,9 +833,14 @@ export default function Guide() {
             <b>Full Rescan:</b> Checks every active file again, including network folders. Files it renames or puts into
             document-type folders move on the system folder at the next Commit. When R.A.P.T.O.R. is opened from its
             Windows launcher, a Full Rescan can start while file moves wait for Commit. A waiting move whose file the
-            saved records still name at its old place, and not at its new one, is cancelled first, so the Full Rescan
-            finds that file where it is and decides again whether it moves; the audit log gets one line for each such
-            move at the next Commit.
+            saved records still name at its old place, and not at its new one, is cancelled first when the Full Rescan
+            covers the folder the move is from or to; a Full Rescan that covers the file&apos;s folder then finds that
+            file where it is and decides again whether it moves. A waiting move in an organization that a
+            one-organization Full Rescan does not cover is left as it is. The audit log gets one line for each cancelled
+            move at the next Commit. A waiting move that the saved records already follow is left as it is. A filename
+            normalization or document-type filing that the Full Rescan would make for such a file is not made, and the
+            reason given is &quot;An earlier move of this file still waits for Commit. Commit first, then run Sync
+            again.&quot;
           </li>
           <li>Document-type subfolders cannot be selected as independent Sync scopes.</li>
         </ul>

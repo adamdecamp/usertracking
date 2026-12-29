@@ -200,10 +200,16 @@ internal sealed partial class PortableStorage
     // ends the run before it starts a Full Rescan (EndSyncRun), so that token is of this run. A move left for review
     // does not wait.
     //
+    // organization: the one organization that the Full Rescan covers, else null or empty. Only a move from or to its
+    // folder is then cancelled: the run lists no other folder, so it could not ask for another move again. The others
+    // wait as before, and the next Commit, or a Full Rescan that covers them, cancels them.
+    //
     // Local reads and writes only. When the working records, the journal of a stopped Commit or the kept lines cannot
     // be read, nothing is cancelled and the error stops the Full Rescan.
-    private void SettleMovesBeforeFullRescan(string systemId)
+    private void SettleMovesBeforeFullRescan(string systemId, string organization)
     {
+        if (!String.IsNullOrWhiteSpace(organization))
+            organization = ValidOrganizationName(organization);
         lock (RootLock(systemId))
         {
             var records = ReadLocalEvidenceMap(systemId);
@@ -216,6 +222,10 @@ internal sealed partial class PortableStorage
             List<Dictionary<string, object>> leftover = records
                 .Values.Where(entry =>
                     HasPendingShareMove(entry)
+                    && (
+                        PathInOrganizationScope(MapField(entry, "shareSource"), organization)
+                        || PathInOrganizationScope(MapField(entry, "destination"), organization)
+                    )
                     && named.Contains(MapField(entry, "shareSource"))
                     && !named.Contains(MapField(entry, "destination"))
                     && !IsMoveIn(done, entry)

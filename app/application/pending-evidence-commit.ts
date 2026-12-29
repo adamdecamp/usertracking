@@ -59,13 +59,21 @@ const basename = (path: string) => path.replaceAll('\\', '/').split('/').at(-1) 
  * Runs the file moves that record changes queued for this system, in a safe
  * order, and returns the updated system and user records to publish. A missing
  * file is reported and dropped (there is nothing left to move); any other
- * problem keeps the request for the next Session Commit; a fatal error stops.
+ * problem keeps the request in the queue, for the next time it is run; a fatal error stops.
+ *
+ * fullRescan: a Full Rescan with the launcher runs the queue before its scan (local-first PR 9f), and no Commit Session
+ * ran. Its lines and change records then name the Full Rescan, and a request that stays is "kept in the queue": the
+ * next Commit or Full Rescan runs it.
  */
 export async function runPendingEvidenceMoves(
   system: SystemRecord,
   allUsers: readonly UserRecord[],
-  ops: PendingEvidenceOperations
+  ops: PendingEvidenceOperations,
+  fullRescan = false
 ): Promise<PendingEvidenceCommitResult> {
+  const lines = fullRescan ? 'FULL RESCAN QUEUED FILE MOVES' : 'SESSION COMMIT FILE MOVES',
+    runner = fullRescan ? 'Full Rescan' : 'Commit Session',
+    kept = fullRescan ? 'kept in the queue' : 'kept for the next commit';
   const queue = [...(system.pendingEvidenceMoves ?? [])]
     .map((move, index) => ({move, index}))
     .sort((left, right) => order[left.move.work] - order[right.move.work] || left.index - right.index)
@@ -100,7 +108,7 @@ export async function runPendingEvidenceMoves(
       if (move.work === 'archive-user') {
         if (!user || !user.disabled) {
           audit.push(
-            `SESSION COMMIT FILE MOVES: archive for ${move.userLabel} skipped; the user is ${user ? 'active again' : 'no longer in this system'}`
+            `${lines}: archive for ${move.userLabel} skipped; the user is ${user ? 'active again' : 'no longer in this system'}`
           );
           continue;
         }
@@ -148,7 +156,7 @@ export async function runPendingEvidenceMoves(
           next = change(
             next,
             'Archive Disabled User Evidence',
-            `Commit Session archived ${moved.length} file${moved.length === 1 ? '' : 's'} queued when the user was disabled${missing.length ? `; ${missing.length} already missing` : ''}${failed.length ? `; ${failed.length} kept for the next commit` : ''}.`,
+            `${runner} archived ${moved.length} file${moved.length === 1 ? '' : 's'} queued when the user was disabled${missing.length ? `; ${missing.length} already missing` : ''}${failed.length ? `; ${failed.length} ${kept}` : ''}.`,
             moved.map(basename)
           );
         replaceUser(next);
@@ -158,12 +166,12 @@ export async function runPendingEvidenceMoves(
         }
         warnings.push(...missing);
         audit.push(
-          `SESSION COMMIT FILE MOVES: ${move.userLabel}; archived ${moved.length} disabled-user file${moved.length === 1 ? '' : 's'}${moved.length ? ` (${moved.join(', ')})` : ''}${missing.length ? `; ${missing.length} missing: ${missing.join(' | ')}` : ''}${failed.length ? `; ${failed.length} kept for the next commit: ${failed.join(' | ')}` : ''}`
+          `${lines}: ${move.userLabel}; archived ${moved.length} disabled-user file${moved.length === 1 ? '' : 's'}${moved.length ? ` (${moved.join(', ')})` : ''}${missing.length ? `; ${missing.length} missing: ${missing.join(' | ')}` : ''}${failed.length ? `; ${failed.length} ${kept}: ${failed.join(' | ')}` : ''}`
         );
       } else if (move.work === 'restore-saar') {
         if (!user || user.disabled) {
           audit.push(
-            `SESSION COMMIT FILE MOVES: SAAR restore for ${move.userLabel} skipped; the user is ${user ? 'disabled again' : 'no longer in this system'}`
+            `${lines}: SAAR restore for ${move.userLabel} skipped; the user is ${user ? 'disabled again' : 'no longer in this system'}`
           );
           continue;
         }
@@ -177,9 +185,7 @@ export async function runPendingEvidenceMoves(
               !(artifact.path && ops.isArchived(artifact.path))
           )
         ) {
-          audit.push(
-            `SESSION COMMIT FILE MOVES: SAAR restore for ${move.userLabel} skipped; the user already has an active SAAR`
-          );
+          audit.push(`${lines}: SAAR restore for ${move.userLabel} skipped; the user already has an active SAAR`);
           continue;
         }
         const restored = await ops.restoreSaar(user);
@@ -194,33 +200,29 @@ export async function runPendingEvidenceMoves(
                 ]
               },
               'Restore Disabled SAAR',
-              `Commit Session restored the disabled SAAR to the active SAAR folder as ${restored.artifact.filename}.`,
+              `${runner} restored the disabled SAAR to the active SAAR folder as ${restored.artifact.filename}.`,
               [restored.artifact.filename]
             )
           );
           audit.push(
-            `SESSION COMMIT FILE MOVES: ${move.userLabel}; restored the disabled SAAR to ${restored.destination ?? restored.artifact.path ?? restored.artifact.filename}`
+            `${lines}: ${move.userLabel}; restored the disabled SAAR to ${restored.destination ?? restored.artifact.path ?? restored.artifact.filename}`
           );
         } else {
           const detail = restored.error ?? 'The disabled SAAR could not be restored.';
           replaceUser(change(user, 'Restore Disabled SAAR Exception', detail, []));
           warnings.push(`${move.userLabel}: ${detail}`);
-          audit.push(
-            `SESSION COMMIT FILE MOVES: ${move.userLabel}; disabled SAAR not restored, recorded for review: ${detail}`
-          );
+          audit.push(`${lines}: ${move.userLabel}; disabled SAAR not restored, recorded for review: ${detail}`);
         }
       } else if (move.work === 'relabel-user') {
         if (!user) {
-          audit.push(
-            `SESSION COMMIT FILE MOVES: file renaming for ${move.userLabel} skipped; the user is no longer in this system`
-          );
+          audit.push(`${lines}: file renaming for ${move.userLabel} skipped; the user is no longer in this system`);
           continue;
         }
         const relabeled = await ops.relabel(user);
         replaceUser(relabeled.user);
         if (relabeled.issues) warnings.push(`${move.userLabel}: ${relabeled.detail}`);
         audit.push(
-          `SESSION COMMIT FILE MOVES: ${move.userLabel}; renamed files to match the edited user${relabeled.issues ? `; ${relabeled.issues} kept at the prior name for Reconciliation: ${relabeled.detail}` : ''}`
+          `${lines}: ${move.userLabel}; renamed files to match the edited user${relabeled.issues ? `; ${relabeled.issues} kept at the prior name for Reconciliation: ${relabeled.detail}` : ''}`
         );
       } else if (move.work === 'archive-file' && move.file) {
         try {
@@ -233,20 +235,18 @@ export async function runPendingEvidenceMoves(
               ...(move.file.sha256 ? {sha256: move.file.sha256} : {})
             }
           );
-          audit.push(
-            `SESSION COMMIT FILE MOVES: archived ${move.file.path} released by ${move.userLabel} to ${destination}`
-          );
+          audit.push(`${lines}: archived ${move.file.path} released by ${move.userLabel} to ${destination}`);
         } catch (error) {
           if (ops.isFatal(error)) throw error;
           const detail = `${move.file.filename}: ${ops.describe(error)}`;
           warnings.push(detail);
           if (ops.isMissing(error))
             audit.push(
-              `SESSION COMMIT FILE MOVES: ${move.file.path} released by ${move.userLabel} is already missing; nothing to archive`
+              `${lines}: ${move.file.path} released by ${move.userLabel} is already missing; nothing to archive`
             );
           else {
             retained.push(move);
-            audit.push(`SESSION COMMIT FILE MOVES: ${move.file.path} kept for the next commit: ${detail}`);
+            audit.push(`${lines}: ${move.file.path} ${kept}: ${detail}`);
           }
         }
       } else if (move.work === 'archive-deleted-user' && move.user) {
@@ -257,7 +257,7 @@ export async function runPendingEvidenceMoves(
         warnings.push(...result.missingErrors, ...result.blockingErrors);
         if (result.blockingErrors.length) retained.push(move);
         audit.push(
-          `SESSION COMMIT FILE MOVES: deleted user ${move.userLabel}; archived ${result.moved.length} file${result.moved.length === 1 ? '' : 's'}${result.moved.length ? ` (${result.moved.map(item => `${item.source} to ${item.destination}`).join(', ')})` : ''}${result.missingErrors.length ? `; ${result.missingErrors.length} missing` : ''}${result.blockingErrors.length ? `; ${result.blockingErrors.length} kept for the next commit: ${result.blockingErrors.join(' | ')}` : ''}`
+          `${lines}: deleted user ${move.userLabel}; archived ${result.moved.length} file${result.moved.length === 1 ? '' : 's'}${result.moved.length ? ` (${result.moved.map(item => `${item.source} to ${item.destination}`).join(', ')})` : ''}${result.missingErrors.length ? `; ${result.missingErrors.length} missing` : ''}${result.blockingErrors.length ? `; ${result.blockingErrors.length} ${kept}: ${result.blockingErrors.join(' | ')}` : ''}`
         );
       }
     } catch (error) {
@@ -265,14 +265,14 @@ export async function runPendingEvidenceMoves(
       retained.push(move);
       const detail = `${move.userLabel}: ${ops.describe(error)}`;
       warnings.push(detail);
-      audit.push(`SESSION COMMIT FILE MOVES: request kept for the next commit; ${detail}`);
+      audit.push(`${lines}: request ${kept}; ${detail}`);
     }
   }
   ops.onProgress?.(queue.length, queue.length, '');
   const keptIds = new Set(retained.map(move => move.id)),
-    kept = (system.pendingEvidenceMoves ?? []).filter(move => keptIds.has(move.id)),
+    stays = (system.pendingEvidenceMoves ?? []).filter(move => keptIds.has(move.id)),
     next: SystemRecord = {...system};
-  if (kept.length) next.pendingEvidenceMoves = kept;
+  if (stays.length) next.pendingEvidenceMoves = stays;
   else delete next.pendingEvidenceMoves;
-  return {system: next, users, audit, retained: kept.length, warnings};
+  return {system: next, users, audit, retained: stays.length, warnings};
 }

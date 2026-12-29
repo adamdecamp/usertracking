@@ -102,7 +102,8 @@ export type QueuedMovesResult = {systems: SystemRecord[]; users: UserRecord[]; w
  * Runs the queued moves of systemId, saves the result in the local copy (save), then writes one audit batch (audit),
  * and returns the records to publish. With nothing queued it returns the records as given and saves nothing. A fatal
  * error (a lost lease) stops before anything is saved; a file the route finds missing is reported and its request
- * dropped; any other problem keeps the request for the next Commit.
+ * dropped; any other problem keeps the request in the queue. fullRescan: a Full Rescan runs the queue, not a Commit
+ * (runPendingEvidenceMoves).
  */
 export async function drainQueuedEvidenceMoves(input: {
   systemId: string;
@@ -111,10 +112,11 @@ export async function drainQueuedEvidenceMoves(input: {
   operations: () => PendingEvidenceOperations;
   save: (systems: SystemRecord[], users: UserRecord[]) => Promise<void>;
   audit: (lines: string[]) => Promise<void>;
+  fullRescan?: boolean | undefined;
 }): Promise<QueuedMovesResult> {
   const system = input.systems.find(item => item.id === input.systemId);
   if (!system?.pendingEvidenceMoves?.length) return {systems: input.systems, users: input.users, warnings: []};
-  const result = await runPendingEvidenceMoves(system, input.users, input.operations()),
+  const result = await runPendingEvidenceMoves(system, input.users, input.operations(), input.fullRescan),
     systems = input.systems.map(item => (item.id === input.systemId ? result.system : item));
   await input.save(systems, result.users);
   if (result.audit.length) await input.audit(result.audit);

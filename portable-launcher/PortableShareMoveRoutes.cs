@@ -322,6 +322,7 @@ internal sealed partial class PortableStorage
         {
             // Back to the old name: the move is cancelled, not a clash with itself. Refused for a file no record names
             // while the system folder has it at the new name already (RefuseChangeOfMoveInPlace).
+            RefuseRunMoveOfEarlierMove(systemId, entry, fullRescanRun);
             key = QueueShareMove(systemId, relative, canonical, "organize", null, null, true);
             WaitingMoveQueued(result, "cancelled");
         }
@@ -332,6 +333,7 @@ internal sealed partial class PortableStorage
         }
         else
         {
+            RefuseRunMoveOfEarlierMove(systemId, entry, fullRescanRun);
             ValidateRenamedSource(systemId, entry, canonical, fullRescanRun);
             key = QueueShareMove(systemId, relative, canonical, "organize", null, null, true);
             result["queued"] = true;
