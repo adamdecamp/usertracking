@@ -339,6 +339,7 @@ import {
 import {
   changedLocalCopyNotice,
   droppedMappingsNotice,
+  organizationListRecovery,
   readOnlyRecoveryFor,
   type ReadOnlyRecovery
 } from './application/read-only-recovery';
@@ -1285,7 +1286,7 @@ export default function Home() {
         }
         const {target, root} = restored,
           times = startupCheckTimer();
-        // Only the Sync scope uses the list: Full Access reads it after the notice. A failure ends the start as before.
+        // Only the Sync scope uses the list. Full Access reads it after the notice; a failure there ends in Read-Only.
         let organizationsFailed = false;
         const loadOrganizations = async () => {
           try {
@@ -1388,7 +1389,7 @@ export default function Home() {
         } catch (error) {
           if (organizationsFailed) {
             await releaseLease(root, sessionId);
-            throw error;
+            return organizationListRecovery(error, target, reportOperationalError, activateReadOnlyRecovery);
           }
           if (await offerLegacyWorkspaceRecovery(error, root, target, 'Startup storage verification failed.')) return;
           await releaseLease(root, sessionId);

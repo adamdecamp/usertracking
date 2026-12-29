@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {auditEntryParts} from '../app/application/audit-entry.ts';
+import {
+  organizationListFailed,
+  organizationListRecovery,
+  readOnlyRecoveryFor
+} from '../app/application/read-only-recovery.ts';
 import {startupCheckTimer, startupCheckTimes} from '../app/application/storage-verification.ts';
 import {decodeStorageVerificationResponse} from '../app/infrastructure/portable-contracts.ts';
 import {RuntimeDecodeError} from '../app/infrastructure/runtime-decoders.ts';
@@ -124,7 +129,7 @@ test('the page times taking Full Access and the check, and shows them on the sta
   );
 });
 
-test('Full Access reads the organization list after the notice; a failure still ends the start as before', () => {
+test('Full Access reads the organization list after the notice; a failure still ends the start in Read-Only', () => {
   const load = 'await loadOrganizations();',
     readOnly = startup.indexOf("if(accessMode==='read-only'){"),
     lease = startup.indexOf('times.fullAccess('),
@@ -152,12 +157,68 @@ test('Full Access reads the organization list after the notice; a failure still 
   assert.ok(startup.indexOf(load, notice) < active);
   // Nothing waits for the list between taking Full Access and the notice.
   assert.doesNotMatch(startup.slice(refused, notice).replace(load, ''), /loadOrganizations|organizationFolderNames/);
-  // Inside the check's try a failed list gives Full Access back and goes to the handler it always went to.
+  // Inside the check's try a failed list gives Full Access back and ends in Read-Only with its own words. It does not
+  // go to the outer handler, whose words say the system folder could not be checked: here the check has passed.
   assert.match(
     startup,
-    /\}catch\(error\)\{if\(organizationsFailed\)\{await releaseLease\(root,sessionId\);throw error\}if\(await offerLegacyWorkspaceRecovery\(error,root,target,'Startup storage verification failed\.'\)\)return;/
+    /\}catch\(error\)\{if\(organizationsFailed\)\{await releaseLease\(root,sessionId\);return organizationListRecovery\(error,target,reportOperationalError,activateReadOnlyRecovery\)\}if\(await offerLegacyWorkspaceRecovery\(error,root,target,'Startup storage verification failed\.'\)\)return;/
   );
+  assert.equal(startup.split('organizationsFailed').length - 1, 3, 'declared, set by the list alone, read once');
   assert.match(startup, /reportOperationalError\('Shared storage verification failed\.',error,localResult\.target/);
+});
+
+test('a failed organization list after a passed check is not called a failed check', async () => {
+  const failure = new Error('The local working database could not be read.'),
+    calls: unknown[][] = [];
+  await organizationListRecovery(
+    failure,
+    'system-1',
+    async (...report) => {
+      calls.push(['report', ...report]);
+      return {message: 'REPORTED', detail: 'DETAIL'};
+    },
+    async (...activate) => {
+      calls.push(['activate', ...activate]);
+    }
+  );
+  assert.deepEqual(calls, [
+    ['report', organizationListFailed, failure, 'system-1', {audit: false}],
+    [
+      'activate',
+      'system-1',
+      organizationListFailed,
+      failure,
+      'Full Access was not opened. Read-Only Access remains available. REPORTED',
+      'DETAIL'
+    ]
+  ]);
+  assert.equal(
+    organizationListFailed,
+    'The system folder passed its start-up check, but the organization folder list could not be read.'
+  );
+  // Words in the failure never turn it into a records, audit or local-copy recovery, and no backup restore is offered.
+  for (const detail of [
+    'The local working database could not be read.',
+    'The records catalog checksum is invalid.',
+    'The audit hash chain is invalid.',
+    'The shared folder is offline.'
+  ]) {
+    const recovery = readOnlyRecoveryFor('system-1', organizationListFailed, new Error(detail));
+    assert.equal(recovery.title, 'Organization Folders Could Not Be Listed');
+    assert.equal(recovery.context, organizationListFailed);
+    assert.equal(recovery.detail, detail);
+    assert.equal(recovery.backupRestoreAvailable, false);
+    assert.equal(
+      recovery.guidance,
+      'Read-Only lookup remains available. Retry Full Access; the system folder is checked again before Full Access opens.'
+    );
+    assert.doesNotMatch(`${recovery.title} ${recovery.guidance}`, /could not be (?:checked|verified)|backup/i);
+  }
+  assert.equal(
+    readOnlyRecoveryFor('system-1', 'Startup storage verification failed.', new Error('unexpected')).title,
+    'Full Access Could Not Be Verified',
+    'other failures are worded as before'
+  );
 });
 
 test('the check answer carries the stage times and the kind of audit check', () => {
@@ -171,6 +232,13 @@ test('the check answer carries the stage times and the kind of audit check', () 
   assert.equal(
     decodeStorageVerificationResponse({...answer, auditVerification: 'verified-checkpoint'}).auditVerification,
     'verified-checkpoint'
+  );
+  const day = 24 * 60 * 60 * 1000,
+    longest = {records: day, audit: day, backup: day, localCopy: day};
+  assert.deepEqual(
+    decodeStorageVerificationResponse({...answer, stageMilliseconds: longest}).stageMilliseconds,
+    longest,
+    'one day, the most the launcher answers, is accepted'
   );
   const plain = decodeStorageVerificationResponse(answer);
   assert.equal(plain.auditVerification, undefined, 'a folder opened through the browser has neither');
@@ -226,6 +294,16 @@ test('the launcher times the four stages of the check and saves the checkpoint a
   assert.match(
     lastLogon,
     /else if \(locked == null && cached == null\) SaveStartupAuditCheckpoint\(directory, full\);/
+  );
+  // The launcher never answers a stage time the page refuses: both stop at one day.
+  assert.match(lastLogon, /internal const long StageLimitMilliseconds = 24L \* 60 \* 60 \* 1000;/);
+  assert.match(
+    lastLogon,
+    /Stages\[stage\] = Math\.Min\(StageLimitMilliseconds, \(long\)Stages\[stage\] \+ Math\.Max\(0L, milliseconds\)\);/
+  );
+  assert.match(
+    readSource(new URL('../app/infrastructure/portable-contracts.ts', import.meta.url), 'utf8'),
+    /numberValue\(stages\[key\],context,`\$\.stageMilliseconds\.\$\{key\}`,0,24\*60\*60\*1000\)/
   );
   assert.match(
     lastLogon,

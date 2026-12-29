@@ -91,8 +91,13 @@ internal sealed partial class PortableStorage
     }
 
     // The time each stage of the storage check took, for stageMilliseconds in its answer. A stage ended twice adds up.
+    // It is kept in this partial, beside the start-up audit check it times, to leave PortableStorage.cs its line budget.
     private sealed class StageClock
     {
+        // The page refuses a stage longer than a day (decodeStorageVerificationResponse). The stopwatch also counts
+        // while the computer sleeps, so a longer stage is answered as one day and a healthy check is never refused.
+        internal const long StageLimitMilliseconds = 24L * 60 * 60 * 1000;
+
         private readonly System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
         internal readonly Dictionary<string, object> Stages = new Dictionary<string, object>
         {
@@ -104,8 +109,13 @@ internal sealed partial class PortableStorage
 
         internal void End(string stage)
         {
-            Stages[stage] = (long)Stages[stage] + watch.ElapsedMilliseconds;
+            Add(stage, watch.ElapsedMilliseconds);
             watch.Restart();
+        }
+
+        internal void Add(string stage, long milliseconds)
+        {
+            Stages[stage] = Math.Min(StageLimitMilliseconds, (long)Stages[stage] + Math.Max(0L, milliseconds));
         }
     }
 

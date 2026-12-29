@@ -61,9 +61,53 @@ function recoveryDetail(error: unknown) {
       : 'The original failure did not provide additional detail.';
 }
 
+/** Why Full Access was not opened when the start-up check passed and the organization folder list then failed. */
+export const organizationListFailed =
+  'The system folder passed its start-up check, but the organization folder list could not be read.';
+
+/**
+ * A Full Access start reads the organization folder list, which only the Sync scope uses, after the start-up check and
+ * the Previous Application Logon notice. When that read fails the start ends in Read-Only Access, as it did when the
+ * list was read first, and the operator is told what failed: the check itself passed. Full Access is given back by the
+ * caller before this runs.
+ */
+export async function organizationListRecovery(
+  error: unknown,
+  systemId: string,
+  report: (
+    context: string,
+    error: unknown,
+    systemId: string,
+    options: {audit: false}
+  ) => Promise<{message: string; detail: string}>,
+  activate: (systemId: string, context: string, error: unknown, message: string, healthMessage: string) => Promise<void>
+) {
+  const reported = await report(organizationListFailed, error, systemId, {audit: false});
+  await activate(
+    systemId,
+    organizationListFailed,
+    error,
+    `Full Access was not opened. Read-Only Access remains available. ${reported.message}`,
+    reported.detail
+  );
+}
+
 export function readOnlyRecoveryFor(systemId: string, context: string, error: unknown): ReadOnlyRecovery {
   const detail = recoveryDetail(error),
     combined = `${context} ${detail}`;
+  // Named by its context, never by words in the failure: nothing in the records, backups or audit log was refused.
+  if (context === organizationListFailed)
+    return {
+      systemId,
+      context,
+      detail,
+      category: 'unknown',
+      title: 'Organization Folders Could Not Be Listed',
+      guidance:
+        'Read-Only lookup remains available. Retry Full Access; the system folder is checked again before Full Access opens.',
+      retryLabel: 'Retry Full Access',
+      backupRestoreAvailable: false
+    };
   if (/audit|hash chain|chain head|signature receipt/i.test(combined))
     return {
       systemId,

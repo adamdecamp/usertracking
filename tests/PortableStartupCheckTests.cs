@@ -30,8 +30,77 @@ internal static partial class PortableStorageTests
             );
     }
 
+    // Saves the checkpoint again with one change, protected as the launcher protects it.
+    private static void RewriteAuditCheckpoint(string cacheDirectory, Action<Dictionary<string, object>> change)
+    {
+        string path = Directory
+            .EnumerateFiles(cacheDirectory, "verified-audit-head.cache", SearchOption.AllDirectories)
+            .Single();
+        Dictionary<string, object> envelope = AuditCheckpointEnvelope(cacheDirectory);
+        change(envelope);
+        byte[] entropy = (byte[])
+            typeof(PortableStorage)
+                .GetMethod("AuditCheckpointEntropy", BindingFlags.NonPublic | BindingFlags.Static)
+                .Invoke(null, null);
+        File.WriteAllBytes(
+            path,
+            ProtectedData.Protect(
+                Encoding.UTF8.GetBytes(Json.Serialize(envelope)),
+                entropy,
+                DataProtectionScope.CurrentUser
+            )
+        );
+    }
+
+    // The stage times in the storage check's answer are measured, add up, and never pass the limit the page accepts.
+    private static void RunStageClock()
+    {
+        BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance;
+        Type type = typeof(PortableStorage).GetNestedType("StageClock", BindingFlags.NonPublic);
+        long limit = (long)
+            type.GetField("StageLimitMilliseconds", BindingFlags.NonPublic | BindingFlags.Static).GetRawConstantValue();
+        MethodInfo end = type.GetMethod("End", hidden),
+            add = type.GetMethod("Add", hidden);
+        var wall = System.Diagnostics.Stopwatch.StartNew();
+        object clock = Activator.CreateInstance(type, true);
+        var stages = (Dictionary<string, object>)type.GetField("Stages", hidden).GetValue(clock);
+        Func<string, long> at = stage => (long)stages[stage];
+        Assert(
+            stages.Count == 4 && at("records") == 0 && at("audit") == 0 && at("backup") == 0 && at("localCopy") == 0,
+            "A new stage clock holds the four stages at zero."
+        );
+        System.Threading.Thread.Sleep(60);
+        end.Invoke(clock, new object[] { "records" });
+        long first = at("records");
+        end.Invoke(clock, new object[] { "audit" });
+        System.Threading.Thread.Sleep(60);
+        end.Invoke(clock, new object[] { "records" });
+        long measured = wall.ElapsedMilliseconds;
+        Assert(
+            first >= 40 && at("records") >= first + 40,
+            "A stage's time is measured, and a stage ended twice adds up. First: "
+                + first
+                + " ms; both: "
+                + at("records")
+                + " ms."
+        );
+        Assert(
+            at("records") + at("audit") <= measured && at("backup") == 0 && at("localCopy") == 0,
+            "The stages together take no longer than the whole, and a stage that was not ended stays at zero."
+        );
+        add.Invoke(clock, new object[] { "backup", limit + 1 });
+        add.Invoke(clock, new object[] { "backup", 5L });
+        add.Invoke(clock, new object[] { "localCopy", -5L });
+        add.Invoke(clock, new object[] { "audit", Int64.MaxValue });
+        Assert(
+            limit == 24L * 60 * 60 * 1000 && at("backup") == limit && at("audit") == limit && at("localCopy") == 0,
+            "A stage that ran while the computer slept is answered as one day, the longest the page accepts."
+        );
+    }
+
     private static void RunStartupAuditCheckpoint(string parent)
     {
+        RunStageClock();
         string folder = Path.Combine(parent, "startup-audit"),
             cacheDirectory = Path.Combine(parent, "startup-audit-cache"),
             cache = Path.Combine(cacheDirectory, "mappings.json"),
@@ -48,14 +117,45 @@ internal static partial class PortableStorageTests
         {
             storage.Map("startup-audit", folder);
             var probes = new List<string>();
+            string lockPath = Path.Combine(auditDirectory, "audit-chain.lock");
+            // How many times the audit files were listed while the audit lock was held, and what to do at that moment.
+            int listedUnderLock = 0;
+            Action underLock = null;
+            Func<bool> lockHeld = delegate
+            {
+                try
+                {
+                    using (new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                        return false;
+                }
+                catch (FileNotFoundException)
+                {
+                    return false;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    return false;
+                }
+                catch (IOException)
+                {
+                    return true;
+                }
+            };
             // Runs the start-up audit check and tells whether it used the checkpoint; the share reads are in probes.
             Func<bool> startup = delegate
             {
                 probes.Clear();
+                listedUnderLock = 0;
                 PortableStorage.AuditShareProbeForTests = delegate(string probe)
                 {
                     lock (probes)
                         probes.Add(probe);
+                    if (probe.StartsWith("list:", StringComparison.Ordinal) && lockHeld())
+                    {
+                        listedUnderLock++;
+                        if (underLock != null)
+                            underLock();
+                    }
                 };
                 try
                 {
@@ -172,6 +272,84 @@ internal static partial class PortableStorageTests
                 !startup() && startup(),
                 "With the file restored, one complete check makes the checkpoint good again."
             );
+
+            // A complete check older than a week is made again, and recorded on the checkpoint under the audit lock.
+            string newestPath = Directory
+                    .EnumerateFiles(auditDirectory, "audit-*.jsonl")
+                    .OrderBy(Path.GetFileName, StringComparer.Ordinal)
+                    .Last(),
+                weekOld = DateTime.UtcNow.AddDays(-8).ToString("o", CultureInfo.InvariantCulture);
+            Action<Dictionary<string, object>> makeOld = envelope => envelope["fullVerifiedAtUtc"] = weekOld;
+            RewriteAuditCheckpoint(cacheDirectory, makeOld);
+            Assert(
+                !startup() && listedUnderLock == 1,
+                "A complete check older than a week is made again, and the checkpoint is read again under the audit lock."
+            );
+            Assert(
+                startup() && Convert.ToString(AuditCheckpointEnvelope(cacheDirectory)["anchorHash"]) == anchorHash,
+                "That complete check is recorded on the checkpoint, with the same anchor."
+            );
+
+            // The newest file changes after the complete check and before the lock: no checkpoint matches under the
+            // lock, the one from start-up no longer describes the files, and nothing is saved.
+            RewriteAuditCheckpoint(cacheDirectory, makeOld);
+            byte[] unchanged = File.ReadAllBytes(checkpoints().Single());
+            underLock = () => File.SetLastWriteTimeUtc(newestPath, File.GetLastWriteTimeUtc(newestPath).AddSeconds(2));
+            bool usedCheckpoint = startup();
+            underLock = null;
+            Assert(
+                !usedCheckpoint
+                    && listedUnderLock == 1
+                    && File.ReadAllBytes(checkpoints().Single()).SequenceEqual(unchanged),
+                "When an audit file changes between the complete check and the audit lock, nothing is saved."
+            );
+            Assert(!startup() && startup(), "The next complete check is saved, and the one after uses it.");
+
+            // A checkpoint that matches the newest file but holds another chain than the one just verified, as after an
+            // append by a second launcher of this Windows user: it is left as it is.
+            byte[] good = File.ReadAllBytes(checkpoints().Single());
+            RewriteAuditCheckpoint(
+                cacheDirectory,
+                envelope =>
+                {
+                    envelope["entries"] = Convert.ToInt64(envelope["entries"]) + 1;
+                    envelope["headHash"] = new string('b', 64);
+                }
+            );
+            File.SetLastWriteTimeUtc(oldestPath, File.GetLastWriteTimeUtc(oldestPath).AddSeconds(2));
+            unchanged = File.ReadAllBytes(checkpoints().Single());
+            Assert(
+                !startup()
+                    && listedUnderLock == 1
+                    && File.ReadAllBytes(checkpoints().Single()).SequenceEqual(unchanged),
+                "A checkpoint that holds another chain than the one just verified is not replaced."
+            );
+            File.WriteAllBytes(checkpoints().Single(), good);
+            Assert(!startup() && startup(), "With the checkpoint of this chain back, one complete check renews it.");
+
+            // The audit lock cannot be taken: the check still answers, and saves nothing.
+            RewriteAuditCheckpoint(cacheDirectory, makeOld);
+            unchanged = File.ReadAllBytes(checkpoints().Single());
+            File.SetAttributes(lockPath, File.GetAttributes(lockPath) | FileAttributes.ReadOnly);
+            try
+            {
+                usedCheckpoint = startup();
+            }
+            finally
+            {
+                File.SetAttributes(lockPath, File.GetAttributes(lockPath) & ~FileAttributes.ReadOnly);
+            }
+            Assert(
+                !usedCheckpoint && File.ReadAllBytes(checkpoints().Single()).SequenceEqual(unchanged),
+                "A complete check that may not open the audit lock still answers, and saves nothing."
+            );
+            using (new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                usedCheckpoint = startup();
+            Assert(
+                !usedCheckpoint && File.ReadAllBytes(checkpoints().Single()).SequenceEqual(unchanged),
+                "A complete check that finds the audit lock busy still answers, and saves nothing."
+            );
+            Assert(!startup() && startup(), "With the lock free, the complete check is recorded.");
 
             // Entries another computer wrote: no checkpoint matches, at start-up or under the lock. The complete check
             // saves one that still holds the anchor this Windows user last verified, so a missing anchor log is refused.
