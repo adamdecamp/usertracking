@@ -190,6 +190,7 @@ tests/system-edit-no-changes.test.ts
 tests/reconciliation-report.test.ts
 tests/sync-mode-utils.test.ts
 tests/new-user-from-documents.test.ts
+tests/new-user-from-file-names.test.ts
 tests/sync-user-match-ui.test.ts
 tests/sync-privileged-type-input.test.ts
 tests/saar-relabel-keeps-label.test.ts

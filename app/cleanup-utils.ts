@@ -71,11 +71,32 @@ export function shouldReopenCleanupReview(requestedActionCount: number, remainin
   return requestedActionCount > 0 && remainingCleanupCount > 0;
 }
 
+/** Whether a Rework row is for a readable PDF whose name the filename gate refused. */
+export function refusedPdfNameRework(reason: string) {
+  return reason.startsWith('Unidentified PDF:') || reason.startsWith('Recognized as ');
+}
+
+/**
+ * Rework rows that start ticked: only a ZIP with an invalid name. A PDF whose name was refused starts unticked,
+ * because Sync may propose its person instead.
+ */
 export function shouldPreselectRework(reason: string) {
+  return reason.startsWith('Invalid ZIP filename:');
+}
+
+/**
+ * The Clean Up actions left after Apply that reopen the Sync review. A refused PDF name that the operator did not
+ * tick is left out: those rows start unticked, so leaving one alone is the ordinary case and it stays under Clean Up.
+ */
+export function cleanupCountThatReopens(
+  remainingCleanupCount: number,
+  remainingRework: readonly {id: string; reason: string}[],
+  requestedReworkIds: ReadonlySet<string>
+) {
   return (
-    reason.startsWith('Unidentified PDF:') ||
-    reason.startsWith('Recognized as ') ||
-    reason.startsWith('Invalid ZIP filename:')
+    remainingCleanupCount -
+    remainingRework.filter(candidate => !requestedReworkIds.has(candidate.id) && refusedPdfNameRework(candidate.reason))
+      .length
   );
 }
 

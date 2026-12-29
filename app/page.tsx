@@ -37,7 +37,7 @@ import {atCommitCheck, atCommitSuffix, retargetArtifactPath, retargetInSystem} f
 import {queuedAtCommit, reworkHistory} from './application/rework-queue';
 import {retargetQueuedRenames} from './application/queued-renames';
 import {compressedRecord, missingHashAudit} from './application/record-hashes';
-import {unusablePathReason} from './application/scan-rejection';
+import {reworkNotFiledReason, unusablePathReason} from './application/scan-rejection';
 import {AccessModeGate, OperatorIdentityGate, SessionLock} from './components/SessionPanels';
 import {LastLogonNotice} from './components/LastLogonNotice';
 import {useLastLogonNotice} from './components/useLastLogonNotice';
@@ -88,6 +88,7 @@ import {
   selectLoosePdfCleanupCandidates,
   selectSupersededEvidence,
   shouldReopenCleanupReview,
+  cleanupCountThatReopens,
   supersedingEvidenceApproval
 } from './cleanup-utils';
 import {mapWithConcurrency} from './concurrency-utils';
@@ -99,7 +100,7 @@ import {
   organizationFromFolderPath,
   validOrganizationFolderName
 } from './document-renamer-utils';
-import {documentOnlyUsers} from './application/document-only-users';
+import {documentOnlyUsers, newUserPossibleMatches} from './application/document-only-users';
 import {deletedUserScopes, identityOrganizationKey} from './application/user-identity-duplicate';
 import {errorAuditAction, errorDetail, oneLineText as oneLine} from './error-utils';
 import {changeDescription} from './domain/change-description';
@@ -343,11 +344,7 @@ import {
 } from './application/read-only-recovery';
 import {isOfflineSnapshotSystem, offlineSnapshotRecords} from './application/offline-snapshot';
 import {userInformationEditNotice} from './application/user-information-edit';
-import {
-  possibleDuplicateUserIssues,
-  possibleExistingUserMatches,
-  userInformationEditConflicts
-} from './application/user-match-service';
+import {possibleDuplicateUserIssues, userInformationEditConflicts} from './application/user-match-service';
 
 import {renamerProposalState} from './application/renamer-review-service';
 
@@ -4562,14 +4559,15 @@ export default function Home() {
         item => insideOrganizationRework(item.path) && !collisionReviewPaths.has(scanPathKey(item.path))
       ))
         if (!rejectedKeys.has(scanPathKey(item.path))) {
-          const folderOrganization = organizationFromFolderPath(item.path, h.name, identityFromFilename(item.filename)),
-            reason = evidenceFilenamePassesStorageGate(item.filename, folderOrganization)
-              ? 'The corrected evidence keeps its REWORK marker because it could not be filed during this Sync.'
-              : 'The corrected evidence keeps its REWORK marker because its filename does not follow the required naming format.';
           scanResult.rejected.push({
             filename: item.filename,
             path: item.path,
-            reason: `REWORK correction not filed: ${reason}`
+            reason: reworkNotFiledReason(
+              evidenceFilenamePassesStorageGate(
+                item.filename,
+                organizationFromFolderPath(item.path, h.name, identityFromFilename(item.filename))
+              )
+            )
           });
           rejectedKeys.add(scanPathKey(item.path));
         }
@@ -5018,7 +5016,7 @@ export default function Home() {
             identity: key,
             detail: emailTaken
               ? 'These SAARs name different roles or privileged types, and an Official Email on them belongs to another user record. Sync did not propose a new user.'
-              : 'These SAARs name different roles or privileged types, so Sync did not use them. If the person has supporting documents, they are proposed as a new user with SAAR Missing.',
+              : 'These SAARs name different roles or privileged types, so Sync did not use them. If the person has supporting documents, they are proposed as a new user with SAAR Missing; a refused file name that begins with their name can propose them too.',
             files: saarFiles.map(item => item.filename)
           });
           continue;
@@ -5163,8 +5161,21 @@ export default function Home() {
       const proposedNewUserScopes = new Set(
         newUsers.map(item => identityOrganizationKey(item.record.last, item.record.first, item.record.organization))
       );
+      // Readable PDFs whose names fail the filename gate, REWORK-marked ones included.
+      const incompletePdfs = scanResult.evidence.filter(
+        item =>
+          !insidePermanentSaarArchive(item.path) &&
+          !normalizationCollisionPaths.has(scanPathKey(item.path)) &&
+          pdfFilenameNeedsRework(
+            item.filename,
+            organizationFromFolderPath(item.path, h.name, identityFromFilename(item.filename))
+          )
+      );
       newUsers.push(
         ...documentOnlyUsers(activeEvidence, {
+          nameOnly: incompletePdfs.filter(item => !saarReturns.has(scanPathKey(item.path))),
+          proposed: newUsers.map(item => item.record),
+          organizations: sourceUsers.map(user => user.organization),
           systemId: sourceSystem.id,
           newId: uid,
           organizationOf: (item, identity) => organizationFromFolderPath(item.path, h.name, identity),
@@ -5175,7 +5186,7 @@ export default function Home() {
         })
       );
       for (const item of newUsers) {
-        const possibleMatches = possibleExistingUserMatches(item.record, sourceUsers);
+        const possibleMatches = newUserPossibleMatches(item, sourceUsers);
         if (possibleMatches.length) item.possibleMatches = possibleMatches;
       }
       // Worked out again after Sync's rescans, so matched files stay out of ARCHIVE and every REWORK source.
@@ -5202,17 +5213,8 @@ export default function Home() {
           candidates,
           h.name
         ).filter(notSaarReturn),
-        incompleteActivePdfCorrections = scanResult.evidence
-          .filter(
-            item =>
-              !insidePermanentSaarArchive(item.path) &&
-              !insideOrganizationRework(item.path) &&
-              !normalizationCollisionPaths.has(scanPathKey(item.path)) &&
-              pdfFilenameNeedsRework(
-                item.filename,
-                organizationFromFolderPath(item.path, h.name, identityFromFilename(item.filename))
-              )
-          )
+        incompleteActivePdfCorrections = incompletePdfs
+          .filter(item => !insideOrganizationRework(item.path))
           .map(item => {
             const kind = artifactKinds.find(candidate => filenameMatchesKind(item.filename, candidate));
             return {
@@ -6292,7 +6294,10 @@ export default function Home() {
         reopenCleanupReview =
           provenanceFailures.length > 0 ||
           matchedDiscoveryFailures.length > 0 ||
-          shouldReopenCleanupReview(requestedActionCount, remainingCount);
+          shouldReopenCleanupReview(
+            requestedActionCount,
+            cleanupCountThatReopens(remainingCount, remainingRework, selectedReworkIds)
+          );
       void rememberSyncReview(pendingSync.systemId, remainingSync, pendingSync.systems, nextUsers);
       if (remainingSync) pendingSyncBySystem.current.set(pendingSync.systemId, remainingSync);
       else pendingSyncBySystem.current.delete(pendingSync.systemId);

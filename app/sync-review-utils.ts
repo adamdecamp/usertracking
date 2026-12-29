@@ -5,6 +5,8 @@ import {existingOrganizationName} from './organization-name.ts';
 type SyncReviewUser = {
   record: UserRecord;
   emailRequired?: boolean | undefined;
+  filenameOnly?: boolean | undefined;
+  possibleMatches?: readonly unknown[] | undefined;
   missingOfficialEmail?: boolean | undefined;
   encryptedFilenameOverride?: boolean | undefined;
 };
@@ -17,6 +19,8 @@ export function syncNewUserReviewText(item: SyncReviewUser) {
     return `Encrypted SAAR accepted by the complete filename gate; PDF contents and signatures were not verified. Official Email remains Missing until entered manually · ${role}`;
   if (item.missingOfficialEmail)
     return `${item.record.email ? 'Official Email was entered manually during Sync Review.' : 'Official Email Missing — manual entry is required in Sync Review or the User Record.'} The validated SAAR remains associated with this user · ${role}`;
+  if (item.filenameOnly)
+    return `This person comes from a file name only. SAAR, Official Email and all documents are Missing. No file is recorded for this person until its name passes the file name check: a name that passes has the form Last_First_(ORG)_Document_DDMMMYYYY, with a document type the app recognises and a date that is not in the future. Rename the file, then run Sync again. This proposal starts unselected; select its check box to add the person${item.possibleMatches?.length ? '. Choosing an existing user record here renames and records nothing' : ''} · ${role}`;
   if (item.emailRequired === false)
     return `Supporting evidence created this record; SAAR and Official Email are Missing · ${role}`;
   return `Email read from the fillable SAAR · ${role}`;

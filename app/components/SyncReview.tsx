@@ -33,6 +33,7 @@ import {
   inProgressSaarLabel
 } from '../application/sync-changed-evidence';
 import {preflightArchivedProposalFilenames} from '../application/sync-saar-account';
+import {reworkNameOnlyRejection} from '../application/scan-rejection';
 import {isInProgressUser} from '../domain/user-account-status';
 import {
   reworkMarkedSaarReturns,
@@ -77,10 +78,11 @@ export function SyncReview({
       initiallyApprovedCandidateIds(pending.candidates, reactivationCandidateIdSet, inProgressUserIds)
     ),
     [reactivationApproved, setReactivationApproved] = useState<string[]>([]);
+  // A person read from a file name alone starts unticked, so nobody is added without a deliberate tick.
   const [discovered, setDiscovered] = useState<ReviewedSyncNewUser[]>(
     pending.newUsers.map(item => ({
       ...item,
-      included: true,
+      included: !item.filenameOnly,
       matchToUserId: item.matchToUserId,
       confirmedNewUser: item.confirmedNewUser ?? !item.possibleMatches?.length
     }))
@@ -117,6 +119,7 @@ export function SyncReview({
     [cleanupPage, setCleanupPage] = useState(0),
     [issueView, setIssueView] = useState<SyncIssueView>('menu'),
     [issuePage, setIssuePage] = useState(0),
+    [reworkNamePage, setReworkNamePage] = useState(0),
     [matchedListPage, setMatchedListPage] = useState(0),
     [movingToNewSaars, setMovingToNewSaars] = useState(false);
   // Lookups built once per change instead of a search of every user and selection for each row.
@@ -182,7 +185,10 @@ export function SyncReview({
     saarIssuePage = paginateItems(newUserSaarCorrections, issuePage),
     unmatchedIssuePage = paginateItems(pending.unmatched, issuePage),
     bypassedIssuePage = paginateItems(timedOutFiles, issuePage),
-    rejectedIssuePage = paginateItems(rejectedFiles, issuePage),
+    reworkNameFiles = rejectedFiles.filter(item => reworkNameOnlyRejection(item.reason)),
+    otherRejectedFiles = rejectedFiles.filter(item => !reworkNameOnlyRejection(item.reason)),
+    rejectedIssuePage = paginateItems(otherRejectedFiles, issuePage),
+    reworkNameIssuePage = paginateItems(reworkNameFiles, reworkNamePage),
     reworkPageIds = reworkPage.items.map(candidate => candidate.id),
     archivePageIds = archivePage.items
       .filter(candidate => !candidate.requiresCandidateId || approvedSet.has(candidate.requiresCandidateId))
@@ -364,7 +370,8 @@ export function SyncReview({
         <summary>How Sync Checked These Files</summary>Sync checked loose files at the top level of each organization it
         covered, plus the active document-type folders and REWORK files. It accepts only readable PDFs and ZIPs that
         hold exactly one readable PDF. A supporting document of any past date can propose a new user, with SAAR and
-        Official Email marked Missing.{' '}
+        Official Email marked Missing. A PDF whose name does not pass the file name check can propose the person its
+        name begins with; no document is recorded for that person and the proposal starts unselected.{' '}
         {legacyMode
           ? 'Legacy Import also accepted looser filenames, read SAAR fields from the PDF when a filename fell short, and rechecked every REWORK file.'
           : pending.fullRescan
@@ -670,7 +677,8 @@ export function SyncReview({
             . A selected ZIP is unzipped to a REWORK_ PDF; the ZIP is{' '}
             {isPortableRoot(pending.handle) ? 'kept' : 'removed only after that PDF passes its SHA-256 check'}. Fix the
             file and its name (REWORK_ can stay). Once the name meets every naming rule, a later Sync removes REWORK_,
-            files the document and matches it automatically.
+            files the document and matches it automatically. A PDF listed here only because its name was refused starts
+            unselected; a ZIP with an invalid name starts selected.
           </p>
           <div className="message-actions">
             <button onClick={togglePageRework}>{allReworkPageSelected ? 'Clear Page' : 'Select All on Page'}</button>
@@ -1012,8 +1020,9 @@ export function SyncReview({
         <>
           <h3>New-User SAARs Requiring Correction</h3>
           <p className="hint">
-            Each of these SAARs failed a check needed to add a new user; the reason is shown. It stays out of the User
-            Directory until it is corrected.
+            Each of these SAARs failed a check needed to add a new user; the reason is shown. The SAAR is not recorded
+            until it is corrected. A person named at the start of its file name can still be proposed under New Users
+            Found in Documents, with SAAR Missing.
           </p>
           <div className="unmatched-list">
             {saarIssuePage.items.map(candidate => (
@@ -1127,18 +1136,41 @@ export function SyncReview({
       {issueView === 'rejected' && rejectedFiles.length > 0 && (
         <>
           <h3>Rejected Files</h3>
-          <p className="hint">
-            Rejected files are not added to the records. Replace them with a readable PDF or a safe ZIP containing
-            exactly one PDF.
-          </p>
-          <div className="unmatched-list">
-            {rejectedIssuePage.items.map((item, index) => (
-              <small key={`${item.filename}:${item.reason}:${issuePage}:${index}`}>
-                {item.filename} · {item.reason}
-              </small>
-            ))}
-          </div>
-          <CleanupPagination {...rejectedIssuePage} onPage={setIssuePage} />
+          {otherRejectedFiles.length > 0 && (
+            <>
+              <p className="hint">
+                Rejected files are not added to the records. Replace them with a readable PDF or a safe ZIP containing
+                exactly one PDF.
+              </p>
+              <div className="unmatched-list">
+                {rejectedIssuePage.items.map((item, index) => (
+                  <small key={`${item.filename}:${item.reason}:${issuePage}:${index}`}>
+                    {item.filename} · {item.reason}
+                  </small>
+                ))}
+              </div>
+              <CleanupPagination {...rejectedIssuePage} onPage={setIssuePage} />
+            </>
+          )}
+          {reworkNameFiles.length > 0 && (
+            <>
+              <h4>REWORK Files Refused For Their Names</h4>
+              <p className="hint">
+                These files were refused for their names, not their contents. Each keeps its REWORK marker and is not
+                added to the records until the name after the marker passes the file name check. A name that passes has
+                the form Last_First_(ORG)_Document_DDMMMYYYY, with a document type the app recognises and a date that is
+                not in the future. Rename the file, then run Sync again.
+              </p>
+              <div className="unmatched-list">
+                {reworkNameIssuePage.items.map((item, index) => (
+                  <small key={`${item.filename}:${reworkNamePage}:${index}`}>
+                    {item.path?.replaceAll('\\', '/').split('/').pop() ?? item.filename} · {item.reason}
+                  </small>
+                ))}
+              </div>
+              <CleanupPagination {...reworkNameIssuePage} onPage={setReworkNamePage} />
+            </>
+          )}
         </>
       )}
       <div className="dialog-actions">
