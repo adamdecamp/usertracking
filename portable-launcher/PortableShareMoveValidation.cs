@@ -88,8 +88,11 @@ internal sealed partial class PortableStorage
             action = MapField(item, "shareMoveAction"),
             bucket = MapField(item, "shareMoveBucket");
         Guid moveId;
+        int fields = item.Count;
         ValidateShareMoveStamp(item, source != null);
         ValidateShareMoveHold(item, source != null);
+        if (item.Count != fields)
+            HeldEvidenceMap.LeaveUnheld(); // A batch does not hold a map with an entry changed like this.
         if (source != null)
         {
             if (
