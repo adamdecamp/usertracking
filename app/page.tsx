@@ -353,7 +353,8 @@ import {
   editedUserEvidenceReconciliation,
   retryableSyncCandidates,
   successfulMatchedProfileCount,
-  dropMatchesBehindUnreworked
+  dropMatchesBehindUnreworked,
+  leaveMatchesUnrecorded
 } from './application/sync-user-match-application';
 
 import {
@@ -5662,8 +5663,6 @@ export default function Home() {
           reworkPaths: selectedRework.map(candidate => candidate.path),
           emailAccepted: validEmail,
           relabel: (previous, next) => relabelUserArtifacts(pendingSync.handle, previous, next, queuedRelabels),
-          leaveUnrecorded: (artifact, target) =>
-            leaveRelabelUnrecorded(pendingSync.handle, artifact, target, queuedRelabels),
           onProgress: (item, target) => {
             processedActions++;
             updateProcessing(
@@ -5881,7 +5880,14 @@ export default function Home() {
         }),
         touchedArtifactKeys = new Set<string>();
       matchedResult.older.push(
-        ...dropMatchesBehindUnreworked(byUser, matchedResult.candidates, pendingSync.users, unreworkedPaths)
+        ...dropMatchesBehindUnreworked(
+          byUser,
+          matchedResult.candidates,
+          pendingSync.users,
+          unreworkedPaths,
+          matchedEvidenceMoves,
+          matchedResult.unrecorded
+        )
       );
       for (const [userId, matches] of byUser)
         for (const match of matches) touchedArtifactKeys.add(`${userId}:${match.kind}`);
@@ -6199,7 +6205,15 @@ export default function Home() {
       setSystems(pendingSync.systems);
       setUsers(nextUsers);
       setSelected(pendingSync.systemId);
+      // Storage is told of the renamed files that the records leave out only once the records are saved: the rename
+      // of a match that an Apply which failed did not record is left for review at Commit.
       await writeSystemManifest(pendingSync.handle, pendingSync.systemId, pendingSync.systems, nextUsers);
+      const leftUnrecorded = await leaveMatchesUnrecorded(
+        matchedResult.unrecorded,
+        queuedRelabels,
+        (artifact, target) => leaveRelabelUnrecorded(pendingSync.handle, artifact, target, queuedRelabels)
+      );
+      matchedDiscoveryFailures.push(...leftUnrecorded.failures);
       let journalFailure = '';
       if (!provenanceFailures.length)
         try {
@@ -6279,7 +6293,7 @@ export default function Home() {
       ).length;
       warnAuditFailure(
         await appendAudit(
-          `${syncModeLabel(pendingSync.mode).toUpperCase()} APPLY: applied ${appliedCandidateCount} independently verified artifact updates, ${appliedExistingMatchCount} operator-confirmed existing profile matches${queuedRelabels.size ? ` (${queuedRelabels.size} file${queuedRelabels.size === 1 ? '' : 's'} renamed on the system folder at Commit)` : ''}${matchedResult.older.length ? ` (${matchedResult.older.length} matched document(s) renamed for their user and not recorded: the user has one as new or newer)` : ''}, and ${appliedNewUserCount} discovered users; ${missingEmailUsers} successfully committed discovered user${missingEmailUsers === 1 ? ' requires' : 's require'} manual Official Email entry; deferred ${remainingUpdateCount} update${remainingUpdateCount === 1 ? '' : 's'} after per-file verification failure; operator approved ${successfulReactivationIds.size} account reactivation${successfulReactivationIds.size === 1 ? '' : 's'} backed by a newer verified active SAAR; resolved ${collisionResolvedIds.size} evidence filename collisions; applied ${pendingSync.disabledStatusUpdates.length} disabled account status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'} from the newest dated SAAR; moved ${reworked.length} correction evidence file${reworked.length === 1 ? '' : 's'} to REWORK filenames in their organization folders${queuedAtCommit(queuedRework.size, reworked.length)}, extracting invalid ZIPs to loose PDFs; compressed ${compressed.length} verified loose PDFs selected by the operator or required for database ingestion and removed their source PDFs after ZIP verification; moved ${moved.length} operator-selected duplicate or superseded files to organization Archive folders${queuedArchives.size ? ` (${queuedArchives.size} committed file${queuedArchives.size === 1 ? '' : 's'} on the system folder at Commit)` : ''}; automatically re-evaluated first-scan evidence after user ingestion; deferred ${remainingCount} cleanup actions; ${pendingSync.unmatched.length} unmatched and ${pendingSync.rejected.length} rejected evidence files; scanned ${pendingSync.scanned} files in ${pendingSync.scanDurationMs} milliseconds`,
+          `${syncModeLabel(pendingSync.mode).toUpperCase()} APPLY: applied ${appliedCandidateCount} independently verified artifact updates, ${appliedExistingMatchCount} operator-confirmed existing profile matches${queuedRelabels.size ? ` (${queuedRelabels.size} file${queuedRelabels.size === 1 ? '' : 's'} renamed on the system folder at Commit)` : ''}${leftUnrecorded.audit}, and ${appliedNewUserCount} discovered users; ${missingEmailUsers} successfully committed discovered user${missingEmailUsers === 1 ? ' requires' : 's require'} manual Official Email entry; deferred ${remainingUpdateCount} update${remainingUpdateCount === 1 ? '' : 's'} after per-file verification failure; operator approved ${successfulReactivationIds.size} account reactivation${successfulReactivationIds.size === 1 ? '' : 's'} backed by a newer verified active SAAR; resolved ${collisionResolvedIds.size} evidence filename collisions; applied ${pendingSync.disabledStatusUpdates.length} disabled account status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'} from the newest dated SAAR; moved ${reworked.length} correction evidence file${reworked.length === 1 ? '' : 's'} to REWORK filenames in their organization folders${queuedAtCommit(queuedRework.size, reworked.length)}, extracting invalid ZIPs to loose PDFs; compressed ${compressed.length} verified loose PDFs selected by the operator or required for database ingestion and removed their source PDFs after ZIP verification; moved ${moved.length} operator-selected duplicate or superseded files to organization Archive folders${queuedArchives.size ? ` (${queuedArchives.size} committed file${queuedArchives.size === 1 ? '' : 's'} on the system folder at Commit)` : ''}; automatically re-evaluated first-scan evidence after user ingestion; deferred ${remainingCount} cleanup actions; ${pendingSync.unmatched.length} unmatched and ${pendingSync.rejected.length} rejected evidence files; scanned ${pendingSync.scanned} files in ${pendingSync.scanDurationMs} milliseconds`,
           pendingSync.systemId
         )
       );
@@ -6333,7 +6347,7 @@ export default function Home() {
         completionPhase,
         processedActions,
         actionTotal,
-        `${appliedCandidateCount} document update${appliedCandidateCount === 1 ? '' : 's'}, ${appliedExistingMatchCount} confirmed user record match${appliedExistingMatchCount === 1 ? '' : 'es'}, ${appliedNewUserCount} new user${appliedNewUserCount === 1 ? '' : 's'}, ${pendingSync.disabledStatusUpdates.length} disabled status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'}, ${successfulReactivationIds.size} user${successfulReactivationIds.size === 1 ? '' : 's'} re-enabled, and ${completedCleanUp} Clean Up action${completedCleanUp === 1 ? '' : 's'} completed.${matchedResult.older.length ? ` ${matchedResult.older.length} matched document${matchedResult.older.length === 1 ? ' was' : 's were'} renamed but not recorded, because the user has one that is as new or newer.` : ''}${remainingUpdateCount ? ` ${remainingUpdateCount} failed evidence update${remainingUpdateCount === 1 ? ' remains' : 's remain'} available for retry without rescanning.` : ''}${continueToCleanup ? ` ${remainingCount} Clean Up action${remainingCount === 1 ? ' is' : 's are'} ready from the main Clean Up button.` : ''}${failures.length ? ` ${failures.length} action${failures.length === 1 ? ' needs' : 's need'} review.` : ''}`
+        `${appliedCandidateCount} document update${appliedCandidateCount === 1 ? '' : 's'}, ${appliedExistingMatchCount} confirmed user record match${appliedExistingMatchCount === 1 ? '' : 'es'}, ${appliedNewUserCount} new user${appliedNewUserCount === 1 ? '' : 's'}, ${pendingSync.disabledStatusUpdates.length} disabled status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'}, ${successfulReactivationIds.size} user${successfulReactivationIds.size === 1 ? '' : 's'} re-enabled, and ${completedCleanUp} Clean Up action${completedCleanUp === 1 ? '' : 's'} completed.${leftUnrecorded.summary}${remainingUpdateCount ? ` ${remainingUpdateCount} failed evidence update${remainingUpdateCount === 1 ? ' remains' : 's remain'} available for retry without rescanning.` : ''}${continueToCleanup ? ` ${remainingCount} Clean Up action${remainingCount === 1 ? ' is' : 's are'} ready from the main Clean Up button.` : ''}${failures.length ? ` ${failures.length} action${failures.length === 1 ? ' needs' : 's need'} review.` : ''}`
       );
       if (failures.length)
         notify(

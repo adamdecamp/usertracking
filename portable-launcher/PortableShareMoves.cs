@@ -296,6 +296,10 @@ internal sealed partial class PortableStorage
                 RequireNewDocumentPathFits(systemId, destination, CommitMoveNameLength);
                 RequireFreeLedgerKey(records, destination);
                 SetAliases(entry, Aliases(entry).Concat(new[] { key }).Where(alias => !SamePath(alias, destination)));
+                // Apply named the file for the name it had (LeaveRelabelUnrecorded). An organize or a rename, which Commit
+                // makes with no record, keeps that; a relabel to another name or any other move does not.
+                if (action != "organize" && action != "rename")
+                    entry.Remove(ShareMoveUnrecordedField);
                 SetShareMoveAction(entry, action, bucket);
                 entry["destination"] = destination;
                 records[destination] = entry;

@@ -6,6 +6,8 @@ import {statusFor} from '../user-status-utils.ts';
 
 export type RelabeledArtifactMove = {before: Artifact; after: Artifact};
 export type RelabeledArtifactIssue = {artifact: Artifact; reason: string};
+/** A matched document under its new name that the records of its user leave out. */
+export type UnrecordedMatch = {artifact: Artifact; target: UserRecord};
 
 export function editedUserEvidenceReconciliation(
   savedRecord: UserRecord,
@@ -59,13 +61,15 @@ export function retryableSyncCandidates(
 
 /**
  * A file that could not be marked REWORK stays on its record. A matched document of that type which is not newer is
- * taken out of the updates again; its filename is returned.
+ * taken out of the updates again; its filename is returned, and the file is added to `unrecorded` (found in `moves`).
  */
 export function dropMatchesBehindUnreworked(
   updates: Map<string, SyncCandidate[]>,
   matched: readonly SyncCandidate[],
   users: readonly UserRecord[],
-  unreworkedPaths: readonly string[]
+  unreworkedPaths: readonly string[],
+  moves: readonly RelabeledArtifactMove[] = [],
+  unrecorded: UnrecordedMatch[] = []
 ) {
   const kept = new Set(unreworkedPaths.map(pathKey)),
     dropped = matched.filter(candidate =>
@@ -84,7 +88,55 @@ export function dropMatchesBehindUnreworked(
       userId,
       candidates.filter(candidate => !dropped.includes(candidate))
     );
+  for (const candidate of dropped) {
+    const artifact = moves.find(move => !!candidate.path && move.after.path === candidate.path)?.after,
+      target = users.find(user => user.id === candidate.userId);
+    if (artifact && target) unrecorded.push({artifact, target});
+  }
   return dropped.map(candidate => candidate.filename);
+}
+
+/**
+ * Once Apply has saved its records: names to storage each renamed file that they leave out, so that a rename which
+ * waits for Commit (its path is in `queued`) is still made there. Not before: a match that Apply did not record, as
+ * it failed, is left for review at Commit. A file that could not be named is taken out of `queued` and gets a line.
+ */
+export async function leaveMatchesUnrecorded(
+  unrecorded: readonly UnrecordedMatch[],
+  queued: Set<string>,
+  leave: (artifact: Artifact, target: UserRecord) => Promise<void>
+) {
+  const failures: string[] = [];
+  let atCommit = 0,
+    renamed = 0;
+  for (const {artifact, target} of unrecorded) {
+    const waits = !!artifact.path && queued.has(artifact.path);
+    try {
+      if (waits) await leave(artifact, target);
+      if (waits) atCommit++;
+      else renamed++;
+    } catch (error) {
+      queued.delete(artifact.path ?? '');
+      failures.push(
+        `${artifact.filename}: the rename waits for Commit and is left for review there (${error instanceof Error ? error.message : String(error)})`
+      );
+    }
+  }
+  const count = (value: number) => `${value} matched document${value === 1 ? '' : 's'}`,
+    summary = [
+      renamed ? `${count(renamed)} ${renamed === 1 ? 'was' : 'were'} renamed but not recorded` : '',
+      atCommit ? `${count(atCommit)} ${atCommit === 1 ? 'is' : 'are'} renamed at Commit and not recorded` : ''
+    ].filter(Boolean);
+  return {
+    failures,
+    /** For the Apply audit line. */
+    audit:
+      renamed + atCommit
+        ? ` (${renamed + atCommit} matched document(s) renamed for their user and not recorded: the user has one as new or newer${atCommit ? `; ${atCommit} of them at Commit` : ''})`
+        : '',
+    /** For the completion text. */
+    summary: summary.length ? ` ${summary.join(', and ')}, because the user has one that is as new or newer.` : ''
+  };
 }
 
 export function successfulMatchedProfileCount(candidates: SyncCandidate[], verifiedArtifactKeys: Set<string>) {
@@ -102,7 +154,8 @@ const documentTime = (filename: string) => parseDate(filename)?.getTime() ?? -In
 /**
  * Renames each matched person's files to the chosen user and returns them as document updates. A file is recorded only
  * when it is newer than the document of its type that the user has, that `approved` is about to record, or that another
- * match brought; `older` lists the others, which only get their new name.
+ * match brought; `older` lists the others, which only get their new name, and `unrecorded` has them for
+ * leaveMatchesUnrecorded.
  */
 export async function applyConfirmedUserMatches({
   items,
@@ -110,7 +163,6 @@ export async function applyConfirmedUserMatches({
   approved,
   reworkPaths,
   relabel,
-  leaveUnrecorded,
   emailAccepted,
   onProgress
 }: {
@@ -124,8 +176,6 @@ export async function applyConfirmedUserMatches({
     previous: UserRecord,
     next: UserRecord
   ) => Promise<{moves: RelabeledArtifactMove[]; issues: RelabeledArtifactIssue[]}>;
-  /** Told of each renamed file that is not recorded, so a rename that waits for Commit is still made there. */
-  leaveUnrecorded?: (artifact: Artifact, target: UserRecord) => Promise<void>;
   emailAccepted: (email: string) => boolean;
   onProgress?: (item: SyncNewUser, target?: UserRecord) => void;
 }) {
@@ -134,17 +184,12 @@ export async function applyConfirmedUserMatches({
     moves: RelabeledArtifactMove[] = [],
     candidates: SyncCandidate[] = [],
     older: string[] = [],
+    unrecorded: UnrecordedMatch[] = [],
     reworked = new Set(reworkPaths.map(pathKey)),
-    unrecorded = async (artifact: Artifact | undefined, target: UserRecord) => {
+    leaveOut = (artifact: Artifact | undefined, target: UserRecord) => {
       if (!artifact) return;
       older.push(artifact.filename);
-      try {
-        await leaveUnrecorded?.(artifact, target);
-      } catch (error) {
-        failures.push(
-          `${artifact.filename}: the rename waits for Commit and is left for review there (${error instanceof Error ? error.message : String(error)})`
-        );
-      }
+      unrecorded.push({artifact, target});
     };
   for (const item of items) {
     const target = users.find(user => user.id === item.matchToUserId);
@@ -183,13 +228,13 @@ export async function applyConfirmedUserMatches({
           ...candidates.filter(sameDocument)
         ];
       if (rivals.some(rival => documentTime(rival.filename) >= documentTime(move.after.filename))) {
-        await unrecorded(move.after, target);
+        leaveOut(move.after, target);
         continue;
       }
       const replaced = candidates.findIndex(sameDocument);
       if (replaced >= 0) {
         const [candidate] = candidates.splice(replaced, 1);
-        await unrecorded(moves.find(made => made.after.path === candidate?.path)?.after, target);
+        leaveOut(moves.find(made => made.after.path === candidate?.path)?.after, target);
       }
       candidates.push({
         id: `identity-match:${item.id}:${kind}`,
@@ -225,5 +270,5 @@ export async function applyConfirmedUserMatches({
     }
     onProgress?.(item, target);
   }
-  return {failures, remaining, moves, candidates, older};
+  return {failures, remaining, moves, candidates, older, unrecorded};
 }

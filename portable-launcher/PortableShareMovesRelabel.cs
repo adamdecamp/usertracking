@@ -225,7 +225,12 @@ internal sealed partial class PortableStorage
         string destination = publicDirectory + "/" + safeName;
         var result = new Dictionary<string, object> { { "sha256", expected } };
         if (SamePath(destination, key))
+        {
             result["alreadyCompleted"] = true;
+            // Asked again while the relabel still waits (an Apply that stopped and is sent again): the answer says so.
+            if (shareSource != null && MapField(records[key], "shareMoveAction") == "relabel")
+                result["queued"] = true;
+        }
         else if (shareSource != null && SamePath(destination, shareSource))
         {
             // Back to where the file still is on the system folder: the move is cancelled, not a clash with itself.
@@ -265,7 +270,8 @@ internal sealed partial class PortableStorage
 
     // A matched document that Apply gives the name of its user and leaves out of the records on purpose, as the user
     // has one as new or newer. relative: the name its relabel waits under. Commit then applies that relabel with
-    // neither name in the records (AppliesWithoutRecord); the move keeps this through a review and Try Again.
+    // neither name in the records (AppliesWithoutRecord); the move keeps this through a review and Try Again, and
+    // loses it when it is chained to another name (QueueHashedShareMove).
     private string LeaveRelabelUnrecorded(string systemId, string relative, string filename)
     {
         var records = ReadLocalEvidenceMap(systemId);

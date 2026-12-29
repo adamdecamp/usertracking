@@ -949,4 +949,116 @@ internal static partial class PortableStorageTests
             );
         }
     }
+
+    // The name of an unrecorded relabel is the one Apply named. The answer of a relabel asked for again says that it
+    // still waits, so an Apply that is sent again names it. An organize chained onto it keeps this, as Commit makes an
+    // organize with no record. A relabel chained to another name was not named for that one: it is left for review
+    // until it is. A value that is not true or false is an invalid map.
+    private static void RunUnrecordedRelabelChained(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smrun-unrecorded-chain");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "UnrecChainHolder");
+            string[] sources = new[] { "UnrecAgain", "UnrecOrganized", "UnrecChained" }.Select(DocumentPath).ToArray(),
+                targets =
+                {
+                    DocumentPath("UnrecAgainUser"),
+                    DocumentPath("UnrecOrganizedUser"),
+                    DocumentPath("UnrecChainedUser"),
+                };
+            string other = DocumentPath("UnrecChainedOther"),
+                organized = OrganizeTraining + Path.GetFileName(targets[1]),
+                invalid = "InvalidDataException: A local evidence-map file move is invalid.";
+            foreach (string source in sources)
+                AddSharedFile(fixture, source, "older document " + source);
+            Publish(fixture);
+            Func<string, string, bool, Dictionary<string, object>> relabel = (path, name, unrecorded) =>
+                Decode(
+                    fixture.Storage.RelabelUserEvidence(
+                        fixture.SystemId,
+                        path,
+                        "GOV",
+                        "DoD Cyber Cert",
+                        Path.GetFileName(name),
+                        null,
+                        false,
+                        unrecorded
+                    )
+                );
+            relabel(sources[0], targets[0], false);
+            // Apply stopped before it named the file, and is sent again with the old name of the file.
+            Dictionary<string, object> again = relabel(sources[0], targets[0], false);
+            Assert(
+                Equals(again["alreadyCompleted"], true)
+                    && again.ContainsKey("queued")
+                    && Equals(again["queued"], true)
+                    && (string)again["path"] == targets[0],
+                "A relabel asked for again that still waits says so: " + Json.Serialize(again)
+            );
+            relabel(targets[0], targets[0], true);
+            for (int index = 1; index < 3; index++)
+            {
+                relabel(sources[index], targets[index], false);
+                relabel(targets[index], targets[index], true);
+            }
+            string text = MapEntryRejection(
+                fixture.Storage,
+                fixture.SystemId,
+                targets[0],
+                entry => entry["shareMoveUnrecorded"] = "yes"
+            );
+            Organize(fixture, targets[1], "DTA Training");
+            Dictionary<string, object> chained = relabel(sources[2], other, false);
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                text == invalid
+                    && Equals(map[organized]["shareMoveUnrecorded"], true)
+                    && (string)map[organized]["shareMoveAction"] == "relabel"
+                    && Equals(chained["queued"], true)
+                    && (string)chained["path"] == other
+                    && (string)map[other]["shareSource"] == sources[2]
+                    && !map[other].ContainsKey("shareMoveUnrecorded"),
+                "Only the name that Apply named is left unrecorded: " + text + " " + Json.Serialize(map[other])
+            );
+            Dictionary<string, object> result = Publish(fixture);
+            map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            string never =
+                "COMMIT FILE MOVE REVIEW: "
+                + sources[2]
+                + " → "
+                + other
+                + " (relabel) not moved: no record names this file";
+            Assert(
+                MoveCount(result, "applied") == 2
+                    && MoveCount(result, "reviewed") == 1
+                    && File.Exists(SharePath(fixture, targets[0]))
+                    && File.Exists(SharePath(fixture, organized))
+                    && File.Exists(SharePath(fixture, sources[2]))
+                    && !File.Exists(SharePath(fixture, other))
+                    && !File.Exists(SharePath(fixture, targets[2]))
+                    && Strings(result["moveLines"]).Contains(never)
+                    && !((Dictionary<string, object>)map[sources[2]]["shareMoveReview"]).ContainsKey("unrecorded"),
+                "A relabel chained to a name that Apply did not name is left for review: " + MoveLines(result)
+            );
+            text = MapEntryRejection(
+                fixture.Storage,
+                fixture.SystemId,
+                sources[2],
+                entry => ((Dictionary<string, object>)entry["shareMoveReview"])["unrecorded"] = 1
+            );
+            Dictionary<string, object> retried = PostReview(fixture, "retry", sources[2], sources[2]);
+            relabel(other, other, true);
+            result = Publish(fixture);
+            Assert(
+                text == "InvalidDataException: A local evidence-map file move review is invalid."
+                    && (string)retried["to"] == other
+                    && MoveCount(result, "applied") == 1
+                    && MoveCount(result, "reviewed") == 0
+                    && File.Exists(SharePath(fixture, other))
+                    && !File.Exists(SharePath(fixture, sources[2])),
+                "Named for its new name, the relabel is made: " + text + " " + MoveLines(result)
+            );
+        }
+    }
 }
