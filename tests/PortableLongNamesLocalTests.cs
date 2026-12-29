@@ -1252,18 +1252,28 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A first-time organize of a committed Document reads the map from its file four times.
+    // A first-time organize of a committed Document reads the map from its file four times on its own route. As the
+    // one item of a batch it reads it once, because a batch holds a copy of the map (HeldEvidenceMap).
     private static void RunFolderLinkOrganizeReads(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "ln-flc-organize");
         using (fixture.Storage)
         {
-            string source = (string)CommitDocument(fixture, "Counted")["path"];
-            Dictionary<string, object> organize = null;
-            int[] counts = FolderLinkCounts(() => organize = OrganizeBatchItem(fixture, source, "DTA Training"));
+            string source = (string)CommitDocument(fixture, "Counted")["path"],
+                batched = (string)CommitDocument(fixture, "CountedInBatch")["path"];
+            Dictionary<string, object> organize = null,
+                item = null;
+            int[] counts = FolderLinkCounts(() =>
+                    organize = Decode(fixture.Storage.OrganizeEvidence(fixture.SystemId, source, "DTA Training"))
+                ),
+                inBatch = FolderLinkCounts(() => item = OrganizeBatchItem(fixture, batched, "DTA Training"));
             Assert(
                 Equals(organize["queued"], true) && counts[0] == 4 && counts[2] == 0,
                 "A first-time organize reads the map four times and walks no path of it. " + String.Join(",", counts)
+            );
+            Assert(
+                Equals(item["queued"], true) && inBatch[0] == 1 && inBatch[2] == 0,
+                "The same organize as a batch item reads the map once. " + String.Join(",", inBatch)
             );
         }
     }
