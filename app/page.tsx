@@ -299,7 +299,7 @@ import {
   syncReviewIsCurrent
 } from './application/sync-review-guard';
 import {commitWarningsAuditSuffix, SystemCommitPayloadCache} from './application/system-commit-service';
-import {verificationSessionNotice} from './application/storage-verification';
+import {startupCheckTimer, verificationSessionNotice} from './application/storage-verification';
 import {validateOperatorFullName} from './operator-identity';
 import type {
   ArchiveCandidate,
@@ -339,6 +339,7 @@ import {
 import {
   changedLocalCopyNotice,
   droppedMappingsNotice,
+  organizationListRecovery,
   readOnlyRecoveryFor,
   type ReadOnlyRecovery
 } from './application/read-only-recovery';
@@ -1283,9 +1284,20 @@ export default function Home() {
           }
           return;
         }
-        const {target, root} = restored;
-        setSyncOrganizations(await organizationFolderNames(root));
+        const {target, root} = restored,
+          times = startupCheckTimer();
+        // Only the Sync scope uses the list. Full Access reads it after the notice; a failure there ends in Read-Only.
+        let organizationsFailed = false;
+        const loadOrganizations = async () => {
+          try {
+            setSyncOrganizations(await organizationFolderNames(root));
+          } catch (error) {
+            organizationsFailed = true;
+            throw error;
+          }
+        };
         if (accessMode === 'read-only') {
+          await loadOrganizations();
           try {
             if (!restoredFromShared) {
               const shared = await readManifestAfterStorageSettles(root);
@@ -1325,8 +1337,9 @@ export default function Home() {
           }
           return;
         }
-        const startupLease = await acquireLeaseOrTakeOver(root, sessionId);
+        const startupLease = await times.fullAccess(acquireLeaseOrTakeOver(root, sessionId));
         if (!startupLease.acquired) {
+          await loadOrganizations();
           const holder = leaseHolderMessage(startupLease),
             error = new SessionLeaseLostError(holder);
           presentLastLogon(await readLastLogon(root).catch(() => emptyLastLogonRecord()), target, restored.nextSystems);
@@ -1350,10 +1363,11 @@ export default function Home() {
             status: 'checking',
             message: 'Checking records, backup, and audit log…'
           });
-          const verification = await verifyMappedStorageHealth(root, target, true, true);
+          const verification = await times.check(verifyMappedStorageHealth(root, target, true, true));
           if (verification.manifest) await applyVerifiedSystemManifest(target, verification.manifest);
           recordVerificationRecovery(target, verification);
           presentLastLogon(verification.lastLogon, target, restored.nextSystems);
+          await loadOrganizations();
           lastActivity.current = Date.now();
           setSessionState('active');
           setSessionMessage(verificationSessionNotice(verification));
@@ -1363,16 +1377,20 @@ export default function Home() {
               status: 'healthy',
               lastSaved: verification.saved,
               lastBackup: verification.backup,
-              message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked at start-up.${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
+              message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked at start-up.${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}${times.statusNote(verification)}`
             }
           }));
           warnAuditFailure(
             await appendAudit(
-              `FULL ACCESS SESSION START: startup health verified; manifest SHA-256 ${verification.manifestSha256}; selected saved folder mapping restored`,
+              `FULL ACCESS SESSION START: startup health verified; manifest SHA-256 ${verification.manifestSha256}; selected saved folder mapping restored${times.auditSuffix(verification)}`,
               target
             )
           );
         } catch (error) {
+          if (organizationsFailed) {
+            await releaseLease(root, sessionId);
+            return organizationListRecovery(error, target, reportOperationalError, activateReadOnlyRecovery);
+          }
           if (await offerLegacyWorkspaceRecovery(error, root, target, 'Startup storage verification failed.')) return;
           await releaseLease(root, sessionId);
           const reported = await reportOperationalError('Startup storage verification failed.', error, target, {

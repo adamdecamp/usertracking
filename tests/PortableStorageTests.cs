@@ -8806,6 +8806,7 @@ internal static partial class PortableStorageTests
         RunExpireLeasesSkipsBusyLease(Path.GetDirectoryName(root));
         RunPendingPublicationStaleAtFolderChoice(Path.GetDirectoryName(root));
         RunAuditNewestFileCheckpoint(Path.GetDirectoryName(root));
+        RunStartupAuditCheckpoint(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
         RunNewSaarsFolder(Path.GetDirectoryName(root));
         RunNewSaarRoutes(Path.GetDirectoryName(root));
@@ -12520,10 +12521,28 @@ internal static partial class PortableStorageTests
             "An interrupted newest backup without a SHA-256 sidecar must be skipped in favor of the newest valid verified backup instead of locking the operator out."
         );
         File.Delete(interruptedBackup);
+        var startupWall = System.Diagnostics.Stopwatch.StartNew();
         string startupVerification = storage.VerifyLatest("mapping-key", "system-1", true);
+        long startupWallMilliseconds = startupWall.ElapsedMilliseconds;
+        System.Text.RegularExpressions.Match startupStages = System.Text.RegularExpressions.Regex.Match(
+            startupVerification,
+            "\"stageMilliseconds\":\\{\"records\":(\\d+),\"audit\":(\\d+),\"backup\":(\\d+),\"localCopy\":(\\d+)\\}"
+        );
+        Assert(
+            startupStages.Success
+                && Enumerable
+                    .Range(1, 4)
+                    .Sum(group => Int64.Parse(startupStages.Groups[group].Value, CultureInfo.InvariantCulture))
+                    <= startupWallMilliseconds,
+            "The four stage times of a start-up check together are no longer than the check itself."
+        );
         Assert(
             startupVerification.Contains("\"healthy\":true")
                 && startupVerification.Contains("\"auditVerification\":\"verified-checkpoint\"")
+                && System.Text.RegularExpressions.Regex.IsMatch(
+                    startupVerification,
+                    "\"stageMilliseconds\":\\{\"records\":\\d+,\"audit\":\\d+,\"backup\":\\d+,\"localCopy\":\\d+\\}"
+                )
                 && storage.VerifyLatest("mapping-key", "system-1").Contains("\"auditVerification\":\"full-chain\""),
             "Startup should reuse the recently fully verified, Windows-user-protected audit checkpoint while explicit verification still checks the whole chain."
         );
@@ -12545,7 +12564,13 @@ internal static partial class PortableStorageTests
         File.WriteAllBytes(auditPath, intactAuditBytes);
         Assert(
             storage.VerifyLatest("mapping-key", "system-1", true).Contains("\"auditVerification\":\"full-chain\""),
-            "After an audit file changes, startup must keep verifying the whole chain until a new checkpoint is recorded."
+            "After an audit file changes, startup verifies the whole chain once and records a new checkpoint."
+        );
+        Assert(
+            storage
+                .VerifyLatest("mapping-key", "system-1", true)
+                .Contains("\"auditVerification\":\"verified-checkpoint\""),
+            "The start-up check after that complete one uses the checkpoint it recorded."
         );
         byte[] verifiedManifestBytes = File.ReadAllBytes(manifestPathForLockTest),
             verifiedChecksumBytes = File.ReadAllBytes(manifestChecksumPath);

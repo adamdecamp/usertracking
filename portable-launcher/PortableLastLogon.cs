@@ -37,14 +37,19 @@ internal sealed partial class PortableStorage
         }
         AuditState full = VerifyAuditChainWithRetry(directory);
         if (
-            cached == null
-            || cached.Entries != full.Entries
-            || !String.Equals(cached.HeadHash, full.HeadHash, StringComparison.OrdinalIgnoreCase)
+            cached != null
+            && (
+                cached.Entries != full.Entries
+                || !String.Equals(cached.HeadHash, full.HeadHash, StringComparison.OrdinalIgnoreCase)
+            )
         )
             return full;
-        // The checkpoint covers exactly the chain just verified, so record the full verification on it, with the file
-        // lengths and times read during that verification. The audit lock and a second checkpoint read make sure no
-        // entry was appended in between.
+        // An empty history has nothing to read again, and no lock file is made for it.
+        if (cached == null && full.Entries == 0)
+            return full;
+        // Remember the complete verification, with the file lengths and times read before each file was read, so the
+        // first audited action of this run does not read the whole history again. The audit lock and a second
+        // checkpoint read make sure no entry was appended in between.
         try
         {
             using (AcquireAuditFileLock(directory))
@@ -56,15 +61,62 @@ internal sealed partial class PortableStorage
                     && String.Equals(locked.HeadHash, full.HeadHash, StringComparison.OrdinalIgnoreCase)
                 )
                 {
+                    // The checkpoint covers exactly the chain just verified, so record the full verification on it.
                     locked.Incremental = true;
                     locked.FullVerifiedAtUtc = now.ToString("o", CultureInfo.InvariantCulture);
                     locked.FileStamps = full.FileStamps;
                     SaveAuditCheckpoint(directory, locked);
                 }
+                else if (locked == null && cached == null)
+                    SaveStartupAuditCheckpoint(directory, full);
             }
         }
         catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
         return full;
+    }
+
+    // No checkpoint matched the audit files, at start-up and again under the audit lock, and the whole chain has just
+    // passed its check. The saved lengths and times are the ones read before each file was read: an entry or a file
+    // added since then leaves them not matching, and the next check reads the whole chain again. The anchor log is not
+    // read here, so the anchor this Windows user last verified stays as it was remembered; the first audited action
+    // still verifies the anchor log against it (EnsureAuditAnchor).
+    private void SaveStartupAuditCheckpoint(string directory, AuditState full)
+    {
+        string root = Path.GetDirectoryName(Path.GetDirectoryName(directory));
+        if (String.IsNullOrWhiteSpace(root))
+            return;
+        full.AnchorHash = ExpectedLocalAuditAnchorHash(root);
+        SaveAuditCheckpoint(directory, full);
+    }
+
+    // The time each stage of the storage check took, for stageMilliseconds in its answer. A stage ended twice adds up.
+    // It is kept in this partial, beside the start-up audit check it times, to leave PortableStorage.cs its line budget.
+    private sealed class StageClock
+    {
+        // The page refuses a stage longer than a day (decodeStorageVerificationResponse). The stopwatch also counts
+        // while the computer sleeps, so a longer stage is answered as one day and a healthy check is never refused.
+        internal const long StageLimitMilliseconds = 24L * 60 * 60 * 1000;
+
+        private readonly System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+        internal readonly Dictionary<string, object> Stages = new Dictionary<string, object>
+        {
+            { "records", 0L },
+            { "audit", 0L },
+            { "backup", 0L },
+            { "localCopy", 0L },
+        };
+
+        internal void End(string stage)
+        {
+            Add(stage, watch.ElapsedMilliseconds);
+            watch.Restart();
+        }
+
+        internal void Add(string stage, long milliseconds)
+        {
+            Stages[stage] = Math.Min(StageLimitMilliseconds, (long)Stages[stage] + Math.Max(0L, milliseconds));
+        }
     }
 
     public string ReadLastLogon(string systemId)
