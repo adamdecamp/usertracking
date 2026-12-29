@@ -2805,6 +2805,7 @@ internal sealed partial class PortableStorage : IDisposable
             throw new FileNotFoundException("The current records file is missing.");
         string fullyVerifiedCatalogHash,
             storedMinimum;
+        var clock = new StageClock();
         Dictionary<string, object> manifestDatabase = ReadManifestFullyVerified(
             Root(systemId),
             manifestPath,
@@ -2812,9 +2813,11 @@ internal sealed partial class PortableStorage : IDisposable
             out fullyVerifiedCatalogHash,
             out storedMinimum
         );
+        clock.End("records");
         AuditState audit = startup
             ? VerifyAuditChainForStartup(SupportDirectory(Root(systemId), "Audit Logs"))
             : VerifyAuditChain(SupportDirectory(Root(systemId), "Audit Logs"));
+        clock.End("audit");
         bool checksumInitialized = false;
         string manifestSha256;
         if (File.Exists(manifestPath + ".sha256"))
@@ -2823,6 +2826,7 @@ internal sealed partial class PortableStorage : IDisposable
         {
             manifestSha256 = null;
         }
+        clock.End("records");
         string latest;
         Dictionary<string, object> envelope;
         var rejectedBackups = new List<string>();
@@ -2858,6 +2862,7 @@ internal sealed partial class PortableStorage : IDisposable
             WriteManifestChecksum(manifestPath, manifestSha256);
             checksumInitialized = true;
         }
+        clock.End("backup");
         // Reuse this fully verified database in the browser instead of forcing a second
         // catalog-and-shard read across a slow SMB/VPN connection. Full Access also uses
         // a checksum-protected local working database so routine edits do not touch SMB.
@@ -2919,6 +2924,7 @@ internal sealed partial class PortableStorage : IDisposable
             WriteLocalWorkspaceDatabase(workspaceRoot, manifestDatabase, manifestSha256, false);
         }
         QuarantineMismatchedSaarCopies(systemId, workspaceRoot, manifestDatabase);
+        clock.End("localCopy");
         string recoveryWarning =
             rejectedBackups.Count == 0 && !backupRebuilt
                 ? ""
@@ -2939,6 +2945,7 @@ internal sealed partial class PortableStorage : IDisposable
                 { "auditEntries", audit.Entries },
                 { "auditHeadHash", audit.HeadHash },
                 { "auditVerification", audit.Incremental ? "verified-checkpoint" : "full-chain" },
+                { "stageMilliseconds", clock.Stages },
                 { "lastLogon", LastLogonResult(audit) },
                 { "manifestSha256", manifestSha256 },
                 { "checksumInitialized", checksumInitialized },

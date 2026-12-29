@@ -104,9 +104,13 @@ test('launch discovers new local organization folders without starting Sync', ()
     page.indexOf('// Persist only the actively leased system')
   );
   assert.match(startup, /setSyncOrganizations\(await organizationFolderNames\(root\)\)/);
+  // Read-Only reads the list first, as before. Full Access reads it after the Previous Application Logon notice
+  // (tests/startup-check-times.test.ts); every way a start can go reads it.
   assert.ok(
     startup.indexOf('setSyncOrganizations(await organizationFolderNames(root))') <
       startup.indexOf("if(accessMode==='read-only')")
   );
+  assert.match(startup, /if\(accessMode==='read-only'\)\{await loadOrganizations\(\);try\{/);
+  assert.equal(startup.split('await loadOrganizations();').length - 1, 3);
   assert.doesNotMatch(startup, /syncMapped\s*\(/);
 });

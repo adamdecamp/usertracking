@@ -215,6 +215,7 @@ tests/lease-renew-grace.test.ts
 tests/timed-out-change-outcome.test.ts
 tests/launcher-busy-pc.test.ts
 tests/slow-launcher-notice.test.ts
+tests/startup-check-times.test.ts
 tests/ui-ux-review.test.ts
 tests/ui-audit-batch-1.test.ts
 tests/type-scale.test.ts

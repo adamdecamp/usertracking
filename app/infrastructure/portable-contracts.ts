@@ -430,12 +430,26 @@ export const decodeLastLogonRecord: RuntimeDecoder<LastLogonRecord> = value => {
   };
 };
 
+/** How long each stage of the launcher's storage check took, in whole milliseconds. */
+export type StorageVerificationStageMilliseconds = {
+  /** Reading and checking the records catalog and every records section. */
+  records: number;
+  /** The audit-log check; auditVerification says which kind ran. */
+  audit: number;
+  /** Reading and checking the newest backup, and making a replacement when none was usable. */
+  backup: number;
+  /** Bringing this computer's local copy up to date with the checked records. */
+  localCopy: number;
+};
 export type StorageVerificationResponse = {
   saved: string;
   backup: string;
   filename: string;
   auditEntries: number;
   auditHeadHash: string;
+  /** full-chain: every audit file was read. verified-checkpoint: only the files' names, sizes and times were compared. */
+  auditVerification?: 'full-chain' | 'verified-checkpoint' | undefined;
+  stageMilliseconds?: StorageVerificationStageMilliseconds | undefined;
   manifestSha256: string;
   lastLogon?: LastLogonRecord | undefined;
   checksumInitialized?: boolean | undefined;
@@ -455,12 +469,34 @@ export const decodeStorageVerificationResponse: RuntimeDecoder<StorageVerificati
     auditHeadHash = stringValue(record.auditHeadHash, context, '$.auditHeadHash', 64);
   if (!sha256(manifestSha256) || !sha256(auditHeadHash))
     throw new Error(`${context} returned an invalid cryptographic hash.`);
+  const auditVerification = optionalString(record, 'auditVerification', context, 30);
+  if (
+    auditVerification !== undefined &&
+    auditVerification !== 'full-chain' &&
+    auditVerification !== 'verified-checkpoint'
+  )
+    throw new RuntimeDecodeError(context, '$.auditVerification', 'full-chain or verified-checkpoint');
+  let stageMilliseconds: StorageVerificationStageMilliseconds | undefined;
+  if (record.stageMilliseconds !== undefined) {
+    const stages = objectValue(record.stageMilliseconds, context, '$.stageMilliseconds'),
+      // A day is far beyond any check; the limit only refuses a value that cannot be a duration.
+      stage = (key: keyof StorageVerificationStageMilliseconds) =>
+        numberValue(stages[key], context, `$.stageMilliseconds.${key}`, 0, 24 * 60 * 60 * 1000);
+    stageMilliseconds = {
+      records: stage('records'),
+      audit: stage('audit'),
+      backup: stage('backup'),
+      localCopy: stage('localCopy')
+    };
+  }
   return {
     saved: stringValue(record.saved, context, '$.saved', 50),
     backup: stringValue(record.backup, context, '$.backup', 50),
     filename: stringValue(record.filename, context, '$.filename', 500),
     auditEntries: numberValue(record.auditEntries, context, '$.auditEntries'),
     auditHeadHash,
+    auditVerification,
+    stageMilliseconds,
     manifestSha256,
     lastLogon: record.lastLogon === undefined ? undefined : decodeLastLogonRecord(record.lastLogon),
     checksumInitialized: optionalBoolean(record, 'checksumInitialized', context),

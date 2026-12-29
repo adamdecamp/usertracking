@@ -231,10 +231,12 @@ test('taking over asks for a reason, then a confirmation naming the computer and
 });
 
 test('the take-over is wired from both Full Access acquires to the launcher', () => {
-  assert.equal(pageOnly.match(/await acquireLeaseOrTakeOver\(root,sessionId\)/g)?.length, 2);
+  assert.equal(pageOnly.match(/await (?:times\.fullAccess\()?acquireLeaseOrTakeOver\(root,sessionId\)/g)?.length, 2);
+  assert.equal(pageOnly.match(/acquireLeaseOrTakeOver\(root,sessionId\)/g)?.length, 2);
   // The startup sign-in and Switch to Full Access offer the take-over. Reconnect and the Read-Only backup recovery
   // keep the plain acquire; a refusal there still names the pending Commit through leaseHolderMessage.
-  assert.match(pageOnly, /const startupLease=await acquireLeaseOrTakeOver\(root,sessionId\);/);
+  // The startup sign-in also measures how long taking Full Access took (tests/startup-check-times.test.ts).
+  assert.match(pageOnly, /const startupLease=await times\.fullAccess\(acquireLeaseOrTakeOver\(root,sessionId\)\);/);
   assert.match(
     pageOnly,
     /trackerWindow\(\)\.__trackerAccessMode='full';const lease=await acquireLeaseOrTakeOver\(root,sessionId\);if\(!lease\.acquired\)throw new SessionLeaseLostError\(leaseHolderMessage\(lease\)\);try\{const verification/

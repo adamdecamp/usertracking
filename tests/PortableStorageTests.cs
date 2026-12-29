@@ -8806,6 +8806,7 @@ internal static partial class PortableStorageTests
         RunExpireLeasesSkipsBusyLease(Path.GetDirectoryName(root));
         RunPendingPublicationStaleAtFolderChoice(Path.GetDirectoryName(root));
         RunAuditNewestFileCheckpoint(Path.GetDirectoryName(root));
+        RunStartupAuditCheckpoint(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
         RunNewSaarsFolder(Path.GetDirectoryName(root));
         RunNewSaarRoutes(Path.GetDirectoryName(root));
@@ -12524,6 +12525,10 @@ internal static partial class PortableStorageTests
         Assert(
             startupVerification.Contains("\"healthy\":true")
                 && startupVerification.Contains("\"auditVerification\":\"verified-checkpoint\"")
+                && System.Text.RegularExpressions.Regex.IsMatch(
+                    startupVerification,
+                    "\"stageMilliseconds\":\\{\"records\":\\d+,\"audit\":\\d+,\"backup\":\\d+,\"localCopy\":\\d+\\}"
+                )
                 && storage.VerifyLatest("mapping-key", "system-1").Contains("\"auditVerification\":\"full-chain\""),
             "Startup should reuse the recently fully verified, Windows-user-protected audit checkpoint while explicit verification still checks the whole chain."
         );
