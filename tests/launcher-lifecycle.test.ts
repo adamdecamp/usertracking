@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {formatDeleteUserCompletionAudit} from '../app/application/user-deletion-service.ts';
+import {syncEndedEarly} from '../app/application/sync-run-moves.ts';
 import {readPageSource} from './page-source.ts';
 
 const page = readPageSource();
@@ -287,9 +288,10 @@ test('lease loss stops active work and preserves the current Sync review', () =>
   assert.match(apply, /if\(error instanceof SessionLeaseLostError\)throw error/g);
   assert.match(apply, /pendingSyncBySystem\.current\.set\(failedSystemId,pendingSync\)/);
   assert.match(apply, /Sync Paused/);
-  assert.match(
-    page,
-    /Sync paused because Full Access was lost\. The saved records were not replaced\.[\s\S]*?\{audit:false/
+  assert.match(page, /showOperationalError\(`\$\{ended\.paused\}\$\{stopNote\}`,error,systemId,\{audit:false/);
+  assert.equal(
+    syncEndedEarly(false).paused,
+    'Sync paused because Full Access was lost. The saved records were not replaced.'
   );
 });
 

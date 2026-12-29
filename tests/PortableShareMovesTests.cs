@@ -7,8 +7,8 @@ using System.Linq;
 using System.Text;
 
 // The move ledger (local-first PR 8a): a queued move of a committed Document changes only the local evidence map, reads
-// see the logical state, Read-Only never reads the local copy, a Full Rescan is refused at run start while moves wait,
-// and Commit refuses while ledger entries exist (this release cannot apply them). All names and files are synthetic.
+// see the logical state, Read-Only never reads the local copy, the listings of a Full Rescan are not refused while moves
+// wait, and Commit refuses while ledger entries exist (this release cannot apply them). All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private static Dictionary<string, Dictionary<string, object>> MoveLedgerMap(
@@ -299,19 +299,8 @@ internal static partial class PortableStorageTests
                 "Normalize and Rework refuse the archived name, in a run too: " + String.Join(" | ", waitingRefusals)
             );
 
-            // A Full Rescan is refused when a run starts; scan?full=1 and locations?full=1 inside a run are not, and list
-            // the waiting move as done (PortableShareMovesListingTests.cs).
-            const string refusal = "InvalidDataException: Commit the 1 waiting file move before a Full Rescan.";
-            string[] refusals =
-            {
-                RefusalMessage(() => storage.RunSyncPipeline(systemId, "ledger-rules", true, null, false)),
-                RefusalMessage(() => storage.ProcessReworkRetention(systemId, "ledger-rules", true)),
-                RefusalMessage(() => storage.RestoreActiveEvidence(systemId, Encoding.UTF8.GetBytes("{\"items\":[]}"))),
-            };
-            Assert(
-                refusals.All(message => message == refusal),
-                "Every Full Rescan start is refused while a move waits: " + String.Join(" | ", refusals)
-            );
+            // A Full Rescan is not refused while a move waits (PortableSyncRunCasesTests.cs has the start of a run); its
+            // listings show the waiting move as done (PortableShareMovesListingTests.cs).
             failure =
                 RefusalMessage(() => storage.ListEvidenceLocations(systemId, null, true))
                 ?? RefusalMessage(() => storage.ScanWithJournal(systemId, "ledger-rules", true));
@@ -338,11 +327,8 @@ internal static partial class PortableStorageTests
             );
             int countFromMap = WaitingMoveStatus(storage, systemId, out workPending);
             Assert(
-                countFromMap == 1
-                    && workPending
-                    && (int)InvokePrivate(storage, "PendingShareMoveCount", systemId) == 1
-                    && RefusalMessage(() => storage.ProcessReworkRetention(systemId, "ledger-rules", true)) == refusal,
-                "A status record without move counts still reports the move and refuses a Full Rescan."
+                countFromMap == 1 && workPending && (int)InvokePrivate(storage, "PendingShareMoveCount", systemId) == 1,
+                "A status record without move counts still reports the move."
             );
             InvokePrivate(storage, "WriteLocalEvidenceMap", systemId, MoveLedgerMap(storage, systemId));
 

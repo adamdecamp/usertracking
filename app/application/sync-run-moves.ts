@@ -114,6 +114,41 @@ export const heldMovesNote = (count = 0) =>
 export const queuedMovesStopNote = ' File moves already queued are cancelled or applied at the next Commit.';
 
 /**
+ * What a Sync that ends early says of the saved records. recorded: a Full Rescan with the launcher first ran the file
+ * moves that record changes had queued and saved the records that gave (local-first PR 9f), so the records were saved
+ * once before the scan.
+ */
+export const syncEndedEarly = (recorded: boolean) =>
+  recorded
+    ? {
+        stopped:
+          'Sync was stopped. Recording queued file moves ran first and saved the records. No scan results were applied.',
+        paused:
+          'Sync paused because Full Access was lost. Recording queued file moves ran first and saved the records. After that the saved records were not replaced.',
+        failed:
+          'Sync failed. Recording queued file moves ran first and saved the records. After that the saved records were not replaced.'
+      }
+    : {
+        stopped: 'Sync was stopped. No scan results or record changes were applied.',
+        paused: 'Sync paused because Full Access was lost. The saved records were not replaced.',
+        failed: 'Sync failed. The saved records were not replaced.'
+      };
+
+/**
+ * A Full Rescan goes on when a queued request could not be run: the request stays in the system's queue, and the next
+ * Commit or Full Rescan runs it again. Empty when none stayed.
+ */
+export function queuedMovesKeptWarning(
+  systems: readonly {id: string; pendingEvidenceMoves?: readonly unknown[] | undefined}[],
+  systemId: string
+) {
+  const count = systems.find(item => item.id === systemId)?.pendingEvidenceMoves?.length ?? 0;
+  return count
+    ? `${count} queued file move request${count === 1 ? '' : 's'} could not be recorded and stay${count === 1 ? 's' : ''} queued for the next Commit or Full Rescan. This Full Rescan continues.`
+    : '';
+}
+
+/**
  * No Sync starts while a Commit runs: before the run's review is saved nothing holds its moves, so that Commit would
  * cancel them. A Commit does not start while a Sync runs (`commitSession`).
  */

@@ -531,17 +531,21 @@ internal static partial class PortableStorageTests
     }
 
     // Archive recovery beside waiting moves: a record of a waiting file is not missing, and no archived file is put
-    // back under a name a move holds.
+    // back under a name a move holds. The records follow the move, as they do after the settle step of a Full Rescan
+    // (PortableSyncRun.cs), which this request runs first.
     private static void RunListingRecovery(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "listing-recovery");
         using (fixture.Storage)
         {
             const string archive = "Organizations/GOV/GOV Archive/2026-01-02/";
-            string source = (string)CommitDocument(fixture, "Active")["path"],
+            Dictionary<string, object> waiting = CommitDocument(fixture, "Active");
+            string source = (string)waiting["path"],
                 file = "Renamed_" + Path.GetFileName(source),
                 name = OrganizeCyber + file;
             Rename(fixture, source, file);
+            PointArtifact(waiting, name);
+            SaveRecords(fixture);
             AddSharedFile(fixture, archive + file, "recovery older");
             HideWaitingMoves(fixture);
             string before = ShareState(fixture);

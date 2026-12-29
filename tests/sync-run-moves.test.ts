@@ -8,9 +8,11 @@ import {
   keptAfterCommitMessage,
   organizingEvidenceDetail,
   queuedMoveGoneMessage,
+  queuedMovesKeptWarning,
   queuedMovesStand,
   queuedMovesStopNote,
   recordedQueuedPaths,
+  syncEndedEarly,
   syncReviewNotCleared,
   syncReviewNotClearedMessage,
   syncRunMoves,
@@ -491,10 +493,67 @@ test('the automatic steps of a Sync give their queued paths to the review and lo
   assert.match(sync, /reworkCandidates,\.\.\.run\.review\(\),/);
   assert.equal(sync.split('await run.write(sourceSystem.id)').length - 1, 3, 'once per group of steps');
   assert.match(sync, /\}finally\{await run\.write\(systemId\);/);
-  assert.match(sync, /No scan results or record changes were applied\.\$\{stopNote\}`/);
-  assert.equal(sync.split('The saved records were not replaced.${stopNote}`').length - 1, 2);
+  assert.match(sync, /state:'complete',detail:`\$\{ended\.stopped\}\$\{stopNote\}`\}/);
+  assert.equal(sync.split('showOperationalError(`${ended.paused}${stopNote}`,error,systemId,').length - 1, 1);
+  assert.equal(sync.split('showOperationalError(`${ended.failed}${stopNote}`,error,systemId)').length - 1, 1);
+  assert.deepEqual(syncEndedEarly(false), {
+    stopped: 'Sync was stopped. No scan results or record changes were applied.',
+    paused: 'Sync paused because Full Access was lost. The saved records were not replaced.',
+    failed: 'Sync failed. The saved records were not replaced.'
+  });
   assert.match(sync, /stopNote=isPortableRoot\(h\)\?queuedMovesStopNote:''/);
   assert.equal(queuedMovesStopNote, ' File moves already queued are cancelled or applied at the next Commit.');
+});
+
+// Local-first PR 9f: a Full Rescan starts while file moves wait. The launcher's listings show only the moves it has
+// recorded, so the queue of record changes is run and its records are saved before the first request of the run
+// (Archive recovery, then the Sync pipeline), as at a Commit and before the run is open. The launcher's part, the settle
+// step, is tested in tests/PortableSyncRunCasesTests.cs.
+test('a Full Rescan with the launcher records the queued file moves and saves the records before its first request', () => {
+  const sync = section('async function syncMapped(', 'async function sync('),
+    start = sync.slice(sync.indexOf('try{'), sync.indexOf('throwIfSyncCancelled(controller.signal)'));
+  assert.equal(
+    start,
+    "try{finishLauncherOperation=await startLauncherProtectedOperation();const uncleared=await rememberSyncReview(systemId,null);if(uncleared)throw syncReviewNotCleared(uncleared.error);const prior=pendingSyncBySystem.current.get(systemId);if(prior)await commitSyncRuns(h,prior.syncRunIds);pendingSyncBySystem.current.delete(systemId);setPendingSync(null);await persistSyncJob(h,syncJob);if(forceFull&&isPortableRoot(h)){({systems:baseSystems,users:baseUsers}=await recordQueuedMoves(h,systemId,baseSystems,baseUsers,(done,total,label)=>updateProcessing(queuedMovesPhase,done,total,label,'requests'),()=>(ended=syncEndedEarly(true))));const kept=queuedMovesKeptWarning(baseSystems,systemId);if(kept)notify(kept,'warning')}setFullRescanRun(forceFull);const shared=await readManifest(h,controller.signal,true);"
+  );
+  // Both requests of the run come after it, and the run reads the records that the drain saved.
+  const read = sync.indexOf('const shared=await readManifest(h,controller.signal,true);'),
+    recovery = sync.indexOf('await restoreActiveArchivedEvidence(h,sourceUsers,');
+  assert.ok(read > 0 && read < recovery && recovery < sync.indexOf('const query=`sync-pipeline?'));
+  assert.equal(sync.split('recordQueuedMoves(').length - 1, 1);
+  // The review's fingerprint is taken from the records that the drain saved.
+  assert.match(sync, /rememberSyncReview\(sourceSystem\.id,review,baseSystems,baseUsers\)/);
+  // The drain says when it saved, so a Sync that ends early does not say that nothing was saved.
+  assert.match(
+    page,
+    /save:async\(saved,savedUsers\)=>\{await writeSystemManifest\(h,systemId,saved,savedUsers\);onSaved\?\.\(\);setSystems\(saved\);setUsers\(savedUsers\);?\}/
+  );
+  assert.match(sync, /let finishLauncherOperation:\(\(\)=>void\)\|undefined,ended=syncEndedEarly\(false\);/);
+  assert.deepEqual(syncEndedEarly(true), {
+    stopped:
+      'Sync was stopped. Recording queued file moves ran first and saved the records. No scan results were applied.',
+    paused:
+      'Sync paused because Full Access was lost. Recording queued file moves ran first and saved the records. After that the saved records were not replaced.',
+    failed:
+      'Sync failed. Recording queued file moves ran first and saved the records. After that the saved records were not replaced.'
+  });
+});
+
+test('a queued request that could not be run stays queued, and the Full Rescan says how many and goes on', () => {
+  const queue = (count: number) => [
+    {id: 'other', pendingEvidenceMoves: [{}]},
+    {id: 'system-1', ...(count ? {pendingEvidenceMoves: Array.from({length: count}, () => ({}))} : {})}
+  ];
+  assert.equal(queuedMovesKeptWarning(queue(0), 'system-1'), '');
+  assert.equal(queuedMovesKeptWarning(queue(2), 'missing'), '');
+  assert.equal(
+    queuedMovesKeptWarning(queue(1), 'system-1'),
+    '1 queued file move request could not be recorded and stays queued for the next Commit or Full Rescan. This Full Rescan continues.'
+  );
+  assert.equal(
+    queuedMovesKeptWarning(queue(3), 'system-1'),
+    '3 queued file move requests could not be recorded and stay queued for the next Commit or Full Rescan. This Full Rescan continues.'
+  );
 });
 
 test('only the launcher leaves the organize step for Commit, and the flattened SAARs it queues are counted', () => {

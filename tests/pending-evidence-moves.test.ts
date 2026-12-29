@@ -430,14 +430,14 @@ test('record changes queue their file moves, and every publish runs them before 
     preparation = read('app/application/commit-preparation.ts'),
     launcher = read('portable-launcher/PortableManifestValidation.cs'),
     storage = read('portable-launcher/PortableStorage.cs');
-  // One place runs them: publishSystemWorkspace, which every publish path calls (commit-preparation.ts).
-  const publish = page.slice(
-    page.indexOf('async function publishSystemWorkspace('),
-    page.indexOf('async function publishRecords(')
-  );
+  // One place runs them: recordQueuedMoves, for publishSystemWorkspace, which every publish path calls
+  // (commit-preparation.ts), and for the start of a Full Rescan with the launcher.
+  const publish = page.slice(page.indexOf('const recordQueuedMoves=('), page.indexOf('async function publishRecords('));
   assert.ok(
-    publish.indexOf('drainQueuedEvidenceMoves({') >= 0 &&
-      publish.indexOf('drainQueuedEvidenceMoves({') <
+    page.indexOf('const recordQueuedMoves=(') >= 0 &&
+      publish.indexOf('drainQueuedEvidenceMoves({') >= 0 &&
+      publish.indexOf('drainQueuedEvidenceMoves({') < publish.indexOf('const queued=await recordQueuedMoves(') &&
+      publish.indexOf('const queued=await recordQueuedMoves(') <
         publish.indexOf('publishRecords(h,systemId,queued.systems,queued.users,signal,onPhase,background)'),
     'queued moves finish before the database is published'
   );
@@ -445,7 +445,7 @@ test('record changes queue their file moves, and every publish runs them before 
   assert.doesNotMatch(page, /runPendingEvidenceMoves|runQueuedEvidenceMoves/);
   assert.match(
     publish,
-    /save:async\(saved,savedUsers\)=>\{await writeSystemManifest\(h,systemId,saved,savedUsers\);setSystems\(saved\);setUsers\(savedUsers\);?\}/,
+    /save:async\(saved,savedUsers\)=>\{await writeSystemManifest\(h,systemId,saved,savedUsers\);onSaved\?\.\(\);setSystems\(saved\);setUsers\(savedUsers\);?\}/,
     'the moved references are saved locally before publication'
   );
   assert.match(

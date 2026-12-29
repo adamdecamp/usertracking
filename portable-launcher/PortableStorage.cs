@@ -5092,8 +5092,6 @@ internal sealed partial class PortableStorage : IDisposable
         bool legacyImport
     )
     {
-        if (forceFull)
-            RefuseFullRescanWhileMovesWait(systemId);
         lock (RootLock(systemId))
         {
             string root = SyncOperationRoot(systemId, forceFull, legacyImport),
@@ -5547,7 +5545,7 @@ internal sealed partial class PortableStorage : IDisposable
     )
     {
         if (forceFull)
-            RefuseFullRescanWhileMovesWait(systemId);
+            SettleMovesBeforeFullRescan(systemId);
         else
             // A daily Sync ends the Full Rescan run whose review was open, and the holds on its moves.
             EndSyncRun(systemId);
@@ -10951,7 +10949,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     public string RestoreActiveEvidence(string systemId, byte[] requestBytes)
     {
-        RefuseFullRescanWhileMovesWait(systemId);
+        SettleMovesBeforeFullRescan(systemId);
         lock (RootLock(systemId))
         {
             string root = Root(systemId);

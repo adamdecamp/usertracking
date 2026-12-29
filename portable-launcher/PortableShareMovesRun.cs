@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 
@@ -18,6 +17,10 @@ using System.Linq;
 // A file that the ledger cannot hold is still moved at once in a run, as before: one outside Organizations/ (an older
 // layout), or one in a folder there whose name is not an organization's (MovesAtOnceInRun). Such a move never gets a
 // name that the ledger holds (LocalNameTaken, LedgerNamesHeld).
+//
+// A Full Rescan starts while moves wait (local-first PR 9f). The moves that an earlier run left with the records still
+// at the old names are cancelled first, so the run finds those files where they are and asks again
+// (SettleMovesBeforeFullRescan, PortableSyncRun.cs).
 internal sealed partial class PortableStorage
 {
     // The hold for the move of a file that the records name (recorded), else null.
@@ -91,21 +94,5 @@ internal sealed partial class PortableStorage
         if (state != null && state.PendingEvidenceCount >= 0 && state.PendingMoveCount >= 0)
             return state.PendingMoveCount;
         return ReadLocalEvidenceMap(systemId).Values.Count(HasPendingShareMove);
-    }
-
-    // A Full Rescan is refused when it starts while moves wait: one left by an earlier run would be neither held nor
-    // asked for again. The listings inside a run are not refused, and the run's own moves wait then. Old copies not
-    // yet removed and review entries never block it.
-    private void RefuseFullRescanWhileMovesWait(string systemId)
-    {
-        int waiting = PendingShareMoveCount(systemId);
-        if (waiting > 0)
-            throw new InvalidDataException(
-                "Commit the "
-                    + waiting.ToString(CultureInfo.InvariantCulture)
-                    + " waiting file move"
-                    + (waiting == 1 ? "" : "s")
-                    + " before a Full Rescan."
-            );
     }
 }
