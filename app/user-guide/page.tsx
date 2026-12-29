@@ -834,13 +834,14 @@ export default function Guide() {
             document-type folders move on the system folder at the next Commit. When R.A.P.T.O.R. is opened from its
             Windows launcher, a Full Rescan can start while file moves wait for Commit. A waiting move whose file the
             saved records still name at its old place, and not at its new one, is cancelled first when the Full Rescan
-            covers the folder the move is from or to; a Full Rescan that covers the file&apos;s folder then finds that
-            file where it is and decides again whether it moves. A waiting move in an organization that a
-            one-organization Full Rescan does not cover is left as it is. The audit log gets one line for each cancelled
-            move at the next Commit. A waiting move that the saved records already follow is left as it is. A filename
-            normalization or document-type filing that the Full Rescan would make for such a file is not made, and the
-            reason given is &quot;An earlier move of this file still waits for Commit. Commit first, then run Sync
-            again.&quot;
+            covers the folder the move is from or to and no Commit that stopped has already moved the file; a Full
+            Rescan that covers the file&apos;s folder then finds that file where it is and decides again whether it
+            moves. A waiting move in an organization that a one-organization Full Rescan does not cover is left as it
+            is. The audit log gets one line for each cancelled move at the next Commit. A waiting move that the saved
+            records already follow is left as it is. A filename normalization or document-type filing that the Full
+            Rescan would make for such a file is not made, and the reason given is &quot;An earlier move of this file
+            still waits for Commit. Commit first, then run Sync again.&quot; That file is listed under Rejected Files in
+            the Sync review, and the review can propose its document as Missing although the file exists.
           </li>
           <li>Document-type subfolders cannot be selected as independent Sync scopes.</li>
         </ul>

@@ -1226,6 +1226,25 @@ internal static partial class PortableStorageTests
                     + " "
                     + String.Join(", ", listed)
             );
+            string checksum =
+                    (string)InvokePrivate(
+                        fixture.Storage,
+                        "LocalWorkspaceManifestPath",
+                        fixture.Storage.LocalWorkspacePath(fixture.SystemId)
+                    ) + ".sha256",
+                saved = File.ReadAllText(checksum);
+            File.WriteAllText(checksum, new string('0', 64));
+            Dictionary<string, object> unread = RunBatch(fixture, "organize-batch", new[] { renamed, "DTA Training" })[
+                0
+            ];
+            File.WriteAllText(checksum, saved);
+            Assert(
+                Equals(unread["ok"], false)
+                    && (string)unread["error"] == refusal
+                    && Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == entries,
+                "Records that cannot be read may name the file, so the run leaves its earlier move: "
+                    + Json.Serialize(unread)
+            );
             string looseNew = RunMove(fixture, "normalize-batch", looseAt, ReworkPdfName("SettleChainLooseNew")),
                 ownAt = RunMove(fixture, "organize-batch", ownSource, "DTA Training"),
                 ownNew = RunMove(fixture, "normalize-batch", ownAt, OrganizeName("SettleOwnNew"));
