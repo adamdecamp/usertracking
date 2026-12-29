@@ -386,11 +386,13 @@ import {
   heldMovesNote,
   organizingEvidenceDetail,
   queuedMoveGoneMessage,
+  queuedMovesKeptWarning,
   queuedMovesStand,
   queuedMovesStopNote,
   recordedQueuedPaths,
   reviewNotSavedMessage,
   syncBusyMessage,
+  syncEndedEarly,
   syncReviewNotCleared,
   syncRunMoves,
   withoutStaleSyncReview
@@ -2278,9 +2280,33 @@ export default function Home() {
       }
     }
   }
-  // Every publish first runs the file moves record changes queued for this system (with the launcher they are only
-  // recorded in the local copy) and publishes the records that gives (commit-preparation.ts), so no path publishes the
-  // queue undrained.
+  // The file moves that record changes queued for this system are run (with the launcher they are only recorded in the
+  // local copy) and the records that gives are saved (commit-preparation.ts). Every publish does it first, so no path
+  // publishes the queue undrained. So does a Full Rescan with the launcher, before its run is open: it lists only
+  // recorded moves.
+  const recordQueuedMoves = (
+    h: StorageRoot,
+    systemId: string,
+    nextSystems: SystemRecord[],
+    nextUsers: UserRecord[],
+    onProgress?: (done: number, total: number, label: string) => void,
+    onSaved?: () => void,
+    fullRescan = false
+  ) =>
+    drainQueuedEvidenceMoves({
+      systemId,
+      systems: nextSystems,
+      users: nextUsers,
+      operations: () => queuedMoveOperations(h, queuedMoveStorage, currentActor(), onProgress),
+      save: async (saved, savedUsers) => {
+        await writeSystemManifest(h, systemId, saved, savedUsers);
+        onSaved?.();
+        setSystems(saved);
+        setUsers(savedUsers);
+      },
+      audit: async lines => warnAuditFailure(await appendAudits(lines, systemId)),
+      fullRescan
+    });
   async function publishSystemWorkspace(
     h: StorageRoot,
     systemId: string,
@@ -2290,21 +2316,9 @@ export default function Home() {
     onPhase?: (phase: string, detail?: string, processed?: number, total?: number, unit?: string) => void,
     background?: BackgroundCommitRequest
   ): Promise<PreparedPublishResponse> {
-    const queued = await drainQueuedEvidenceMoves({
-      systemId,
-      systems: nextSystems,
-      users: nextUsers,
-      operations: () =>
-        queuedMoveOperations(h, queuedMoveStorage, currentActor(), (done, total, label) =>
-          onPhase?.(queuedMovesPhase, label, done, total, 'requests')
-        ),
-      save: async (saved, savedUsers) => {
-        await writeSystemManifest(h, systemId, saved, savedUsers);
-        setSystems(saved);
-        setUsers(savedUsers);
-      },
-      audit: async lines => warnAuditFailure(await appendAudits(lines, systemId))
-    });
+    const queued = await recordQueuedMoves(h, systemId, nextSystems, nextUsers, (done, total, label) =>
+      onPhase?.(queuedMovesPhase, label, done, total, 'requests')
+    );
     return withMoveWarnings(
       await publishRecords(h, systemId, queued.systems, queued.users, signal, onPhase, background),
       queued.warnings
@@ -3506,7 +3520,8 @@ export default function Home() {
     syncInProgress.current = true;
     lastActivity.current = Date.now();
     setSyncRunning(true);
-    let finishLauncherOperation: (() => void) | undefined;
+    let finishLauncherOperation: (() => void) | undefined,
+      ended = syncEndedEarly(false);
     const run = syncRunMoves(applyEvidenceRename, async (lines, id) => warnAuditFailure(await appendAudits(lines, id))),
       stopNote = isPortableRoot(h) ? queuedMovesStopNote : '';
     setSyncText('Scanning…');
@@ -3522,7 +3537,6 @@ export default function Home() {
       'files'
     );
     try {
-      setFullRescanRun(forceFull);
       finishLauncherOperation = await startLauncherProtectedOperation();
       const uncleared = await rememberSyncReview(systemId, null);
       if (uncleared) throw syncReviewNotCleared(uncleared.error);
@@ -3531,6 +3545,20 @@ export default function Home() {
       pendingSyncBySystem.current.delete(systemId);
       setPendingSync(null);
       await persistSyncJob(h, syncJob);
+      if (forceFull && isPortableRoot(h)) {
+        ({systems: baseSystems, users: baseUsers} = await recordQueuedMoves(
+          h,
+          systemId,
+          baseSystems,
+          baseUsers,
+          (done, total, label) => updateProcessing(queuedMovesPhase, done, total, label, 'requests'),
+          () => (ended = syncEndedEarly(true)),
+          true
+        ));
+        const kept = queuedMovesKeptWarning(baseSystems, systemId);
+        if (kept) notify(kept, 'warning');
+      }
+      setFullRescanRun(forceFull);
       const shared = await readManifest(h, controller.signal, true);
       throwIfSyncCancelled(controller.signal);
       const currentSystem = baseSystems.find(s => s.id === systemId),
@@ -5467,28 +5495,22 @@ export default function Home() {
                 ...current,
                 phase: 'Sync Stopped by Operator',
                 state: 'complete',
-                detail: `Sync was stopped. No scan results or record changes were applied.${stopNote}`
+                detail: `${ended.stopped}${stopNote}`
               }
             : {title: 'System Sync', phase: 'Sync Stopped by Operator', processed: 0, unit: 'files', state: 'complete'}
         );
       } else if (error instanceof SessionLeaseLostError) {
         setSessionState('blocked');
         setSessionMessage(`${error.message} Reconnect, then restart Sync.`);
-        const reported = await showOperationalError(
-          `Sync paused because Full Access was lost. The saved records were not replaced.${stopNote}`,
-          error,
-          systemId,
-          {audit: false, fallback: 'Full Access was lost during Sync.'}
-        );
+        const reported = await showOperationalError(`${ended.paused}${stopNote}`, error, systemId, {
+          audit: false,
+          fallback: 'Full Access was lost during Sync.'
+        });
         updateHealth(systemId, {status: 'error', message: reported.detail});
         setSyncText('Sync');
         failProcessing('Sync Paused — Reconnect Required', reported.message);
       } else {
-        const reported = await showOperationalError(
-          `Sync failed. The saved records were not replaced.${stopNote}`,
-          error,
-          systemId
-        );
+        const reported = await showOperationalError(`${ended.failed}${stopNote}`, error, systemId);
         updateHealth(systemId, {status: 'error', message: reported.detail});
         setSyncText('Sync');
         failProcessing('Sync Failed', reported.message);

@@ -1050,7 +1050,7 @@ export async function restoreActiveArchivedEvidence(
       const response = await portableRequest(root, 'restore-active', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({items: eligible}),
+        body: JSON.stringify({items: eligible, ...(organization ? {organization} : {})}),
         signal
       });
       result = await decodeJsonResponse(

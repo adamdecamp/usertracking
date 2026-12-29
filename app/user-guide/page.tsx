@@ -567,11 +567,13 @@ export default function Guide() {
             <b>Changes save right away; files move at the next Commit.</b> Editing, disabling, re-enabling, deleting a
             user, and moving evidence from one user to another save the record locally at once. The file renames and
             moves they need are queued and run at the next Commit (or at logoff), before the records are saved to the
-            system folder, so you do not wait on it while you work.
+            system folder, so you do not wait on it while you work. When R.A.P.T.O.R. is opened from its Windows
+            launcher, a Full Rescan runs the queue first as well, so that its scan takes those renames and moves into
+            account; the files themselves still move on the system folder at the next Commit.
           </li>
           <li>
-            Queued moves follow the record as it stands at commit. If you disable a user and re-enable them before
-            committing, nothing is archived.
+            Queued moves follow the record as it stands when the queue is run: at commit, or at the start of such a Full
+            Rescan. If you disable a user and re-enable them before that, nothing is archived.
           </li>
           <li>
             Name or organization corrections rename available evidence at commit without overwriting collisions,
@@ -606,8 +608,9 @@ export default function Guide() {
           </li>
           <li>
             At commit, a file that is already missing is logged and skipped. A file that cannot be moved for another
-            reason (for example, the system folder is busy) stays queued and is tried again at the next commit; the
-            commit summary lists it as a warning.
+            reason (for example, the system folder is busy) stays queued and is tried again the next time the queue is
+            run; the commit summary lists it as a warning, and a Full Rescan started from the Windows launcher says how
+            many requests stayed queued.
           </li>
         </ul>
         <h3>User Directory</h3>
@@ -828,7 +831,17 @@ export default function Guide() {
           </li>
           <li>
             <b>Full Rescan:</b> Checks every active file again, including network folders. Files it renames or puts into
-            document-type folders move on the system folder at the next Commit.
+            document-type folders move on the system folder at the next Commit. When R.A.P.T.O.R. is opened from its
+            Windows launcher, a Full Rescan can start while file moves wait for Commit. A waiting move whose file the
+            saved records still name at its old place, and not at its new one, is cancelled first when the Full Rescan
+            covers the folder the move is from or to and no Commit that stopped has already moved the file; a Full
+            Rescan that covers the file&apos;s folder then finds that file where it is and decides again whether it
+            moves. A waiting move in an organization that a one-organization Full Rescan does not cover is left as it
+            is. The audit log gets one line for each cancelled move at the next Commit. A waiting move that the saved
+            records already follow is left as it is. A filename normalization or document-type filing that the Full
+            Rescan would make for such a file is not made, and the reason given is &quot;An earlier move of this file
+            still waits for Commit. Commit first, then run Sync again.&quot; That file is listed under Rejected Files in
+            the Sync review, and the review can propose its document as Missing although the file exists.
           </li>
           <li>Document-type subfolders cannot be selected as independent Sync scopes.</li>
         </ul>

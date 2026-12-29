@@ -45,6 +45,7 @@ internal static partial class PortableStorageTests
         "rework-retention-move",
         "scan-file-pending",
         "scan-start",
+        "settle-lines-kept",
     };
     private static readonly string[] SweepKinds = { "archive", "relabel", "organize", "rename" };
 

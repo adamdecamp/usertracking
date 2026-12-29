@@ -513,9 +513,21 @@ for (const [name, start, end, call] of publishPaths)
 
 test('the drain runs first in publishSystemWorkspace, the only caller of the publish itself', () => {
   const wrapper = between('async function publishSystemWorkspace(', 'async function publishRecords(');
-  assert.match(wrapper, /\):Promise<PreparedPublishResponse>\{const queued=await drainQueuedEvidenceMoves\(\{/);
-  assert.match(wrapper, /operations:\(\)=>queuedMoveOperations\(h,queuedMoveStorage,currentActor\(\),/);
-  assert.match(wrapper, /onPhase\?\.\(queuedMovesPhase,label,done,total,'requests'\)/);
+  // The drain itself is recordQueuedMoves, which a Full Rescan with the launcher also runs before its run is open.
+  const drain = between('const recordQueuedMoves=(', 'async function publishSystemWorkspace(');
+  assert.match(
+    wrapper,
+    /\):Promise<PreparedPublishResponse>\{const queued=await recordQueuedMoves\(h,systemId,nextSystems,nextUsers,\(done,total,label\)=>onPhase\?\.\(queuedMovesPhase,label,done,total,'requests'\)\);/
+  );
+  assert.match(
+    drain,
+    /=>drainQueuedEvidenceMoves\(\{systemId,systems:nextSystems,users:nextUsers,operations:\(\)=>queuedMoveOperations\(h,queuedMoveStorage,currentActor\(\),onProgress\),/
+  );
+  assert.equal(
+    page.match(/\brecordQueuedMoves\(/g)?.length,
+    2,
+    'called by publishSystemWorkspace and by a Full Rescan'
+  );
   assert.equal(
     page.match(/\bpublishRecords\(/g)?.length,
     2,

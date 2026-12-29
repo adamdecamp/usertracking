@@ -5,25 +5,10 @@ using System.Linq;
 using System.Text;
 
 // More of PortableShareMovesListingTests.cs: old copies and copies of a stopped Commit in Full Rescan listings, and
-// Archive Preflight and Archive recovery beside waiting moves. Both still refuse to start while the status record says
-// that moves wait, so these tests take the count out of that record.
+// Archive Preflight and Archive recovery beside waiting moves. Neither refuses to start while moves wait (local-first
+// PR 9f).
 internal static partial class PortableStorageTests
 {
-    // As when no move waited when the run began.
-    private static void HideWaitingMoves(MoveFixture fixture)
-    {
-        string path = (string)InvokePrivate(
-            fixture.Storage,
-            "LocalWorkspaceStatePath",
-            fixture.Storage.LocalWorkspacePath(fixture.SystemId)
-        );
-        Dictionary<string, object> state = Decode(
-            (string)InvokePrivate(fixture.Storage, "ReadProtectedLocalJson", path, "workspace-state", 1024L * 1024)
-        );
-        state["pendingMoveCount"] = 0;
-        InvokePrivate(fixture.Storage, "WriteProtectedLocalJson", path, "workspace-state", Json.Serialize(state));
-    }
-
     // An old copy that Commit could not remove yet is not listed; any other file at its name is.
     private static void RunListingOldCopies(string parent)
     {
@@ -485,7 +470,6 @@ internal static partial class PortableStorageTests
                 Sha256(AddSharedFile(fixture, second, "preflight second")),
                 false
             );
-            HideWaitingMoves(fixture);
             Dictionary<string, object> answer = Decode(
                 fixture.Storage.ProcessReworkRetention(fixture.SystemId, "listing-rules", true)
             );
@@ -531,19 +515,22 @@ internal static partial class PortableStorageTests
     }
 
     // Archive recovery beside waiting moves: a record of a waiting file is not missing, and no archived file is put
-    // back under a name a move holds.
+    // back under a name a move holds. The records follow the move, as they do after the settle step of a Full Rescan
+    // (PortableSyncRun.cs), which this request runs first.
     private static void RunListingRecovery(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "listing-recovery");
         using (fixture.Storage)
         {
             const string archive = "Organizations/GOV/GOV Archive/2026-01-02/";
-            string source = (string)CommitDocument(fixture, "Active")["path"],
+            Dictionary<string, object> waiting = CommitDocument(fixture, "Active");
+            string source = (string)waiting["path"],
                 file = "Renamed_" + Path.GetFileName(source),
                 name = OrganizeCyber + file;
             Rename(fixture, source, file);
+            PointArtifact(waiting, name);
+            SaveRecords(fixture);
             AddSharedFile(fixture, archive + file, "recovery older");
-            HideWaitingMoves(fixture);
             string before = ShareState(fixture);
             Dictionary<string, object> present = RecoverActive(fixture, name, file),
                 missing = RecoverActive(fixture, OrganizeTraining + file, file);
@@ -573,7 +560,6 @@ internal static partial class PortableStorageTests
                 restored = OrganizeCyber + "Again_" + Path.GetFileName(archived),
                 hash = Sha256(AddSharedFile(fixture, archived, "recovery back"));
             QueueMove(fixture.Storage, fixture.SystemId, archived, restored, "restore-saar", null, hash, false);
-            HideWaitingMoves(fixture);
             file = Path.GetFileName(archived);
             before = ShareState(fixture);
             missing = RecoverActive(fixture, OrganizeTraining + file, file);
@@ -595,7 +581,6 @@ internal static partial class PortableStorageTests
             PointArtifact(lost, place);
             File.WriteAllBytes(SharePath(fixture, kept), bytes);
             bool reviewed = ReviewOf(fixture, place) != null;
-            HideWaitingMoves(fixture);
             present = RecoverActive(fixture, place, Path.GetFileName(place));
             Assert(
                 reviewed
@@ -664,7 +649,6 @@ internal static partial class PortableStorageTests
     {
         string file = Path.GetFileName(active),
             before = ShareState(fixture);
-        HideWaitingMoves(fixture);
         // The record names another place, so the Archive is searched while the Document is where it belongs.
         Dictionary<string, object> kept = RecoverActive(fixture, OrganizeTraining + file, file);
         Assert(

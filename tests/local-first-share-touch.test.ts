@@ -18,13 +18,15 @@ const request = readSource(new URL('../app/infrastructure/portable-storage-reque
 const saarForm = readSource(new URL('../portable-launcher/PortableSaarForm.cs', import.meta.url), 'utf8');
 
 test("Session Commit sends its queued file moves' audit lines as one batch", () => {
-  // The queued moves run in commit-preparation.ts, called from publishSystemWorkspace with one batched audit callback.
+  // The queued moves run in commit-preparation.ts, called for publishSystemWorkspace by recordQueuedMoves with one
+  // batched audit callback.
   const preparation = readSource(new URL('../app/application/commit-preparation.ts', import.meta.url), 'utf8'),
-    publish = page.slice(
-      page.indexOf('async function publishSystemWorkspace'),
-      page.indexOf('async function publishRecords')
-    );
-  assert.ok(publish.length > 0, 'publishSystemWorkspace must still precede publishRecords in app/page.tsx');
+    publish = page.slice(page.indexOf('const recordQueuedMoves=('), page.indexOf('async function publishRecords'));
+  assert.ok(
+    page.indexOf('const recordQueuedMoves=(') >= 0 && publish.includes('async function publishSystemWorkspace'),
+    'recordQueuedMoves and publishSystemWorkspace must still precede publishRecords in app/page.tsx'
+  );
+  assert.match(publish, /\{const queued=await recordQueuedMoves\(h,systemId,nextSystems,nextUsers,/);
   assert.match(publish, /audit:async lines=>warnAuditFailure\(await appendAudits\(lines,systemId\)\)/);
   assert.match(preparation, /if\(result\.audit\.length\)await input\.audit\(result\.audit\);/);
   assert.doesNotMatch(

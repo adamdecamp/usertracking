@@ -11,8 +11,8 @@ using System.Linq;
 // PortableShareMovesRetire.cs). New moves are queued by the Archive route (PortableShareMovesArchive.cs), the relabel
 // route (PortableShareMovesRelabel.cs), the organize and normalize routes (PortableShareMovesOrganize.cs), the Rework
 // route (PortableShareMovesRework.cs) and Try Again on a move left for review, in a Full Rescan run as well
-// (PortableShareMovesRun.cs). A Full Rescan does not start while moves wait; its listings show them as done
-// (PortableShareMovesListing.cs).
+// (PortableShareMovesRun.cs). A Full Rescan first cancels the moves that the records do not follow
+// (PortableSyncRun.cs); its listings show the others as done (PortableShareMovesListing.cs).
 internal sealed partial class PortableStorage
 {
     private static readonly string[] ShareMoveActions =

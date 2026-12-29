@@ -92,10 +92,17 @@ test('the archive of a flattened SAAR says that it waits for Commit', () => {
 });
 
 test('a Full Rescan run is open for its scan and for its Clean Up and Apply, and closed afterwards', () => {
+  // The run opens once the saved review is cleared and the queue of record changes is recorded, which is no move of the
+  // run (local-first PR 9f), and before its first read of the records.
   assert.match(
     page,
-    /try\{setFullRescanRun\(forceFull\);finishLauncherOperation=await startLauncherProtectedOperation\(\);const uncleared=/
+    /try\{finishLauncherOperation=await startLauncherProtectedOperation\(\);const uncleared=await rememberSyncReview\(systemId,null\);/
   );
+  assert.match(
+    page,
+    /if\(kept\)notify\(kept,'warning'\);?\}setFullRescanRun\(forceFull\);const shared=await readManifest\(h,controller\.signal,true\);/
+  );
+  assert.equal(page.split('setFullRescanRun(forceFull)').length - 1, 1);
   assert.match(
     page,
     /try\{setFullRescanRun\(pendingSync\.fullRescan\);finishLauncherOperation=await startLauncherProtectedOperation\(\);const recorded=/

@@ -5092,8 +5092,6 @@ internal sealed partial class PortableStorage : IDisposable
         bool legacyImport
     )
     {
-        if (forceFull)
-            RefuseFullRescanWhileMovesWait(systemId);
         lock (RootLock(systemId))
         {
             string root = SyncOperationRoot(systemId, forceFull, legacyImport),
@@ -5547,7 +5545,7 @@ internal sealed partial class PortableStorage : IDisposable
     )
     {
         if (forceFull)
-            RefuseFullRescanWhileMovesWait(systemId);
+            SettleMovesBeforeFullRescan(systemId, organization);
         else
             // A daily Sync ends the Full Rescan run whose review was open, and the holds on its moves.
             EndSyncRun(systemId);
@@ -10951,17 +10949,18 @@ internal sealed partial class PortableStorage : IDisposable
 
     public string RestoreActiveEvidence(string systemId, byte[] requestBytes)
     {
-        RefuseFullRescanWhileMovesWait(systemId);
+        if (requestBytes == null || requestBytes.LongLength == 0 || requestBytes.LongLength > 20L * 1024 * 1024)
+            throw new InvalidDataException("The active-evidence recovery request is empty or too large.");
+        Dictionary<string, object> request = ObjectDictionary(
+            json.DeserializeObject(new UTF8Encoding(false, true).GetString(requestBytes))
+        );
+        // organization: the one organization that the Full Rescan covers, when it does not cover them all.
+        SettleMovesBeforeFullRescan(systemId, MapField(request, "organization"));
         lock (RootLock(systemId))
         {
             string root = Root(systemId);
             RecoverTransactions(root);
             ShareListing view = ShareListingView(systemId, null, false);
-            if (requestBytes == null || requestBytes.LongLength == 0 || requestBytes.LongLength > 20L * 1024 * 1024)
-                throw new InvalidDataException("The active-evidence recovery request is empty or too large.");
-            Dictionary<string, object> request = ObjectDictionary(
-                json.DeserializeObject(new UTF8Encoding(false, true).GetString(requestBytes))
-            );
             object rawItems;
             if (!request.TryGetValue("items", out rawItems))
                 throw new InvalidDataException("The active-evidence recovery request is missing its item list.");
