@@ -772,8 +772,9 @@ export default function Guide() {
             completion date recorded on the User Record.
           </li>
           <li>
-            Ambiguous, unidentified, incomplete, or invalid active files are marked REWORK in their organization folder.
-            Files in unaccepted formats are marked the same way.
+            Ambiguous, unidentified, incomplete, or invalid active files are listed under Rework Corrections in the Sync
+            review and are marked REWORK in their organization folder when you select them there. Files in unaccepted
+            formats are marked REWORK by Sync itself, with no selection.
           </li>
           <li>
             Ambiguous dates, multiple possible document types, identity conflicts, duplicate content under another
@@ -974,16 +975,65 @@ export default function Guide() {
         <h3>Sync Behavior</h3>
         <ul>
           <li>New SAARs create users before supporting evidence is matched.</li>
-          <li>Same-year supporting evidence may create a user with SAAR marked Missing.</li>
+          <li>
+            Correctly named supporting evidence for a person with no user record proposes a new user with the SAAR and
+            Official Email marked Missing. An older document counts too, and a Full Rescan finds the ones already in the
+            system folder; one that has expired shows as Overdue. DTA Training stays Missing until you enter its
+            completion date. Clear the check box for anyone you do not want to add; the next Full Rescan lists them
+            again while their files are in the active folders.
+          </li>
+          <li>
+            A PDF in an organization folder whose name does not pass the file name check, but begins with a Last and
+            First Name, can propose that person too when a Sync lists the file and the person has no user record in that
+            organization. The SAAR, Official Email and every document are Missing: the file itself is not recorded until
+            its name passes the check. A name that passes has the form <code>Last_First_(ORG)_Document_DDMMMYYYY</code>,
+            with a document type the app recognises and a date that is not in the future. This covers a file with a
+            REWORK marker whose name is still refused. One person gives one proposal, however many such files there are.
+          </li>
+          <li>
+            A proposal from a file name alone starts unselected, because a file name can look like a person without
+            naming one: select its check box to add the person. Until the file is renamed, a later Sync that lists it
+            can propose the same person again, still unselected; this includes a person you added and later deleted. If
+            you change the name in the review, or choose an existing user record, rename the file to match.
+          </li>
+          <li>
+            Among other checks, a file name proposes nobody when a name word has a digit, has one letter, is a document
+            word, month, weekday or name suffix the app knows, or holds between hyphens or apostrophes a document word
+            or weekday of three letters or more; when a name, or the two names together, is the organization folder that
+            holds the file or the organization tag in the file name; when the two names together are the organization of
+            a user in the system or of a person proposed in the same Sync, or one name is, unless that name is written
+            with small letters and the organization is not written the same way (Ng beside the organization NG is read
+            as a person); when the two names together are the first two words of any of these organizations that has
+            three words or more; or when the name resembles another person proposed in the same Sync. A word after the
+            name that the app does not know from the file names of people&apos;s documents may belong to a longer name
+            or a title, so the file name proposes nobody unless the name is also followed by a word the app takes as
+            naming a person&apos;s document, such as SAAR, Cert, Training or Memo, by a weekday, by a part with a digit
+            (in parentheses too), or by parentheses that come directly after the name or its middle initial, where the
+            organization tag goes. The app reads the first two words as the Last and First Name (a surname prefix such
+            as Van or St stays with the Last Name when two more words follow). So a longer name, such as{' '}
+            <code>Doe_Mary_Jane_Cert</code>, is proposed with its first two words only: Doe, Mary. That word list is not
+            complete, so check each of these proposals before you select it.
+          </li>
+          <li>
+            In Rework Corrections, a PDF listed only because its name was refused starts unselected, and one you leave
+            unselected stays under Clean Up and does not by itself reopen the review. A ZIP with an invalid name starts
+            selected.
+          </li>
           <li>
             When a discovered identity resembles an existing user, Sync shows possible matches based on reversed names,
-            common nicknames, close spelling, initials, organization, or Official Email.
+            common nicknames, close spelling, initials, organization, or Official Email. For a person proposed from a
+            file name alone, a name whose words are all part of a longer existing name is a possible match too, and so
+            is an existing user whose whole name is found in the two words read as the name and the unknown words right
+            after them, as separate words or joined together.
           </li>
           <li>
             The operator must select the correct existing user record or explicitly confirm a new user. R.A.P.T.O.R.
             never merges a possible match automatically.
           </li>
-          <li>Each confirmed evidence match displays the destination user record before changes are applied.</li>
+          <li>
+            Each confirmed evidence match displays the destination user record before changes are applied. A matched
+            document never replaces a newer one of the same type on that record.
+          </li>
           <li>
             A SAAR matched to an In Progress user starts unchecked, because the user&apos;s SAAR belongs to the open
             SAAR request. Check it only for the completed SAAR, then choose <b>Close Out</b> in SAAR Requests. The

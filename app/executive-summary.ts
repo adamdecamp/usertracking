@@ -122,7 +122,7 @@ export async function createExecutiveSummaryPdf(input: ExecutiveSummaryInput) {
     page,
     [
       'Folder-first automation restores the mapped system and supports operator-selected full-system or targeted organization Sync.',
-      'Evidence-driven records discover users from validated SAARs or correctly named supporting evidence, while clearly marking absent SAARs and email data.',
+      'Evidence-driven records discover users from validated SAARs, correctly named supporting evidence, or a name read from a file name that an operator confirms, while clearly marking absent SAARs and email data.',
       'Role-aware tracking distinguishes General and Privileged users, including multiple privileged types such as DTA, admin, developer, and cyber.',
       'Actionable status identifies Current, Due Within 30 Days, Missing, and Overdue items and prepares targeted Outlook drafts with approved User Agreement templates when required.'
     ],

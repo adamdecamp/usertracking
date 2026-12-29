@@ -10,10 +10,13 @@ import {
   selectLoosePdfCleanupCandidates,
   selectSupersededEvidence,
   shouldPreselectRework,
+  cleanupCountThatReopens,
+  refusedPdfNameRework,
   shouldReopenCleanupReview,
   supersedingEvidenceApproval
 } from '../app/cleanup-utils.ts';
 import {elementAt} from './support/defined.ts';
+import {readSource} from './support/read-source.ts';
 
 type Item = {path: string; date: string; current: boolean};
 const select = (items: Item[]) =>
@@ -201,14 +204,42 @@ test('closes Finish Review while retaining deferred cleanup for the main Clean U
   assert.equal(shouldReopenCleanupReview(3, 0), false);
 });
 
-test('preselects unidentified and incomplete readable PDFs for Rework', () => {
+test('a refused PDF name left unticked does not reopen the review; every other remaining action does', () => {
+  const nameRow = {
+      id: 'rework:1',
+      reason:
+        'Recognized as DoD Cyber Cert, but the filename does not follow the required format Last_First_(ORG)_Document_DDMMMYYYY.'
+    },
+    unidentified = {id: 'rework:2', reason: 'Unidentified PDF: the filename does not name a supported document type.'},
+    unreadable = {id: 'rework:3', reason: 'The PDF is encrypted or unreadable.'},
+    zip = {id: 'rework:4', reason: 'Invalid ZIP filename: extract its PDF for correction.'};
+  assert.equal(refusedPdfNameRework(nameRow.reason), true);
+  assert.equal(refusedPdfNameRework(unidentified.reason), true);
+  assert.equal(refusedPdfNameRework(unreadable.reason), false);
+  assert.equal(refusedPdfNameRework(zip.reason), false);
+  // Left unticked: the two name rows do not count, so one applied update does not reopen the review.
+  assert.equal(cleanupCountThatReopens(2, [nameRow, unidentified], new Set()), 0);
+  assert.equal(shouldReopenCleanupReview(1, cleanupCountThatReopens(2, [nameRow, unidentified], new Set())), false);
+  // Ticked but still remaining (the action failed): it counts.
+  assert.equal(cleanupCountThatReopens(2, [nameRow, unidentified], new Set(['rework:1'])), 1);
+  // Other rows count whether ticked or not, and so do the other kinds of Clean Up action.
+  assert.equal(cleanupCountThatReopens(5, [nameRow, unreadable, zip], new Set()), 4);
+  assert.equal(cleanupCountThatReopens(3, [], new Set()), 3);
+  const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8');
+  assert.match(
+    page,
+    /shouldReopenCleanupReview\(requestedActionCount,cleanupCountThatReopens\(remainingCount,remainingRework,selectedReworkIds\)\)/
+  );
+});
+
+test('preselects an invalid ZIP for Rework, and leaves unidentified and incomplete readable PDFs unticked', () => {
   assert.equal(
     shouldPreselectRework('Unidentified PDF: no supported artifact type could be determined from the filename.'),
-    true
+    false
   );
   assert.equal(
     shouldPreselectRework('Recognized as Privileged User Training Cert, but the filename is incomplete.'),
-    true
+    false
   );
   assert.equal(shouldPreselectRework('Invalid ZIP filename: extract its PDF for correction.'), true);
   assert.equal(shouldPreselectRework('The PDF is encrypted or unreadable.'), false);

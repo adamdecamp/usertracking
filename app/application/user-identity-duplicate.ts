@@ -1,4 +1,4 @@
-import type {UserRecord} from '../domain/tracker-models.ts';
+import type {SystemRecord, UserRecord} from '../domain/tracker-models.ts';
 import {isInProgressUser} from '../domain/user-account-status.ts';
 import {oneLineText as oneLine} from '../error-utils.ts';
 import {identityKey} from '../filename-utils.ts';
@@ -6,6 +6,15 @@ import {identityKey} from '../filename-utils.ts';
 /** The key Sync groups SAARs and user records by: one person is one Last + First + Organization. */
 export function identityOrganizationKey(last: string, first: string, organization: string) {
   return `${identityKey(last, first)}\u0000${oneLine(organization).toUpperCase()}`;
+}
+
+/** People deleted since the last Commit, whose files wait for it to archive them: Sync must not propose them again. */
+export function deletedUserScopes(system: Pick<SystemRecord, 'pendingEvidenceMoves'>) {
+  return new Set(
+    (system.pendingEvidenceMoves ?? []).flatMap(({work, user}) =>
+      work === 'archive-deleted-user' && user ? [identityOrganizationKey(user.last, user.first, user.organization)] : []
+    )
+  );
 }
 
 type PersonIdentity = Pick<UserRecord, 'last' | 'first' | 'organization'>;

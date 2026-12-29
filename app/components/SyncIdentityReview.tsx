@@ -102,7 +102,7 @@ export function SyncIdentityReview({
               </span>
             </label>
             {item.possibleMatches?.length && (
-              <label className="span2">
+              <label className="sync-possible-match">
                 Possible Existing User
                 <select
                   aria-label={`Resolve possible existing user for ${item.record.last}, ${item.record.first}`}

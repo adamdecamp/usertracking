@@ -110,6 +110,25 @@ internal sealed partial class PortableStorage
             throw new InvalidDataException(
                 "The evidence batch must contain between 1 and " + EvidenceMoveBatchLimit + " files."
             );
+        // The items share one validated copy of the local evidence map. It is held for this request only, and every
+        // write of the map drops it (PortableSpeedHelpers.cs, HeldEvidenceMap).
+        HeldEvidenceMap held = HeldEvidenceMap.Open(this);
+        try
+        {
+            return RunEvidenceMoveItems(items, leaseStillHeld, move);
+        }
+        finally
+        {
+            held.Dispose();
+        }
+    }
+
+    private string RunEvidenceMoveItems(
+        object[] items,
+        Func<bool> leaseStillHeld,
+        Func<Dictionary<string, object>, string> move
+    )
+    {
         var results = new StringBuilder("[");
         var sinceLeaseCheck = Stopwatch.StartNew();
         bool leaseLost = false;

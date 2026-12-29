@@ -9589,12 +9589,18 @@ internal sealed partial class PortableStorage : IDisposable
         var records = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
         if (!File.Exists(path))
             return records;
+        // A batch of queued moves holds one validated copy of the map (PortableSpeedHelpers.cs, HeldEvidenceMap).
+        if (HeldEvidenceMap.Copy(this, path, ref records))
+            return records;
+        if (EvidenceMapLoadedForTests != null)
+            EvidenceMapLoadedForTests(systemId);
         Dictionary<string, object> envelope = ObjectDictionary(
             json.DeserializeObject(ReadProtectedLocalJson(path, "workspace-evidence", ManifestLimit))
         );
         int version = Convert.ToInt32(envelope["version"], CultureInfo.InvariantCulture);
         if (version < 1 || version > 4)
             throw new InvalidDataException("The local evidence map version is unsupported.");
+        using (FolderLinkChecks.Open(root)) // One link check per folder in this loop (PortableSpeedHelpers.cs).
         foreach (object value in ObjectArray(envelope["items"]))
         {
             if (records.Count >= 100000)
@@ -9647,11 +9653,13 @@ internal sealed partial class PortableStorage : IDisposable
             ValidateShareMoveFields(root, item, (bool)item["pending"]);
             records.Add(destination, item);
         }
+        HeldEvidenceMap.Hold(this, path, records);
         return records;
     }
 
     private void WriteLocalEvidenceMap(string systemId, Dictionary<string, Dictionary<string, object>> records)
     {
+        HeldEvidenceMap.Forget(); // Before anything is written, so the next read is a full read of the file.
         string text = json.Serialize(
             new Dictionary<string, object>
             {
@@ -10553,7 +10561,8 @@ internal sealed partial class PortableStorage : IDisposable
         if (!full.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
             throw new UnauthorizedAccessException("The requested file is outside the mapped system folder.");
         ShareTouchProbe.Record("path", full);
-        EnsureReparseSafePath(fullRoot.TrimEnd(Path.DirectorySeparatorChar), full);
+        if (!FolderLinkChecks.Covers(fullRoot, full))
+            EnsureReparseSafePath(fullRoot.TrimEnd(Path.DirectorySeparatorChar), full);
         return full;
     }
 

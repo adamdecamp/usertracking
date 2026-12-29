@@ -256,12 +256,9 @@ test('evidence that fails canonical folder routing cannot enter database matchin
   assert.ok(sync.indexOf('organizationFailurePaths.add') < sync.indexOf('const activeEvidence='));
 });
 
-test('same-year supporting evidence can propose a missing-SAAR user in either Sync mode', () => {
+test('supporting evidence can propose a missing-SAAR user in either Sync mode', () => {
   const sync = page.slice(page.indexOf('async function syncMapped'), page.indexOf('async function sync(forceFull'));
-  assert.match(
-    sync,
-    /sameYearSupportingEvidenceEligible\(item\.filename,scanDate,complianceTimeZoneFor\(sourceSystem\.id\)\)/
-  );
+  assert.match(sync, /newUsers\.push\(\.\.\.documentOnlyUsers\(activeEvidence,/);
   assert.doesNotMatch(sync, /if\(legacyImport\)\{for\(const item of activeEvidence\)/);
 });
 
