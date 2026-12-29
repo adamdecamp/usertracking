@@ -9580,12 +9580,15 @@ internal sealed partial class PortableStorage : IDisposable
         var records = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
         if (!File.Exists(path))
             return records;
+        if (EvidenceMapLoadedForTests != null)
+            EvidenceMapLoadedForTests(systemId);
         Dictionary<string, object> envelope = ObjectDictionary(
             json.DeserializeObject(ReadProtectedLocalJson(path, "workspace-evidence", ManifestLimit))
         );
         int version = Convert.ToInt32(envelope["version"], CultureInfo.InvariantCulture);
         if (version < 1 || version > 4)
             throw new InvalidDataException("The local evidence map version is unsupported.");
+        using (FolderLinkChecks.Open(root)) // One link check per folder in this loop (PortableSpeedHelpers.cs).
         foreach (object value in ObjectArray(envelope["items"]))
         {
             if (records.Count >= 100000)
@@ -10544,7 +10547,8 @@ internal sealed partial class PortableStorage : IDisposable
         if (!full.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
             throw new UnauthorizedAccessException("The requested file is outside the mapped system folder.");
         ShareTouchProbe.Record("path", full);
-        EnsureReparseSafePath(fullRoot.TrimEnd(Path.DirectorySeparatorChar), full);
+        if (!FolderLinkChecks.Covers(fullRoot, full))
+            EnsureReparseSafePath(fullRoot.TrimEnd(Path.DirectorySeparatorChar), full);
         return full;
     }
 
