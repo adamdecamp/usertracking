@@ -182,7 +182,9 @@ export function followOrganizedFile<T extends {artifacts: Artifact[]}>(users: T[
  *
  * The launcher answers with a collision for a name that a waiting move still has on the system folder. When the move is
  * one of this run, the two files will not share a name after the Commit, so there is nothing to decide: `waitsForName`
- * is true and `withWaitingNames` lists the file, in place of its earlier rows.
+ * is true and `withWaitingNames` lists the file, in place of its earlier rows. A file that a later step of the run
+ * takes out of the scan (`gone`: a flattened SAAR that was archived, at once or at Commit) was not left unchanged, so it
+ * loses that row.
  */
 export function syncRunMoves<Item extends {path: string}, Result extends MoveResult>(
   rename: (item: Item, result: Result) => void,
@@ -223,6 +225,9 @@ export function syncRunMoves<Item extends {path: string}, Result extends MoveRes
         reason: nameFreeAfterCommitMessage(stage, nameOf(target) ?? target)
       });
       return true;
+    },
+    gone: (paths: Iterable<string>) => {
+      for (const path of paths) waiting.delete(pathKey(path));
     },
     withWaitingNames: (rejected: ScanRejection[]) =>
       waiting.size

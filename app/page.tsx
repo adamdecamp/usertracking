@@ -4223,6 +4223,7 @@ export default function Home() {
           item => syncDigests.current.find(item)?.saarFields?.fillable,
           run.archived
         );
+        run.gone(flattened.removedPaths);
         throwIfSyncCancelled(controller.signal);
         const blockedPaths = new Set([
           ...flattened.removedPaths,

@@ -438,6 +438,35 @@ test('a name that a move of this run frees at Commit is no collision to decide',
   assert.equal(waits('old.pdf'), false, 'a move made at once frees its name at once');
 });
 
+test('a file that waited for a name and is archived in the same run is not listed as left unchanged', () => {
+  const run = syncRunMoves(
+      (item: {path: string}, result: {path: string; queued?: boolean}) => {
+        item.path = result.path;
+      },
+      async () => undefined
+    ),
+    saar = {path: `${folder}N.pdf`},
+    flattened = {path: `${folder}B.pdf`, filename: 'B.pdf'},
+    other = {path: `${folder}C.pdf`, filename: 'C.pdf'},
+    archivedRow = {filename: 'B.pdf', path: `${folder}Archive/B.zip`, reason: 'Flattened SAAR: moved.'};
+  run.apply(saar, {path: `${folder}N2.pdf`, queued: true});
+  assert.equal(run.waitsForName('Filename Normalization', flattened, `${folder}N.pdf`), true);
+  assert.equal(run.waitsForName('Filename Normalization', other, `${folder}N.pdf`), true);
+  // The flattened-SAAR step archives the file, at once or at Commit; the page gives the paths as its scan keys.
+  run.archived('a flattened SAAR', flattened.path);
+  run.gone(new Set([flattened.path.toUpperCase(), 'ORGANIZATIONS/ORG/NEVER WAITED.PDF']));
+  assert.deepEqual(
+    run.withWaitingNames([archivedRow]).map(row => row.path),
+    [archivedRow.path, other.path],
+    'the archived file has its archive row only; another waiting file keeps its row'
+  );
+  run.gone([other.path.replaceAll('/', '\\')]);
+  const rows = [archivedRow];
+  assert.equal(run.withWaitingNames(rows), rows);
+  const sync = section('async function syncMapped(', 'async function sync(');
+  assert.match(sync, /saarFields\?\.fillable,run\.archived\);run\.gone\(flattened\.removedPaths\);/);
+});
+
 test('the Sync lists a file that waits for a name and makes no collision review or audit line of it', () => {
   const sync = section('async function syncMapped(', 'async function sync(');
   assert.match(
