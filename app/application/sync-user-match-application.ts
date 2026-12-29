@@ -110,6 +110,7 @@ export async function applyConfirmedUserMatches({
   approved,
   reworkPaths,
   relabel,
+  leaveUnrecorded,
   emailAccepted,
   onProgress
 }: {
@@ -123,6 +124,8 @@ export async function applyConfirmedUserMatches({
     previous: UserRecord,
     next: UserRecord
   ) => Promise<{moves: RelabeledArtifactMove[]; issues: RelabeledArtifactIssue[]}>;
+  /** Told of each renamed file that is not recorded, so a rename that waits for Commit is still made there. */
+  leaveUnrecorded?: (artifact: Artifact, target: UserRecord) => Promise<void>;
   emailAccepted: (email: string) => boolean;
   onProgress?: (item: SyncNewUser, target?: UserRecord) => void;
 }) {
@@ -131,7 +134,18 @@ export async function applyConfirmedUserMatches({
     moves: RelabeledArtifactMove[] = [],
     candidates: SyncCandidate[] = [],
     older: string[] = [],
-    reworked = new Set(reworkPaths.map(pathKey));
+    reworked = new Set(reworkPaths.map(pathKey)),
+    unrecorded = async (artifact: Artifact | undefined, target: UserRecord) => {
+      if (!artifact) return;
+      older.push(artifact.filename);
+      try {
+        await leaveUnrecorded?.(artifact, target);
+      } catch (error) {
+        failures.push(
+          `${artifact.filename}: the rename waits for Commit and is left for review there (${error instanceof Error ? error.message : String(error)})`
+        );
+      }
+    };
   for (const item of items) {
     const target = users.find(user => user.id === item.matchToUserId);
     if (!target) {
@@ -169,11 +183,14 @@ export async function applyConfirmedUserMatches({
           ...candidates.filter(sameDocument)
         ];
       if (rivals.some(rival => documentTime(rival.filename) >= documentTime(move.after.filename))) {
-        older.push(move.after.filename);
+        await unrecorded(move.after, target);
         continue;
       }
       const replaced = candidates.findIndex(sameDocument);
-      if (replaced >= 0) older.push(...candidates.splice(replaced, 1).map(candidate => candidate.filename));
+      if (replaced >= 0) {
+        const [candidate] = candidates.splice(replaced, 1);
+        await unrecorded(moves.find(made => made.after.path === candidate?.path)?.after, target);
+      }
       candidates.push({
         id: `identity-match:${item.id}:${kind}`,
         userId: target.id,

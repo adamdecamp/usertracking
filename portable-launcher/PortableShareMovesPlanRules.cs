@@ -31,6 +31,13 @@ using System.Linq;
 // at Q it would give a path with no file, or with another one.
 internal sealed partial class PortableStorage
 {
+    // The size and time of the local and system-folder copies; without them a read checks the files themselves.
+    private static void ForgetReceiptStamps(Dictionary<string, object> entry)
+    {
+        entry.Remove("sharedLength");
+        entry.Remove("sharedLastWriteUtcTicks");
+    }
+
     private enum RecordsRule
     {
         Apply,

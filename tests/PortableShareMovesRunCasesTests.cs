@@ -839,4 +839,114 @@ internal static partial class PortableStorageTests
             },
         };
     }
+
+    // A matched document that Apply gives the name of its user and does not record, as the user has one as new or newer:
+    // no record names the file before or after. Its relabel waits, in a daily Sync and in a run, and Commit makes it,
+    // also with the review of the run open. A file that Commit could not move then keeps this through Try Again. A
+    // relabel that Apply did not name so is left for review as before.
+    private static void RunRelabelLeftUnrecorded(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smrun-unrecorded");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "UnrecHolder");
+            string[] tags =  { "UnrecDaily", "UnrecRun", "UnrecBlocked", "UnrecPlain" },
+                sources = tags.Select(DocumentPath).ToArray(),
+                targets = tags.Select(tag => DocumentPath(tag + "User")).ToArray();
+            foreach (string source in sources)
+                AddSharedFile(fixture, source, "older document " + source);
+            Publish(fixture);
+            Func<int, bool, bool, Dictionary<string, object>> relabel = (index, run, unrecorded) =>
+                Decode(
+                    fixture.Storage.RelabelUserEvidence(
+                        fixture.SystemId,
+                        unrecorded ? targets[index] : sources[index],
+                        "GOV",
+                        "DoD Cyber Cert",
+                        Path.GetFileName(targets[index]),
+                        null,
+                        run,
+                        unrecorded
+                    )
+                );
+            string before = ShareSnapshot(fixture);
+            Dictionary<string, object> queued = relabel(0, false, false),
+                named = relabel(0, false, true);
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                Equals(queued["queued"], true)
+                    && (string)queued["path"] == targets[0]
+                    && (string)named["path"] == targets[0]
+                    && Equals(map[targets[0]]["shareMoveRecordsNamedSource"], false)
+                    && Equals(map[targets[0]]["shareMoveUnrecorded"], true)
+                    && ShareSnapshot(fixture) == before,
+                "The relabel of a document left out of the records waits for Commit: " + Json.Serialize(named)
+            );
+            Dictionary<string, object> daily = Publish(fixture);
+            Assert(
+                MoveCount(daily, "applied") == 1
+                    && MoveCount(daily, "reviewed") == 0
+                    && File.Exists(SharePath(fixture, targets[0]))
+                    && !File.Exists(SharePath(fixture, sources[0]))
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
+                "Commit renames a matched document that is not recorded: " + MoveLines(daily)
+            );
+            fixture.Storage.RunSyncPipeline(fixture.SystemId, "run-rules", true, null, false);
+            for (int index = 1; index < 4; index++)
+            {
+                Assert(
+                    Equals(relabel(index, true, false)["queued"], true),
+                    "The relabel of an unrecorded file waits in a run: " + sources[index]
+                );
+                if (index < 3)
+                    relabel(index, true, true);
+            }
+            string refusal = RefusalMessage(() => relabel(0, true, true));
+            map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                refusal != null
+                    && refusal.Contains("No relabel of this file to that name waits for Commit.")
+                    && targets.Skip(1).All(target => !map[target].ContainsKey(HeldField))
+                    && !map[targets[3]].ContainsKey("shareMoveUnrecorded"),
+                "Only a waiting relabel is named, and a file that no record names is not held: " + refusal
+            );
+            AddSharedFile(fixture, targets[2], "another file with the name");
+            SaveSyncReview(fixture);
+            Dictionary<string, object> open = Publish(fixture);
+            string never =
+                "COMMIT FILE MOVE REVIEW: "
+                + sources[3]
+                + " → "
+                + targets[3]
+                + " (relabel) not moved: no record names this file";
+            Assert(
+                MoveCount(open, "applied") == 1
+                    && MoveCount(open, "reviewed") == 2
+                    && File.Exists(SharePath(fixture, targets[1]))
+                    && !File.Exists(SharePath(fixture, sources[1]))
+                    && File.Exists(SharePath(fixture, sources[2]))
+                    && File.Exists(SharePath(fixture, sources[3]))
+                    && !File.Exists(SharePath(fixture, targets[3]))
+                    && Strings(open["moveLines"]).Contains(never)
+                    && LineCount(open, "no record names this file") == 1,
+                "With the review open the named relabel is made; the other and a taken name are left for review: "
+                    + MoveLines(open)
+            );
+            File.Delete(SharePath(fixture, targets[2]));
+            Dictionary<string, object> retried = PostReview(fixture, "retry", sources[2], sources[2]);
+            map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                (string)retried["to"] == targets[2] && Equals(map[targets[2]]["shareMoveUnrecorded"], true),
+                "Try Again queues the relabel as it was: " + Json.Serialize(retried)
+            );
+            Dictionary<string, object> again = Publish(fixture);
+            Assert(
+                MoveCount(again, "applied") == 1
+                    && MoveCount(again, "reviewed") == 0
+                    && File.Exists(SharePath(fixture, targets[2]))
+                    && !File.Exists(SharePath(fixture, sources[2])),
+                "The next Commit makes the relabel that was tried again: " + MoveLines(again)
+            );
+        }
+    }
 }

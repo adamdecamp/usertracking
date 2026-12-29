@@ -539,6 +539,7 @@ import {
   insideOrganizationIncoming,
   insideOrganizationRework,
   insidePermanentSaarArchive,
+  leaveRelabelUnrecorded,
   locateEvidenceForCheck,
   managedEvidenceDirectory,
   normalizeEvidenceDate,
@@ -5661,6 +5662,8 @@ export default function Home() {
           reworkPaths: selectedRework.map(candidate => candidate.path),
           emailAccepted: validEmail,
           relabel: (previous, next) => relabelUserArtifacts(pendingSync.handle, previous, next, queuedRelabels),
+          leaveUnrecorded: (artifact, target) =>
+            leaveRelabelUnrecorded(pendingSync.handle, artifact, target, queuedRelabels),
           onProgress: (item, target) => {
             processedActions++;
             updateProcessing(

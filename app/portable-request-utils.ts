@@ -114,6 +114,8 @@ export function portableArchiveAction(
 /**
  * The relabel of a User Record's file (relabel-user, restore-saar, a matched user, an identity edit). The launcher
  * queues the move of a committed file for the next Commit; fullRescanRun as for portableArchiveAction. sha256 is the recorded hash, sent empty when there is none.
+ * unrecorded: sent for a file whose relabel waits already (path is its new name), when Apply leaves it out of the
+ * records on purpose; Commit then renames it with no record.
  */
 export function portableRelabelAction(
   path: string,
@@ -121,9 +123,10 @@ export function portableRelabelAction(
   kind: string,
   filename: string,
   sha256: string,
-  fullRescanRun = false
+  fullRescanRun = false,
+  unrecorded = false
 ) {
-  return `relabel-user-evidence?path=${encodeURIComponent(path)}&organization=${encodeURIComponent(organization)}&kind=${encodeURIComponent(kind)}&filename=${encodeURIComponent(filename)}&sha256=${encodeURIComponent(sha256)}${fullRescanRun ? '&fullRescan=1' : ''}`;
+  return `relabel-user-evidence?path=${encodeURIComponent(path)}&organization=${encodeURIComponent(organization)}&kind=${encodeURIComponent(kind)}&filename=${encodeURIComponent(filename)}&sha256=${encodeURIComponent(sha256)}${fullRescanRun ? '&fullRescan=1' : ''}${unrecorded ? '&unrecorded=1' : ''}`;
 }
 
 /**

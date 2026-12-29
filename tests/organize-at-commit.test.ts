@@ -39,9 +39,10 @@ test('the launcher queues an organize or rename of a file no record names too, a
     /expected = QueuedSourceSha256\(systemId, source, canonical, action == "organize", named && !unreadable, out stamp, fullRescanRun\);/
   );
   // Commit still leaves a relabel or a restored SAAR of such a file for review, and a rename chained onto one says so.
+  // The one relabel it makes is that of a matched document that Apply left out of the records on purpose.
   assert.match(
     read('../portable-launcher/PortableShareMovesSettle.cs'),
-    /return !MapFlag\(entry, "shareMoveRecordsNamedSource"\) && action != "relabel" && action != "restore-saar";/
+    /return !MapFlag\(entry, "shareMoveRecordsNamedSource"\) && \(MapFlag\(entry, ShareMoveUnrecordedField\) \|\| \(action != "relabel" && action != "restore-saar"\)\);/
   );
   assert.match(organize, /result\.ContainsKey\("queued"\) && AppliesWithoutRecord\(entry\)/);
   assert.match(

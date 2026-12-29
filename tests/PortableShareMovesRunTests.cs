@@ -32,6 +32,7 @@ internal static partial class PortableStorageTests
             RunBatchKilled(parent);
             RunLocalFileAtListedPath(parent);
             RunOlderLayoutOntoHeldName(parent);
+            RunRelabelLeftUnrecorded(parent);
         }
         finally
         {

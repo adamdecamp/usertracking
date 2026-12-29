@@ -569,6 +569,36 @@ export async function relabelUserArtifacts(
       relocateUserEvidenceFile(root, located.path, located.ref, next, artifact.kind, filename, artifact.sha256, queued)
   );
 }
+/**
+ * A matched document that Apply renamed for its user and does not record, as the user has one as new or newer. When its
+ * rename waits for Commit (queued), the launcher is told, so Commit renames the file with no record of it.
+ */
+export async function leaveRelabelUnrecorded(
+  root: StorageRoot,
+  artifact: Artifact,
+  user: Pick<UserRecord, 'organization'>,
+  queued: Set<string>
+) {
+  if (!isPortableRoot(root) || !artifact.path || !queued.has(artifact.path)) return;
+  const response = await portableRequest(
+    root,
+    portableRelabelAction(
+      artifact.path,
+      user.organization,
+      artifact.kind,
+      artifact.filename,
+      artifact.sha256 ?? '',
+      fullRescanRunOpen,
+      true
+    ),
+    {method: 'POST'}
+  );
+  await decodeJsonResponse(
+    response,
+    'Evidence reassignment',
+    decodePathMutationResponse('path', 'Evidence reassignment')
+  );
+}
 export async function ensureBrowserOrganizationDocumentFolders(
   directory: FileSystemDirectoryHandle,
   organization: string

@@ -45,7 +45,7 @@ test('every relabel caller goes through the one request, with the Full Rescan ru
   assert.match(evidence, /relocateUserEvidenceFile\(root,located\.path,located\.ref,user,'SAAR',target\)/);
   assert.match(
     launcher,
-    /QueryValue\(target, "filename"\), OptionalQueryValue\(target, "sha256"\), String\.Equals\(OptionalQueryValue\(target, "fullRescan"\), "1", StringComparison\.Ordinal\)\);/
+    /QueryValue\(target, "filename"\), OptionalQueryValue\(target, "sha256"\), String\.Equals\(OptionalQueryValue\(target, "fullRescan"\), "1", StringComparison\.Ordinal\), String\.Equals\(OptionalQueryValue\(target, "unrecorded"\), "1", StringComparison\.Ordinal\)\);/
   );
   assert.match(
     storage,

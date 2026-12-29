@@ -45,10 +45,12 @@ const match = (
   recorded: Artifact[],
   items: SyncNewUser[],
   approved: SyncCandidate[] = [],
-  reworkPaths: string[] = []
+  reworkPaths: string[] = [],
+  leaveUnrecorded?: (artifact: Artifact) => Promise<void>
 ) =>
   applyConfirmedUserMatches({
     items,
+    ...(leaveUnrecorded ? {leaveUnrecorded} : {}),
     users: [person('u1', 'Jacob', recorded)],
     approved,
     reworkPaths,
@@ -86,6 +88,44 @@ test('a matched older document never replaces a newer one on the record', async 
   assert.deepEqual(older.older, [cert('Jacob', '05MAR2023').filename], 'the completion message counts it');
   const same = await match([cert('Jacob', '05MAR2026')], [proposal('n1', '05MAR2026')]);
   assert.deepEqual(same.candidates, []);
+});
+
+test('a renamed document that is not recorded is named to storage, so a rename that waits for Commit is made', async () => {
+  const told: string[] = [],
+    tell = async (artifact: Artifact) => void told.push(artifact.path ?? '');
+  await match([cert('Jacob', '05MAR2026')], [proposal('n1', '05MAR2023')], [], [], tell);
+  assert.deepEqual(told, [cert('Jacob', '05MAR2023').path]);
+  // The newer of two matches is recorded; the one it replaces was renamed already.
+  const two = await match([], [proposal('n1', '05MAR2024'), proposal('n2', '05MAR2025')], [], [], tell);
+  assert.deepEqual(told.slice(1), [cert('Jacob', '05MAR2024').path]);
+  assert.deepEqual(two.older, [cert('Jacob', '05MAR2024').filename]);
+  told.length = 0;
+  await match([], [proposal('n1', '05MAR2023')], [], [], tell);
+  assert.deepEqual(told, [], 'a recorded document is not named');
+  const refused = await match([cert('Jacob', '05MAR2026')], [proposal('n1', '05MAR2023')], [], [], async () => {
+    throw new Error('refused');
+  });
+  assert.deepEqual(refused.older, [cert('Jacob', '05MAR2023').filename]);
+  assert.match(
+    refused.failures.join(),
+    /05MAR2023\.pdf: the rename waits for Commit and is left for review there \(refused\)/
+  );
+  assert.match(
+    page,
+    /leaveUnrecorded:\(artifact,target\)=>leaveRelabelUnrecorded\(pendingSync\.handle,artifact,target,queuedRelabels\)/
+  );
+  const storage = readSource(new URL('../app/evidence-storage.ts', import.meta.url), 'utf8');
+  assert.match(storage, /if\(!isPortableRoot\(root\)\|\|!artifact\.path\|\|!queued\.has\(artifact\.path\)\)return;/);
+  assert.match(
+    readSource(new URL('../app/portable-request-utils.ts', import.meta.url), 'utf8'),
+    /unrecorded\?'&unrecorded=1':''/
+  );
+  const launcher = (file: string) => readSource(new URL(`../portable-launcher/${file}`, import.meta.url), 'utf8');
+  assert.match(launcher('Program.cs'), /OptionalQueryValue\(target, "unrecorded"\), "1"/);
+  assert.match(
+    launcher('PortableShareMovesSettle.cs'),
+    /MapFlag\(entry, ShareMoveUnrecordedField\) \|\| \(action != "relabel" && action != "restore-saar"\)/
+  );
 });
 
 test('a matched newer document is recorded, and the newest of several matches wins in either order', async () => {

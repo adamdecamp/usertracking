@@ -400,7 +400,9 @@ internal sealed partial class PortableStorage
                     sha256,
                     named,
                     stamp,
-                    Aliases(entry)
+                    Aliases(entry),
+                    null,
+                    MapFlag(fields, "unrecorded")
                 );
             }
             catch

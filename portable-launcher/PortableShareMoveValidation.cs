@@ -80,7 +80,7 @@ internal sealed partial class PortableStorage
 
     private static void ValidateShareMoveEntry(string root, Dictionary<string, object> item, bool pending)
     {
-        foreach (string flag in new[] { "shareMoveRecordsNamedSource", "shareMoveOnly" })
+        foreach (string flag in new[] { "shareMoveRecordsNamedSource", "shareMoveOnly", ShareMoveUnrecordedField })
             if (item.ContainsKey(flag) && !(item[flag] is bool))
                 throw InvalidShareMove("file move");
         string source = MapField(item, "shareSource"),
@@ -143,6 +143,7 @@ internal sealed partial class PortableStorage
                 )
                 || !IsRoundTripUtc(MapField(review, "atUtc"))
                 || (review.ContainsKey("recordsNamedSource") && !(review["recordsNamedSource"] is bool))
+                || (review.ContainsKey("unrecorded") && !(review["unrecorded"] is bool))
                 || (review.ContainsKey("bucket") && !IsArchiveBucket(MapField(review, "bucket")))
                 || (
                     review.ContainsKey("reservedFrom")

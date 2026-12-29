@@ -6279,11 +6279,14 @@ internal sealed partial class PortableStorage : IDisposable
         string kind,
         string filename,
         string expectedSha256 = null,
-        bool fullRescanRun = false
+        bool fullRescanRun = false,
+        bool unrecorded = false
     )
     {
         lock (RootLock(systemId))
         {
+            if (unrecorded)
+                return LeaveRelabelUnrecorded(systemId, relative, filename);
             string chained = RelabelWaitingShareMove(systemId, relative, organization, kind, filename, fullRescanRun);
             if (chained != null)
                 return chained;

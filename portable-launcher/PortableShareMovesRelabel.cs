@@ -12,6 +12,8 @@ using System.Linq;
 // layouts the ledger does not hold) move at once.
 internal sealed partial class PortableStorage
 {
+    private const string ShareMoveUnrecordedField = "shareMoveUnrecorded";
+
     // Waiting moves a relabel chains onto (organize and rename since PR 8e, rework since PR 9b). Any other is refused.
     private static readonly string[] RelabelChainActions = { "archive", "relabel", "organize", "rename", "rework" };
 
@@ -259,6 +261,35 @@ internal sealed partial class PortableStorage
         result["path"] = key;
         result["filename"] = Path.GetFileName(key);
         return result;
+    }
+
+    // A matched document that Apply gives the name of its user and leaves out of the records on purpose, as the user
+    // has one as new or newer. relative: the name its relabel waits under. Commit then applies that relabel with
+    // neither name in the records (AppliesWithoutRecord); the move keeps this through a review and Try Again.
+    private string LeaveRelabelUnrecorded(string systemId, string relative, string filename)
+    {
+        var records = ReadLocalEvidenceMap(systemId);
+        Dictionary<string, object> entry = FindShareMoveEntry(systemId, records, relative);
+        string key = entry == null ? null : MapField(entry, "destination");
+        if (
+            entry == null
+            || MapField(entry, "shareMoveAction") != "relabel"
+            || !SamePath(Path.GetFileName(key), filename)
+        )
+            throw new InvalidDataException("No relabel of this file to that name waits for Commit.");
+        if (!MapFlag(entry, ShareMoveUnrecordedField))
+        {
+            entry[ShareMoveUnrecordedField] = true;
+            WriteLocalEvidenceMap(systemId, records);
+        }
+        return json.Serialize(
+            new Dictionary<string, object>
+            {
+                { "path", key },
+                { "filename", Path.GetFileName(key) },
+                { "queued", true },
+            }
+        );
     }
 
     private string RelabelMissing(string relative)

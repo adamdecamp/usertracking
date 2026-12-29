@@ -34,6 +34,7 @@ internal sealed partial class PortableStorage
         "shareMoveSha256",
         "shareMoveRecordsNamedSource",
         "shareMoveReservedFrom",
+        ShareMoveUnrecordedField,
         ShareMoveLengthField,
         ShareMoveTicksField,
         ShareMoveHeldField,
@@ -227,7 +228,7 @@ internal sealed partial class PortableStorage
 
     // stamp: P's size and time when sha256 was read from P itself (HashShareMoveSource), else null. earlier: names that
     // the records may give the file, of the move left for review that Try Again queues. held: the token of the Full
-    // Rescan run that holds the move (RunHold), else null.
+    // Rescan run that holds the move (RunHold), else null. unrecorded: LeaveRelabelUnrecorded.
     private string QueueHashedShareMove(
         string systemId,
         string source,
@@ -238,7 +239,8 @@ internal sealed partial class PortableStorage
         bool recordsNamedSource,
         ShareMoveStamp stamp,
         IEnumerable<string> earlier = null,
-        string held = null
+        string held = null,
+        bool unrecorded = false
     )
     {
         if (!ShareMoveActions.Contains(action ?? "", StringComparer.Ordinal))
@@ -346,6 +348,8 @@ internal sealed partial class PortableStorage
             committed["shareMoveRecordsNamedSource"] = recordsNamedSource;
             if (held != null)
                 committed[ShareMoveHeldField] = held;
+            if (unrecorded)
+                committed[ShareMoveUnrecordedField] = true;
             SetShareMoveStamp(committed, stamp, expected);
             SetShareMoveAction(committed, action, bucket);
             SetAliases(
