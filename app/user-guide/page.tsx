@@ -996,16 +996,22 @@ export default function Guide() {
             you change the name in the review, or choose an existing user record, rename the file to match.
           </li>
           <li>
-            Among other checks, a file name proposes nobody when a name word has a digit, has one letter, or is, or
-            holds between hyphens or apostrophes, a document word, month, weekday or name suffix the app knows; when a
-            name, or the two names together, is the organization folder that holds the file, the organization tag in the
-            file name, or the organization of a user in the system or of a person already proposed in the same Sync; or
-            when the name resembles another person proposed in the same Sync. A word after the name that the app does
-            not know from file names may belong to a longer name or a title, so the file name proposes nobody unless the
-            name is also followed by a document word or weekday the app knows, a part with a digit, or parentheses. The
-            app reads the first two words as the Last and First Name, and keeps a surname prefix such as Van or St with
-            the Last Name when two more words follow, so any other longer name beside such a part is proposed with its
-            first two words only. That word list is not complete, so check each of these proposals before you select it.
+            Among other checks, a file name proposes nobody when a name word has a digit, has one letter, is a document
+            word, month, weekday or name suffix the app knows, or holds between hyphens or apostrophes a document word
+            or weekday of three letters or more; when a name, or the two names together, is the organization folder that
+            holds the file or the organization tag in the file name; when the two names together are the organization of
+            a user in the system or of a person proposed in the same Sync, or one name is, unless that name is written
+            with small letters and the organization is not written the same way (Ng beside the organization NG is read
+            as a person); when the two names together are the first two words of any of these organizations that has
+            three words or more; or when the name resembles another person proposed in the same Sync. A word after the
+            name that the app does not know from the file names of people&apos;s documents may belong to a longer name
+            or a title, so the file name proposes nobody unless the name is also followed by a word the app takes as
+            naming a person&apos;s document, such as SAAR, Cert, Training or Memo, by a weekday, by a part with a digit
+            (in parentheses too), or by parentheses that come directly after the name or its middle initial, where the
+            organization tag goes. The app reads the first two words as the Last and First Name (a surname prefix such
+            as Van or St stays with the Last Name when two more words follow). So a longer name, such as{' '}
+            <code>Doe_Mary_Jane_Cert</code>, is proposed with its first two words only: Doe, Mary. That word list is not
+            complete, so check each of these proposals before you select it.
           </li>
           <li>
             In Rework Corrections, a PDF listed only because its name was refused starts unselected, and one you leave
@@ -1015,7 +1021,9 @@ export default function Guide() {
           <li>
             When a discovered identity resembles an existing user, Sync shows possible matches based on reversed names,
             common nicknames, close spelling, initials, organization, or Official Email. For a person proposed from a
-            file name alone, a name whose words are all part of a longer existing name is a possible match too.
+            file name alone, a name whose words are all part of a longer existing name is a possible match too, and so
+            is an existing user whose whole name is found in the two words read as the name and the unknown words right
+            after them, as separate words or joined together.
           </li>
           <li>
             The operator must select the correct existing user record or explicitly confirm a new user. R.A.P.T.O.R.

@@ -21,6 +21,8 @@ import type {UserRecord} from '../app/domain/tracker-models.ts';
 // A person named only by PDFs whose file names are not complete. All names are synthetic.
 const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8');
 const review = readSource(new URL('../app/components/SyncReview.tsx', import.meta.url), 'utf8');
+const identityReview = readSource(new URL('../app/components/SyncIdentityReview.tsx', import.meta.url), 'utf8');
+const summary = readSource(new URL('../app/executive-summary.ts', import.meta.url), 'utf8');
 const guide = readSource(new URL('../app/user-guide/page.tsx', import.meta.url), 'utf8').replace(/\s+/g, ' ');
 const inOrg = (name: string, organization = 'ORG') => ({
   filename: withoutReworkMarker(name),
@@ -93,7 +95,11 @@ const incompleteNames = [
   'Doe_Jane_Sec+_Cert.pdf',
   'Doe_Jane_Ethics_2025.pdf',
   'Doe_Jane_Ethics (1).pdf',
-  'Doe_Jane_A_B_Cyber.pdf'
+  'Doe_Jane_A_B_Cyber.pdf',
+  'Doe_Jane_CompTIA_Security_Plus.pdf',
+  // Parentheses where the organization tag goes, directly after the name or its initial.
+  'Doe_Jane_(ORG)_Phishing.pdf',
+  'Doe_Jane_M_(ORG)_Phishing.pdf'
 ];
 const junkNames = [
   'Scan0001.pdf',
@@ -183,7 +189,12 @@ const junkNames = [
   // A surname that is not one word after its prefixes, and an unclosed parenthesis.
   'Roe Doe, Jane.pdf',
   'Doe_Jane_(ORG.pdf',
-  `${'A'.repeat(600)}_Jane.pdf`
+  `${'A'.repeat(600)}_Jane.pdf`,
+  // A title word that refuses a name is not a document word after one, and parentheses elsewhere excuse nothing.
+  'Welcome Aboard Packet.pdf',
+  'Sample Unit Staff Roster.pdf',
+  'Holiday Party Flyer (final).pdf',
+  'Happy Birthday Jane (card).pdf'
 ];
 
 test('every incomplete name here fails the filename gate, so none of these files is recorded', () => {
@@ -309,13 +320,145 @@ test('an organization of two words, or another organization of the system, is no
   );
   assert.deepEqual(names(propose([inOrg('Doe_Jane.pdf')], {organizations: ['ORGTWO', 'ORG', '']})), ['Doe, Jane']);
   assert.match(page, /organizations:sourceUsers\.map\(user=>user\.organization\)/);
-  assert.match(guide, /or is, or holds between hyphens or apostrophes, a document word, month, weekday or name suffix/);
+  assert.match(
+    guide,
+    /when a name word has a digit, has one letter, is a document word, month, weekday or name suffix the app knows, or holds between hyphens or apostrophes a document word or weekday of three letters or more;/
+  );
   // A weekday counts beside an unknown word, as the guide says; a month or a name suffix does not.
   assert.deepEqual(names(propose([inOrg('Doe_Jane_Roe_Monday.pdf')])), ['Doe, Jane']);
   assert.match(
     guide,
-    /when a name, or the two names together, is the organization folder that holds the file, the organization tag in the file name, or the organization of a user in the system or of a person already proposed in the same Sync/
+    /when a name, or the two names together, is the organization folder that holds the file or the organization tag in the file name; when the two names together are the organization of a user in the system or of a person proposed in the same Sync, or one name is, unless that name is written with small letters and the organization is not written the same way \(Ng beside the organization NG is read as a person\); when the two names together are the first two words of any of these organizations that has three words or more; or when the name resembles another person proposed in the same Sync\./
   );
+});
+
+test('an organization of three words or more in the name position is not a person', () => {
+  assert.deepEqual(propose([inOrg('Sample_Unit_East_Training.pdf', 'Sample Unit East')]), []);
+  assert.deepEqual(propose([inOrg('Sample_Systems_Group_SAAR.pdf')], {organizations: ['Sample Systems Group']}), []);
+  assert.deepEqual(propose([inOrg('Sample_Unit_cert.pdf')], {organizations: ['Sample Unit, Inc']}), []);
+  assert.deepEqual(propose([inOrg('Sample_Unit_(Sample Unit East)_cert.pdf')]), []);
+  assert.deepEqual(
+    propose([inOrg('Sample_Unit_cert.pdf')], {
+      proposed: [{last: 'Roe', first: 'Sam', organization: 'Sample Unit East'}]
+    }),
+    []
+  );
+  // One name of such an organization, or its last two words, can still be a person.
+  assert.deepEqual(names(propose([inOrg('Sample_Jane_cert.pdf', 'Sample Unit East')])), ['Sample, Jane']);
+  assert.deepEqual(names(propose([inOrg('Unit_East_cert.pdf', 'Sample Unit East')])), ['Unit, East']);
+});
+
+test('a person whose name has the letters of another organization is still proposed when written as a name', () => {
+  const withOrganizations = (name: string, ...organizations: string[]) =>
+    names(propose([inOrg(name)], {organizations: ['ORG', ...organizations]}));
+  assert.deepEqual(withOrganizations('Ng_Jane_SAAR.pdf', 'NG'), ['Ng, Jane']);
+  assert.deepEqual(withOrganizations('Doe_Ed_SAAR.pdf', 'ED'), ['Doe, Ed']);
+  assert.deepEqual(withOrganizations('Doe_Jane_SAAR.pdf', 'DOE'), ['Doe, Jane']);
+  // Written as the organization is, or all in capitals, the word is taken as the organization.
+  assert.deepEqual(withOrganizations('NG_Jane_SAAR.pdf', 'NG'), []);
+  assert.deepEqual(withOrganizations('NG_JANE_SAAR.pdf', 'Ng'), []);
+  assert.deepEqual(withOrganizations('Doe_Jane_SAAR.pdf', 'Doe'), []);
+  assert.deepEqual(withOrganizations('Doe_ED_SAAR.pdf', 'ED'), []);
+  // The file's own folder and tag refuse a name however it is written.
+  assert.deepEqual(propose([inOrg('Ng_Jane_SAAR.pdf', 'NG')]), []);
+  assert.deepEqual(propose([inOrg('Doe_Ng_(NG)_SAAR.pdf')]), []);
+});
+
+test('the organization of a person proposed from another file name is not a person either', () => {
+  const person = inOrg('Doe_Jane.pdf', 'Sample Unit'),
+    title = inOrg('Sample_Unit_notes.pdf');
+  assert.deepEqual(names(propose([person, title])), ['Doe, Jane']);
+  assert.deepEqual(names(propose([title, person])), ['Doe, Jane']);
+  assert.deepEqual(names(propose([title])), ['Sample, Unit']);
+});
+
+test('a hyphenated name with a month or a short word in it is still a person', () => {
+  const read = (name: string) => names(propose([inOrg(name)]));
+  assert.deepEqual(read('Doe_Min-Jun_SAAR.pdf'), ['Doe, Min-Jun']);
+  assert.deepEqual(read('Doe_Jun-Ho_SAAR.pdf'), ['Doe, Jun-Ho']);
+  assert.deepEqual(read('Doe_Jan-Erik_SAAR.pdf'), ['Doe, Jan-Erik']);
+  assert.deepEqual(read("Doe_Ja'Mar_SAAR.pdf"), ["Doe, Ja'Mar"]);
+  assert.deepEqual(read('Doe-May_Jane_SAAR.pdf'), ['Doe-May, Jane']);
+  assert.deepEqual(read('No-Roe_Jane_SAAR.pdf'), ['No-Roe, Jane']);
+  assert.deepEqual(read('Doe-V_Jane.pdf'), ['Doe-V, Jane']);
+  // A document word or weekday of three letters or more between hyphens still refuses the name.
+  assert.deepEqual(read('Doe-Page_Jane_SAAR.pdf'), []);
+  assert.deepEqual(read('Doe_Jane-Friday_SAAR.pdf'), []);
+});
+
+test('an unknown word beside the name keeps the user it may name within reach', () => {
+  const existing = (last: string, first: string) => ({
+      id: 'u1',
+      last,
+      first,
+      organization: 'ORG',
+      email: '',
+      disabled: false,
+      accountStatus: undefined
+    }),
+    holds = 'The start of the file name holds every word of this name',
+    joined = 'Words at the start of the file name, joined, give this name',
+    matched = (name: string, last: string, first: string) => {
+      const [found, ...others] = propose([inOrg(name)]);
+      assert.ok(found, name);
+      assert.deepEqual(others, [], name);
+      return newUserPossibleMatches(found, [existing(last, first)]).map(match => [match.reason, match.score]);
+    };
+  for (const [name, last, first] of [
+    ['Mr_Doe_Jane_SAAR.pdf', 'Doe', 'Jane'],
+    ['SSgt_Doe_Jane_Cyber_Awareness.pdf', 'Doe', 'Jane'],
+    ['CTR_Doe_Jane_Cyber.pdf', 'Doe', 'Jane'],
+    ['Phishing_Doe_Jane_Cert.pdf', 'Doe', 'Jane'],
+    ['Jane_Mary_Doe_Training.pdf', 'Doe', 'Jane'],
+    ['Doe_Roe_Jane_SAAR.pdf', 'Doe', 'Jane'],
+    ['Doe_Roe_Jane_SAAR.pdf', 'Roe', 'Jane'],
+    ['Jane_Doe_Roe_Training.pdf', 'Roe', 'Jane'],
+    ['Doe_Jane_Roe_2026.pdf', 'Roe', 'Jane'],
+    ['Doe_Jane_M_Roe_SAAR.pdf', 'Roe', 'Jane']
+  ] as const)
+    assert.deepEqual(matched(name, last, first), [[holds, 80]], `${name} for ${last}, ${first}`);
+  assert.deepEqual(matched('Mc_Doe_Jane_SAAR.pdf', 'McDoe', 'Jane'), [[joined, 80]]);
+  assert.deepEqual(matched('Jane_Mc_Doe_SAAR.pdf', 'McDoe', 'Jane'), [[joined, 80]]);
+  // Words after the first document word are not name words, and a name with no unknown word beside it is as before.
+  assert.deepEqual(matched('Doe_Jane_Training_Roe.pdf', 'Roe', 'Jane'), []);
+  assert.deepEqual(matched('Doe_Jane_Phishing_Training.pdf', 'Roe', 'Sam'), []);
+  assert.equal(propose([inOrg('Doe_Jane_SAAR.pdf')])[0]?.filenameWords, undefined);
+  assert.deepEqual(propose([inOrg('Mr_Doe_Jane_SAAR.pdf'), inOrg('Mr_Doe_Sam_SAAR.pdf')])[0]?.filenameWords, [
+    ['Mr', 'Doe', 'Jane'],
+    ['Mr', 'Doe', 'Sam']
+  ]);
+  assert.match(
+    guide,
+    /For a person proposed from a file name alone, a name whose words are all part of a longer existing name is a possible match too, and so is an existing user whose whole name is found in the two words read as the name and the unknown words right after them, as separate words or joined together\./
+  );
+});
+
+test('a name shifted by an unknown word is held back when the person it may name is proposed in the same Sync', () => {
+  const shifted = ['Mr_Doe_Jane_SAAR.pdf', 'Doe_Roe_Jane_SAAR.pdf', 'Jane_Mary_Doe_Training.pdf'];
+  for (const name of shifted) {
+    assert.deepEqual(names(propose([inOrg(name), inOrg('Doe_Jane_Cyber.pdf')])), ['Doe, Jane'], name);
+    assert.deepEqual(names(propose([inOrg('Doe_Jane_Cyber.pdf'), inOrg(name)])), ['Doe, Jane'], name);
+    assert.deepEqual(propose([inOrg(name)], {proposed: [{last: 'Doe', first: 'Jane', organization: 'ORG'}]}), [], name);
+    assert.deepEqual(
+      propose([inOrg(name)], {evidence: [inOrg('Doe_Jane_(ORG)_DoD_Cyber_Cert_05JAN2025.pdf')]}).map(
+        item => item.filenameOnly
+      ),
+      [undefined],
+      name
+    );
+  }
+  // One file with no unknown word after the name is enough for the person to be found, whatever the order.
+  assert.deepEqual(
+    names(
+      propose([inOrg('Mr_Doe_Jane_SAAR.pdf'), inOrg('Doe_Jane_Phishing_Training.pdf'), inOrg('Doe_Jane_Cyber.pdf')])
+    ),
+    ['Doe, Jane']
+  );
+  // A course word the app does not know holds nobody back.
+  assert.deepEqual(names(propose([inOrg('Doe_Jane_Phishing_Training.pdf'), inOrg('Roe_Sam_Cyber.pdf')])), [
+    'Doe, Jane',
+    'Roe, Sam'
+  ]);
 });
 
 test('a longer name beside a document word is read as its first two words, and a longer existing name is offered', () => {
@@ -340,7 +483,7 @@ test('a longer name beside a document word is read as its first two words, and a
     );
   assert.match(
     guide,
-    /unless the name is also followed by a document word or weekday the app knows, a part with a digit, or parentheses\. The app reads the first two words as the Last and First Name, and keeps a surname prefix such as Van or St with the Last Name when two more words follow, so any other longer name beside such a part is proposed with its first two words only\./
+    /A word after the name that the app does not know from the file names of people&apos;s documents may belong to a longer name or a title, so the file name proposes nobody unless the name is also followed by a word the app takes as naming a person&apos;s document, such as SAAR, Cert, Training or Memo, by a weekday, by a part with a digit \(in parentheses too\), or by parentheses that come directly after the name or its middle initial, where the organization tag goes\. The app reads the first two words as the Last and First Name \(a surname prefix such as Van or St stays with the Last Name when two more words follow\)\. So a longer name, such as <code>Doe_Mary_Jane_Cert<\/code>, is proposed with its first two words only: Doe, Mary\./
   );
 });
 
@@ -545,8 +688,15 @@ test('the review line says what a file-name proposal holds', () => {
   assert.ok(found);
   assert.equal(
     syncNewUserReviewText(found),
+    'This person comes from a file name only. SAAR, Official Email and all documents are Missing. No file is recorded for this person until its name passes the file name check: a name that passes has the form Last_First_(ORG)_Document_DDMMMYYYY, with a document type the app recognises and a date that is not in the future. Rename the file, then run Sync again. This proposal starts unselected; select its check box to add the person · Role: General · 0 evidence files matched'
+  );
+  // The chooser is shown only for a proposal with possible matches, so only then does the line speak of it.
+  assert.equal(
+    syncNewUserReviewText({...found, possibleMatches: [{userId: 'u1', label: 'Doe, Jayne', reason: 'r', score: 80}]}),
     'This person comes from a file name only. SAAR, Official Email and all documents are Missing. No file is recorded for this person until its name passes the file name check: a name that passes has the form Last_First_(ORG)_Document_DDMMMYYYY, with a document type the app recognises and a date that is not in the future. Rename the file, then run Sync again. This proposal starts unselected; select its check box to add the person. Choosing an existing user record here renames and records nothing · Role: General · 0 evidence files matched'
   );
+  assert.equal(syncNewUserReviewText({...found, possibleMatches: []}), syncNewUserReviewText(found));
+  assert.match(identityReview, /\{item\.possibleMatches\?\.length&&\(?<label/);
   assert.match(syncNewUserReviewText({...found, filenameOnly: undefined}), /^Supporting evidence created this record/);
 });
 
@@ -603,4 +753,34 @@ test('Sync reads the people from every incomplete PDF, REWORK ones included, and
   assert.match(guide, /are marked REWORK in their organization folder when you select them there\./);
   assert.match(guide, /Files in unaccepted formats are marked REWORK by Sync itself, with no selection\./);
   assert.doesNotMatch(guide, /Files in unaccepted formats are marked the same way/);
+});
+
+test('the other sentences about file-name proposals are the ones the operator reads', () => {
+  const reviewText = review.replace(/\s+/g, ' '),
+    pageText = page.replace(/\s+/g, ' ');
+  assert.match(
+    summary,
+    /'Evidence-driven records discover users from validated SAARs, correctly named supporting evidence, or a name read from a file name that an operator confirms, while clearly marking absent SAARs and email data\.'/
+  );
+  assert.match(
+    reviewText,
+    /A PDF whose name does not pass the file name check can propose the person its name begins with; no document is recorded for that person and the proposal starts unselected\./
+  );
+  assert.match(
+    reviewText,
+    /A PDF listed here only because its name was refused starts unselected; a ZIP with an invalid name starts selected\./
+  );
+  assert.match(
+    reviewText,
+    /The SAAR is not recorded until it is corrected\. A person named at the start of its file name can still be proposed under New Users Found in Documents, with SAAR Missing\./
+  );
+  assert.match(
+    reviewText,
+    /These files were refused for their names, not their contents\. Each keeps its REWORK marker and is not added to the records until the name after the marker passes the file name check\. A name that passes has the form Last_First_\(ORG\)_Document_DDMMMYYYY, with a document type the app recognises and a date that is not in the future\. Rename the file, then run Sync again\./
+  );
+  assert.match(
+    pageText,
+    /If the person has supporting documents, they are proposed as a new user with SAAR Missing; a refused file name that begins with their name can propose them too\.'/
+  );
+  assert.match(guide, /One person gives one proposal, however many such files there are\./);
 });

@@ -668,8 +668,8 @@ export function plausiblePersonIdentity(last: string, first: string) {
   return !(documentTitleIdentityWords.has(lastToken) && documentTitleIdentityWords.has(firstToken));
 }
 /**
- * Words that are never a person's name when a file name is the only source for the person. After the name, these are
- * also the only plain words such a file name may hold.
+ * Words that are never a person's name when a file name is the only source for the person. After the name, those
+ * outside `titleOnlyWords` are words such a file name is known to hold.
  */
 const notPersonNameWords = new Set(
   (
@@ -693,13 +693,31 @@ const notPersonNameWords = new Set(
   ).split(' ')
 );
 const nameSuffixWords = new Set(['JR', 'SR', 'II', 'III', 'IV', 'V']);
+/** Words of titles that refuse a name but are not known from the file names of people's documents. */
+const titleOnlyWords = new Set(
+  (
+    'HELP DESK TEAM PHOTO LUNCH MENU PARKING PHONE BUILDING PACKET STAFF DIRECTORY EMERGENCY CONTACT CONTACTS ' +
+    'LASTNAME FIRSTNAME'
+  ).split(' ')
+);
+/** Words that show a file is a person's document, so an unknown word beside them can be a course or a type. */
+const personDocumentWords = new Set(
+  (
+    'SAAR SAARS CERT CERTS CERTIFICATE CERTIFICATES CERTIFICATION CERTIFICATIONS TRAINING TRAININGS COURSE COURSES ' +
+    'MEMO MEMOS MEMORANDUM FORM FORMS AUP DTA PRIV GEN PRIVILEGED AGREEMENT AGREEMENTS AWARENESS CHALLENGE ' +
+    'COMPLETION CYBER CYBERSECURITY DOD OPSEC AUTHORIZATION REFRESHER ACKNOWLEDGEMENT ACKNOWLEDGMENT BRIEFING ' +
+    'SECURITY PLUS NETWORK SIGNED COMPLETED TRAINED ANNUAL RENEWAL RENEWED NDA ACCESS REQUEST USER ' +
+    'MONDAY TUESDAY WEDNESDAY THURSDAY FRIDAY SATURDAY SUNDAY'
+  ).split(' ')
+);
 const personNameWord = /^\p{L}+(?:['’-]\p{L}+)*$/u,
   surnamePrefixWord = /^(?:VAN|VON|DE|DEL|DA|DI|LA|LE|ST|SAINT)$/i,
   lettersOf = (value: string) => value.toUpperCase().replace(/[^\p{L}]/gu, ''),
   knownFilenameWord = (key: string) =>
     documentTitleIdentityWords.has(key) || notPersonNameWords.has(key) || monthAliases.has(key) || key === 'V',
-  /** A word that shows the words around it belong to a document: months and name suffixes follow names too. */
-  documentWord = (key: string) => knownFilenameWord(key) && !monthAliases.has(key) && !nameSuffixWords.has(key);
+  /** A word that is never part of a name, even between hyphens: months and name suffixes can be. */
+  documentWord = (key: string) => knownFilenameWord(key) && !monthAliases.has(key) && !nameSuffixWords.has(key),
+  knownAfterName = (key: string) => knownFilenameWord(key) && !titleOnlyWords.has(key);
 
 /**
  * Last and First Name from a PDF file name that fails the storage gate, or undefined unless the name plainly begins
@@ -707,15 +725,22 @@ const personNameWord = /^\p{L}+(?:['’-]\p{L}+)*$/u,
  *
  * The name is the first two words before any parenthesis (Last, then First; `Last, First` too), where words are split
  * at underscores, spaces and commas. Surname prefixes such as Van or St join the word after them when two more words
- * follow. Each name word is letters only (an inner apostrophe or hyphen is allowed), has two letters or more, and
- * neither it nor a piece of it between hyphens or apostrophes is a document word, a month, a weekday or a name suffix.
+ * follow. Each name word is letters only (an inner apostrophe or hyphen is allowed), has two letters or more, and is
+ * not a document word, a month, a weekday or a name suffix; no piece of it between hyphens or apostrophes is a
+ * document word or weekday of three letters or more (`Min-Jun` and `Doe-May` are names).
  *
  * After the name a file name is known to hold one middle initial, text in parentheses, a part with a digit, and known
  * document words, months and name suffixes. Any other word there may be part of a longer name or title, so the reader
- * gives no person for it unless a known document word, a part with a digit or text in parentheses also follows the
- * name: that shows the file is a document of the person, as in `Doe_Jane_Phishing_Training`.
+ * gives no person for it unless the name is also followed by a word of a person's document, a part with a digit (in
+ * parentheses too), or parentheses where the organization tag goes, directly after the name and its initial: that
+ * shows the file is a document of the person, as in `Doe_Jane_Phishing_Training`.
+ *
+ * `wordsAfter` holds the unknown words that directly follow the name, when there are any. The person may be named by
+ * them and not by the first two words (`Mr_Doe_Jane_SAAR`), so callers use them to find the user it may be.
  */
-export function personFromIncompleteFilename(filename: string): {last: string; first: string} | undefined {
+export function personFromIncompleteFilename(
+  filename: string
+): {last: string; first: string; wordsAfter?: string[]} | undefined {
   const stem = (filename.split(/[\\/]/).pop() ?? filename).replace(/\.pdf$/i, '');
   if (stem.length > 500) return undefined;
   const open = stem.indexOf('('),
@@ -737,17 +762,24 @@ export function personFromIncompleteFilename(filename: string): {last: string; f
   for (const word of [surname, first]) {
     const key = lettersOf(word);
     if (!personNameWord.test(word) || key.length < 2 || knownFilenameWord(key)) return undefined;
-    if (word.split(/['’-]/).some(piece => piece.length > 1 && knownFilenameWord(piece.toUpperCase()))) return undefined;
+    if (word.split(/['’-]/).some(piece => piece.length > 2 && documentWord(piece.toUpperCase()))) return undefined;
   }
   const last = lastWords.join(' '),
     [initial] = after;
   if (lettersOf(last) === lettersOf(first)) return undefined;
   if (initial !== undefined && /^\p{L}\.?$/u.test(initial)) after.shift();
-  const parts = [...after, ...wordsOf(tail)].flatMap(word => word.split(/[^\p{L}\p{N}]+/u)).filter(Boolean),
-    unknown = parts.some(part => !/\d/.test(part) && !knownFilenameWord(part.toUpperCase()));
-  if (unknown && open === -1 && !parts.some(part => /\d/.test(part) || documentWord(part.toUpperCase())))
-    return undefined;
-  return {last: clean(last), first: clean(first)};
+  const partsOf = (words: string[]) => words.flatMap(word => word.split(/[^\p{L}\p{N}]+/u)).filter(Boolean),
+    headParts = partsOf(after),
+    parts = [...headParts, ...partsOf(wordsOf(tail))],
+    isUnknown = (part: string) => !/\d/.test(part) && !knownAfterName(part.toUpperCase()),
+    firstKnown = headParts.findIndex(part => !isUnknown(part)),
+    wordsAfter = firstKnown === -1 ? headParts : headParts.slice(0, firstKnown),
+    // Parentheses directly after the name are where the organization tag goes; a digit in them marks a copy or a date.
+    excused =
+      parts.some(part => /\d/.test(part) || personDocumentWords.has(part.toUpperCase())) ||
+      (open !== -1 && (!headParts.length || /\([^()]*\d[^()]*\)/.test(stem)));
+  if (parts.some(isUnknown) && !excused) return undefined;
+  return {last: clean(last), first: clean(first), ...(wordsAfter.length ? {wordsAfter} : {})};
 }
 export type NewUserSaarFilenameValidation =
   | {

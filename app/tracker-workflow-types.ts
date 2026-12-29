@@ -122,6 +122,11 @@ export type SyncNewUser = {
   emailRequired?: boolean | undefined;
   /** Proposed from a file name alone: the record holds no document, because the named file fails the filename gate. */
   filenameOnly?: boolean | undefined;
+  /**
+   * For each of the person's files with unknown words right after the name: the name words, then those words. The
+   * file may name a user by them and not by the first two words, so the possible-match check reads them.
+   */
+  filenameWords?: string[][] | undefined;
   missingOfficialEmail?: boolean | undefined;
   encryptedFilenameOverride?: boolean | undefined;
   possibleMatches?: PossibleExistingUserMatch[] | undefined;

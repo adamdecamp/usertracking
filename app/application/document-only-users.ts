@@ -22,11 +22,13 @@ import {
 
 type Document = {filename: string; path: string};
 type Identity = {last: string; first: string};
-type Person<T> = {identity: Identity; organization: string; items: T[]};
+type Person<T> = {identity: Identity; organization: string; items: T[]; wordSets?: string[][]};
+type Candidate<T> = {item: T; identity: Identity; organization: string; words?: string[]};
 
 /** How many file names the source line of a person proposed from file names shows before it counts the rest. */
 const shownFilenames = 3;
 const compactName = (value: string) => value.toUpperCase().replace(/[^\p{L}\p{N}]/gu, '');
+const organizationWords = (value: string) => value.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const pathSegments = (path: string) => path.replaceAll('\\', '/').split('/');
 /** The name the file has on disk, which keeps a REWORK marker that `filename` leaves out. */
 const onDiskName = (item: Document) => pathSegments(item.path).pop() || item.filename;
@@ -35,20 +37,42 @@ const marksPrivileged = (filename: string) =>
   artifactKinds.some(kind => privilegedKinds.includes(kind) && filenameMatchesKind(filename, kind)) ||
   fileTokens(filename).has('PRIV') ||
   fileTokens(filename).has('DTA');
-const nameWords = (user: Identity) =>
-  `${user.last} ${user.first}`
+const comparableWords = (value: string) =>
+  value
     .split(/[^\p{L}\p{N}'’]+/u)
     .map(comparablePersonName)
     .filter(Boolean);
+const nameWords = (user: Identity) => comparableWords(`${user.last} ${user.first}`);
+
+/**
+ * Why the words at the start of a file name (the two read as the name, then the unknown words right after them) may
+ * name `user` and not the person read from the first two: every word of the user's name is one of them
+ * (`Mr_Doe_Jane`, `Doe_Roe_Jane`), or some of them in a row spell the user's name (`Mc_Doe_Jane` for McDoe, Jane).
+ */
+function fileWordsReason(wordSets: readonly string[][] | undefined, user: Identity) {
+  const other = nameWords(user),
+    spelled = [other.join(''), comparablePersonName(user.first + user.last)];
+  if (other.length < 2) return undefined;
+  for (const set of wordSets ?? []) {
+    const words = comparableWords(set.join(' '));
+    if (other.every(word => words.includes(word))) return 'The start of the file name holds every word of this name';
+    for (let from = 0; from < words.length - 1; from++)
+      for (let to = from + 2; to <= words.length; to++)
+        if (spelled.includes(words.slice(from, to).join('')))
+          return 'Words at the start of the file name, joined, give this name';
+  }
+  return undefined;
+}
 
 /**
  * Possible existing users for a proposed new user. Every proposal gets the checks of `possibleExistingUserMatches`.
  * A person read from a file name alone is also matched to a user when one of the two names holds every word of the
  * other and more: a file name gives one word for each name, so `Doe, Mary` can be the user `Doe, Mary Jane`, and
- * `Doe, Roe` can be `Doe-Roe, Jane`.
+ * `Doe, Roe` can be `Doe-Roe, Jane`. When unknown words follow the name in the file name, `fileWordsReason` matches
+ * the users those words may name.
  */
 export function newUserPossibleMatches(
-  item: Pick<SyncNewUser, 'record' | 'filenameOnly'>,
+  item: Pick<SyncNewUser, 'record' | 'filenameOnly' | 'filenameWords'>,
   existing: MatchableUser[]
 ): PossibleUserMatch[] {
   const matches = possibleExistingUserMatches(item.record, existing);
@@ -57,14 +81,18 @@ export function newUserPossibleMatches(
     words = nameWords(item.record),
     organization = item.record.organization.trim().toUpperCase();
   for (const user of existing) {
+    if (found.has(user.id)) continue;
     const other = nameWords(user),
-      [shorter, longer] = words.length < other.length ? [words, other] : [other, words];
-    if (found.has(user.id) || shorter.length === longer.length || !shorter.length) continue;
-    if (!shorter.every(word => longer.includes(word))) continue;
+      [shorter, longer] = words.length < other.length ? [words, other] : [other, words],
+      reason =
+        shorter.length !== longer.length && shorter.length && shorter.every(word => longer.includes(word))
+          ? 'One name holds every word of the other name'
+          : fileWordsReason(item.filenameWords, user);
+    if (!reason) continue;
     matches.push({
       userId: user.id,
       label: `${user.last}, ${user.first} · ${user.organization} · ${accountStateLabel(user)}${user.email ? ` · ${user.email}` : ''}`,
-      reason: 'One name holds every word of the other name',
+      reason,
       score: user.organization.trim().toUpperCase() === organization ? 80 : 76
     });
   }
@@ -80,8 +108,14 @@ export function newUserPossibleMatches(
  * From file names alone (`nameOnly`): the record holds no document at all, because those files fail the filename gate
  * and are not recorded. A person is proposed this way only when the name reads as a Last and First Name, the
  * organization is a folder on the file's path, no document-based proposal exists for the same person, and the name
- * does not resemble another person proposed in this Sync. Neither name, nor the two together in either order, may be
- * an organization: the file's folder, its tag, one of `organizations`, or the organization of a proposed record.
+ * does not resemble another person proposed in this Sync, by its two names or by the unknown words after them.
+ *
+ * A name in an organization's place proposes nobody. The file's folder and its tag refuse either name, and the two
+ * together in either order. Every other organization known here (one of `organizations`, of a proposed record, of a
+ * person proposed from documents, or the folder of another file name read as a person) refuses the two names together,
+ * and one name alone unless it is written with small letters that the organization is not written with: `Ng` beside
+ * the organization `NG` is a person. The two names together are also refused as the first two words of any of these
+ * organizations that has three words or more.
  */
 export function documentOnlyUsers<T extends Document>(
   evidence: readonly T[],
@@ -111,30 +145,58 @@ export function documentOnlyUsers<T extends Document>(
     else people.set(key, {identity, organization, items: [item]});
   }
   const named = new Map<string, Person<T>>(),
-    systemTags = [
-      ...(options.organizations ?? []),
-      ...(options.proposed ?? []).map(user => user.organization),
-      ...[...people.values()].map(person => person.organization)
-    ].map(compactName);
+    candidates: Candidate<T>[] = [];
   for (const item of options.nameOnly ?? []) {
-    const identity = personFromIncompleteFilename(item.filename);
-    if (!identity) continue;
-    const organization = options.organizationOf(item, identity),
-      tags = [...systemTags, compactName(organization), compactName(organizationFrom(item.filename) ?? '')],
-      {last, first} = identity;
+    const read = personFromIncompleteFilename(item.filename);
+    if (!read) continue;
+    const identity = {last: read.last, first: read.first},
+      organization = options.organizationOf(item, identity);
     if (
-      !validOrganizationFolderName(organization) ||
-      !pathSegments(item.path)
+      validOrganizationFolderName(organization) &&
+      pathSegments(item.path)
         .slice(0, -1)
-        .some(segment => segment.trim().toUpperCase() === organization.toUpperCase()) ||
-      [last, first, last + first, first + last].some(name => tags.includes(compactName(name)))
+        .some(segment => segment.trim().toUpperCase() === organization.toUpperCase())
+    )
+      candidates.push({
+        item,
+        identity,
+        organization,
+        ...(read.wordsAfter ? {words: [...read.last.split(' '), read.first, ...read.wordsAfter]} : {})
+      });
+  }
+  const systemOrganizations = [
+    ...(options.organizations ?? []),
+    ...(options.proposed ?? []).map(user => user.organization),
+    ...[...people.values()].map(person => person.organization),
+    ...candidates.map(candidate => candidate.organization)
+  ];
+  for (const {item, identity, organization, words} of candidates) {
+    const {last, first} = identity,
+      own = [organization, organizationFrom(item.filename) ?? ''],
+      together = [compactName(last + first), compactName(first + last)],
+      /** Written as the organization is, or with no small letter: the word is the organization, not a name. */
+      writtenAs = (name: string, other: string) =>
+        compactName(name) === compactName(other) &&
+        (name.replace(/[^\p{L}\p{N}]/gu, '') === other.replace(/[^\p{L}\p{N}]/gu, '') || !/\p{Ll}/u.test(name));
+    if (
+      own.some(tag => [last, first].some(name => compactName(name) === compactName(tag))) ||
+      systemOrganizations.some(tag => writtenAs(last, tag) || writtenAs(first, tag)) ||
+      [...own, ...systemOrganizations].some(tag => {
+        const tagWords = organizationWords(tag);
+        return (
+          together.includes(compactName(tag)) ||
+          (tagWords.length > 2 && compactName(tagWords.slice(0, 2).join('')) === together[0])
+        );
+      })
     )
       continue;
-    const key = identityOrganizationKey(identity.last, identity.first, organization),
+    const key = identityOrganizationKey(last, first, organization),
       person = named.get(key);
     if (options.excluded(key) || people.has(key)) continue;
-    if (person) person.items.push(item);
-    else named.set(key, {identity, organization, items: [item]});
+    if (person) {
+      person.items.push(item);
+      if (words) (person.wordSets ??= []).push(words);
+    } else named.set(key, {identity, organization, items: [item], ...(words ? {wordSets: [words]} : {})});
   }
   const record = ({identity, organization, items}: Person<T>, recorded: boolean): UserRecord => {
     const kinds = artifactKinds.filter(
@@ -199,20 +261,28 @@ export function documentOnlyUsers<T extends Document>(
   const lookAlikes: MatchableUser[] = [...(options.proposed ?? []), ...fromDocuments.map(item => item.record)].map(
       (user, index) => ({...user, id: `proposed-${String(index)}`, disabled: false, accountStatus: undefined})
     ),
-    fromNames: SyncNewUser[] = [];
-  for (const person of named.values()) {
+    fromNames = new Map<Person<T>, SyncNewUser>();
+  // People with a file that has no unknown word after the name go first, so a name shifted by such a word finds them.
+  const order = [...named.values()],
+    shifted = (person: Person<T>) => +(person.wordSets?.length === person.items.length);
+  for (const person of [...order].sort((left, right) => shifted(left) - shifted(right))) {
     const user = record(person, false);
-    if (possibleExistingUserMatches(user, lookAlikes, 1).length) continue;
+    if (
+      possibleExistingUserMatches(user, lookAlikes, 1).length ||
+      lookAlikes.some(other => fileWordsReason(person.wordSets, other))
+    )
+      continue;
     lookAlikes.push(user);
     const names = person.items.map(onDiskName),
       more = names.length - shownFilenames;
-    fromNames.push({
+    fromNames.set(person, {
       id: user.id,
       record: user,
       source: `File name only, no document recorded: ${names.slice(0, shownFilenames).join('; ')}${more > 0 ? ` and ${String(more)} more` : ''}`,
       emailRequired: false,
-      filenameOnly: true
+      filenameOnly: true,
+      ...(person.wordSets ? {filenameWords: person.wordSets} : {})
     });
   }
-  return [...fromDocuments, ...fromNames];
+  return [...fromDocuments, ...order.flatMap(person => fromNames.get(person) ?? [])];
 }
