@@ -1130,10 +1130,13 @@ internal static partial class PortableStorageTests
             );
             // A number that is not whole is none of the types a copy is made of, and a field an older release left on
             // an entry with no move is taken out by the read, which a copy cannot follow: neither map is held.
-            foreach (string field in new[] { "heldTestNumber", "shareMoveHeld" })
+            foreach (string field in new[] { "heldTestNumber", "shareMoveHeld", "shareMoveUnrecorded" })
             {
                 map = MoveLedgerMap(storage, id);
-                map[sources[2]][field] = field == "shareMoveHeld" ? (object)"stale" : 1.5m;
+                map[sources[2]][field] =
+                    field == "shareMoveHeld" ? "stale"
+                    : field == "shareMoveUnrecorded" ? (object)true
+                    : 1.5m;
                 InvokePrivate(storage, "WriteLocalEvidenceMap", id, map);
                 reads = MapFileReads(() =>
                 {

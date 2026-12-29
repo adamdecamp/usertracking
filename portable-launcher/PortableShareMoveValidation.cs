@@ -91,6 +91,9 @@ internal sealed partial class PortableStorage
         int fields = item.Count;
         ValidateShareMoveStamp(item, source != null);
         ValidateShareMoveHold(item, source != null);
+        // As the stamp and the hold: a release that does not know the field leaves it on an entry it took the move from.
+        if (source == null)
+            item.Remove(ShareMoveUnrecordedField);
         if (source != null)
         {
             if (
