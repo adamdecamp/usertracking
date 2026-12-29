@@ -345,6 +345,7 @@ internal static partial class PortableStorageTests
         RunHeldMapFileChanged(parent);
         RunHeldMapWriteStopped(parent);
         RunHeldMapCopy(parent);
+        RunHeldMapInRun(parent);
     }
 
     // Committed Documents, one for each tag, published by one Commit. Returns their paths.
@@ -522,6 +523,150 @@ internal static partial class PortableStorageTests
                 "A batch reads the map from its file once for each item that writes it, and once when none does: "
                     + String.Join(",", reads)
             );
+        }
+    }
+
+    // An item as a Full Rescan run sends it (PortableShareMovesRun.cs).
+    private static Dictionary<string, object> HeldRunItem(params string[] pairs)
+    {
+        Dictionary<string, object> item = HeldItem(pairs);
+        item["fullRescanRun"] = true;
+        return item;
+    }
+
+    // The moves of a Full Rescan run (local-first PR 9e) go through the same batches: with the lookup of the new name,
+    // the hold of the run and the archive that drops the file from the records, each item still reads the map from its
+    // file once. Then a Rework of a held move that is refused: it takes the hold out of its own copy of the map before
+    // the refusal, and the item after it in the batch, which gets its copy from the held one and writes the map, leaves
+    // the hold in the file.
+    private static void RunHeldMapInRun(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "held-map-run");
+        using (fixture.Storage)
+        {
+            string[] tags = Enumerable.Range(0, 20).Select(index => "InRun" + index).ToArray(),
+                sources = HeldDocuments(fixture, tags);
+            fixture.Storage.RunSyncPipeline(fixture.SystemId, "held-map-run", true, null, false);
+            string before = ShareSnapshot(fixture);
+            var reads = new int[4];
+            var counts = new int[1];
+            Func<bool> lease = () => true;
+            string[] organized = HeldBatch(
+                fixture,
+                "organize",
+                counts,
+                lease,
+                sources.Take(10).Select(path => HeldRunItem("path", path, "folder", "DTA Training"))
+            );
+            reads[0] = counts[0];
+            string[] renamed = HeldBatch(
+                fixture,
+                "normalize",
+                counts,
+                lease,
+                sources
+                    .Skip(10)
+                    .Select(path => HeldRunItem("path", path, "filename", "Renamed_" + Path.GetFileName(path)))
+            );
+            reads[1] = counts[0];
+            var queued = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            string[] archived = HeldBatch(
+                fixture,
+                "evidence",
+                counts,
+                lease,
+                organized.Select(result =>
+                {
+                    Dictionary<string, object> item = HeldRunItem(
+                        "action",
+                        "archive",
+                        "path",
+                        (string)Decode(result)["organized"]
+                    );
+                    item["dropFromRecords"] = true;
+                    return item;
+                })
+            );
+            reads[2] = counts[0];
+            string[] confirmed = HeldBatch(
+                fixture,
+                "evidence",
+                counts,
+                lease,
+                archived.Select(result =>
+                    HeldItem("action", "confirm-move", "path", (string)Decode(result)["archived"])
+                )
+            );
+            reads[3] = counts[0];
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                organized.Concat(renamed).Concat(archived).All(result => Equals(Decode(result)["queued"], true))
+                    && confirmed.All(result => Equals(Decode(result)["confirmed"], true))
+                    && LedgerCount(queued) == 20
+                    && queued.Values.Count(entry => entry.ContainsKey(HeldField)) == 20
+                    && LedgerCount(map) == 20
+                    && map.Values.Count(entry => MapText(entry, "shareMoveAction") == "archive") == 10
+                    && map.Values.Count(entry => entry.ContainsKey(HeldField)) == 20
+                    && ShareSnapshot(fixture) == before,
+                "The batches of a run queue twenty held moves and change nothing on the system folder: "
+                    + String.Join(" ", organized.Concat(renamed).Concat(archived))
+            );
+            Assert(
+                reads[0] == 10 && reads[1] == 10 && reads[2] == 10 && reads[3] == 1,
+                "A batch of a run reads the map from its file once for each item that writes it: "
+                    + String.Join(",", reads)
+            );
+
+            // A recorded file that is not a ZIP with one PDF: its rename in the run is held, and its Rework is refused.
+            string broken = OrganizeCyber + OrganizeName("InRunBroken");
+            byte[] bytes = Encoding.UTF8.GetBytes("not a ZIP");
+            Directory.CreateDirectory(Path.GetDirectoryName(SharePath(fixture, broken)));
+            File.WriteAllBytes(SharePath(fixture, broken), bytes);
+            RecordFile(fixture, broken, Sha256(bytes));
+            SaveRecords(fixture);
+            string waiting = (string)
+                Decode(
+                    HeldBatch(
+                        fixture,
+                        "normalize",
+                        counts,
+                        lease,
+                        new[] { HeldRunItem("path", broken, "filename", OrganizeName("InRunBroken2")) }
+                    )[0]
+                )["renamed"];
+            Func<string> held = () => Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId)[waiting]);
+            string entryBefore = held(),
+                last = (string)Decode(renamed[9])["renamed"];
+            string[] outcomes = HeldBatch(
+                fixture,
+                "evidence",
+                counts,
+                lease,
+                new[]
+                {
+                    HeldRunItem("action", "rework", "path", waiting),
+                    HeldRunItem("action", "archive", "path", last),
+                    HeldItem("action", "confirm-move", "path", waiting),
+                }
+            );
+            map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                outcomes[0].StartsWith("error: ", StringComparison.Ordinal)
+                    && Equals(Decode(outcomes[1])["queued"], true)
+                    && Equals(Decode(outcomes[2])["confirmed"], true)
+                    && entryBefore.Contains("\"" + HeldField + "\"")
+                    && held() == entryBefore
+                    && MapText(map[waiting], "shareMoveAction") == "rename"
+                    && Equals(map[waiting]["shareMoveRecordsNamedSource"], true)
+                    && !map.ContainsKey(last)
+                    && LedgerCount(map) == 21,
+                "A refused Rework of a held move leaves its hold in the map when the next item writes it: "
+                    + String.Join(" ", outcomes)
+                    + " "
+                    + held()
+            );
+            // The refused item and the archive after it share the one read; the archive's write ends the hold.
+            Assert(counts[0] == 2, "The refused item costs no read of the map's file: " + counts[0]);
         }
     }
 
