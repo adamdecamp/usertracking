@@ -5175,6 +5175,7 @@ export default function Home() {
         ...documentOnlyUsers(activeEvidence, {
           nameOnly: incompletePdfs.filter(item => !saarReturns.has(scanPathKey(item.path))),
           proposed: newUsers.map(item => item.record),
+          organizations: sourceUsers.map(user => user.organization),
           systemId: sourceSystem.id,
           newId: uid,
           organizationOf: (item, identity) => organizationFromFolderPath(item.path, h.name, identity),

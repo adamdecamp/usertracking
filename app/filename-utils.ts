@@ -686,14 +686,20 @@ const notPersonNameWords = new Set(
     'TRAINED COMPLETION RENEWAL RENEWED ACKNOWLEDGEMENT ACKNOWLEDGMENT BRIEFING BRIEF HANDBOOK GUIDE MANUAL ' +
     'INSTRUCTIONS CHECKLIST INVENTORY SCHEDULE CALENDAR INVOICE RECEIPT STATEMENT CONTRACT PROPOSAL PRESENTATION ' +
     'SLIDES OVERVIEW INTRODUCTION REQUIREMENTS STANDARD PROCEDURE PROCESS RULES BEHAVIOR SIGNATURE ORIGINAL ' +
-    'DUPLICATE REVISED RESUBMIT CORRECTED CORRECTION PENDING APPROVED DENIED SUBMITTED WITH FROM NOT NO'
+    'DUPLICATE REVISED RESUBMIT CORRECTED CORRECTION PENDING APPROVED DENIED SUBMITTED WITH FROM NOT NO ' +
+    'DD DOW AUTHORIZATION COMBINED CYBERSECURITY OPSEC REDO CERTS CERTIFICATES CERTIFICATIONS FORMS SAARS ' +
+    'AGREEMENTS TRAININGS COURSES MEMOS HELP DESK TEAM PHOTO LUNCH MENU PARKING PHONE BUILDING PACKET STAFF ' +
+    'DIRECTORY EMERGENCY CONTACT CONTACTS LASTNAME FIRSTNAME'
   ).split(' ')
 );
+const nameSuffixWords = new Set(['JR', 'SR', 'II', 'III', 'IV', 'V']);
 const personNameWord = /^\p{L}+(?:['’-]\p{L}+)*$/u,
   surnamePrefixWord = /^(?:VAN|VON|DE|DEL|DA|DI|LA|LE|ST|SAINT)$/i,
   lettersOf = (value: string) => value.toUpperCase().replace(/[^\p{L}]/gu, ''),
   knownFilenameWord = (key: string) =>
-    documentTitleIdentityWords.has(key) || notPersonNameWords.has(key) || monthAliases.has(key) || key === 'V';
+    documentTitleIdentityWords.has(key) || notPersonNameWords.has(key) || monthAliases.has(key) || key === 'V',
+  /** A word that shows the words around it belong to a document: months and name suffixes follow names too. */
+  documentWord = (key: string) => knownFilenameWord(key) && !monthAliases.has(key) && !nameSuffixWords.has(key);
 
 /**
  * Last and First Name from a PDF file name that fails the storage gate, or undefined unless the name plainly begins
@@ -701,10 +707,13 @@ const personNameWord = /^\p{L}+(?:['’-]\p{L}+)*$/u,
  *
  * The name is the first two words before any parenthesis (Last, then First; `Last, First` too), where words are split
  * at underscores, spaces and commas. Surname prefixes such as Van or St join the word after them when two more words
- * follow. Each name word is letters only (an inner apostrophe or hyphen is allowed), has two letters or more, and is
- * not a document word, a month, a weekday or a name suffix. Everything after the name must be something a file name is
- * known to hold: one middle initial, text in parentheses, a part with a digit, or a known document word, month or name
- * suffix. Any other word there may be part of a longer name or title, so the reader gives no person.
+ * follow. Each name word is letters only (an inner apostrophe or hyphen is allowed), has two letters or more, and
+ * neither it nor a piece of it between hyphens or apostrophes is a document word, a month, a weekday or a name suffix.
+ *
+ * After the name a file name is known to hold one middle initial, text in parentheses, a part with a digit, and known
+ * document words, months and name suffixes. Any other word there may be part of a longer name or title, so the reader
+ * gives no person for it unless a known document word, a part with a digit or text in parentheses also follows the
+ * name: that shows the file is a document of the person, as in `Doe_Jane_Phishing_Training`.
  */
 export function personFromIncompleteFilename(filename: string): {last: string; first: string} | undefined {
   const stem = (filename.split(/[\\/]/).pop() ?? filename).replace(/\.pdf$/i, '');
@@ -728,13 +737,16 @@ export function personFromIncompleteFilename(filename: string): {last: string; f
   for (const word of [surname, first]) {
     const key = lettersOf(word);
     if (!personNameWord.test(word) || key.length < 2 || knownFilenameWord(key)) return undefined;
+    if (word.split(/['’-]/).some(piece => piece.length > 1 && knownFilenameWord(piece.toUpperCase()))) return undefined;
   }
   const last = lastWords.join(' '),
     [initial] = after;
   if (lettersOf(last) === lettersOf(first)) return undefined;
   if (initial !== undefined && /^\p{L}\.?$/u.test(initial)) after.shift();
-  for (const part of [...after, ...wordsOf(tail)].flatMap(word => word.split(/[^\p{L}\p{N}]+/u)))
-    if (part && !/\d/.test(part) && !knownFilenameWord(part.toUpperCase())) return undefined;
+  const parts = [...after, ...wordsOf(tail)].flatMap(word => word.split(/[^\p{L}\p{N}]+/u)).filter(Boolean),
+    unknown = parts.some(part => !/\d/.test(part) && !knownFilenameWord(part.toUpperCase()));
+  if (unknown && open === -1 && !parts.some(part => /\d/.test(part) || documentWord(part.toUpperCase())))
+    return undefined;
   return {last: clean(last), first: clean(first)};
 }
 export type NewUserSaarFilenameValidation =

@@ -774,7 +774,7 @@ export default function Guide() {
           <li>
             Ambiguous, unidentified, incomplete, or invalid active files are listed under Rework Corrections in the Sync
             review and are marked REWORK in their organization folder when you select them there. Files in unaccepted
-            formats are marked the same way.
+            formats are marked REWORK by Sync itself, with no selection.
           </li>
           <li>
             Ambiguous dates, multiple possible document types, identity conflicts, duplicate content under another
@@ -996,11 +996,16 @@ export default function Guide() {
             you change the name in the review, or choose an existing user record, rename the file to match.
           </li>
           <li>
-            Among other checks, a file name proposes nobody when a name word has a digit, has one letter, or is a
-            document word, month, weekday or name suffix the app knows; when a name is the organization; when a word
-            made only of letters, two or more, after the name and outside parentheses is not one the app knows from file
-            names, since it may belong to a longer name or a title; or when the name resembles another person proposed
-            in the same Sync. That word list is not complete, so check each of these proposals before you select it.
+            Among other checks, a file name proposes nobody when a name word has a digit, has one letter, or is, or
+            holds between hyphens or apostrophes, a document word, month, weekday or name suffix the app knows; when a
+            name, or the two names together, is the organization folder that holds the file, the organization tag in the
+            file name, or the organization of a user in the system or of a person already proposed in the same Sync; or
+            when the name resembles another person proposed in the same Sync. A word after the name that the app does
+            not know from file names may belong to a longer name or a title, so the file name proposes nobody unless the
+            name is also followed by a document word or weekday the app knows, a part with a digit, or parentheses. The
+            app reads the first two words as the Last and First Name, and keeps a surname prefix such as Van or St with
+            the Last Name when two more words follow, so any other longer name beside such a part is proposed with its
+            first two words only. That word list is not complete, so check each of these proposals before you select it.
           </li>
           <li>
             In Rework Corrections, a PDF listed only because its name was refused starts unselected, and one you leave

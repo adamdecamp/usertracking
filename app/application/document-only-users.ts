@@ -80,7 +80,8 @@ export function newUserPossibleMatches(
  * From file names alone (`nameOnly`): the record holds no document at all, because those files fail the filename gate
  * and are not recorded. A person is proposed this way only when the name reads as a Last and First Name, the
  * organization is a folder on the file's path, no document-based proposal exists for the same person, and the name
- * does not resemble another person proposed in this Sync.
+ * does not resemble another person proposed in this Sync. Neither name, nor the two together in either order, may be
+ * an organization: the file's folder, its tag, one of `organizations`, or the organization of a proposed record.
  */
 export function documentOnlyUsers<T extends Document>(
   evidence: readonly T[],
@@ -94,6 +95,8 @@ export function documentOnlyUsers<T extends Document>(
     nameOnly?: readonly T[];
     /** Records already proposed in this Sync, so a look-alike read from a file name is held back. */
     proposed?: readonly Pick<UserRecord, 'last' | 'first' | 'email' | 'organization'>[];
+    /** Organizations of the system's users. A file name that has one in a name position proposes nobody. */
+    organizations?: readonly string[];
   }
 ): SyncNewUser[] {
   const people = new Map<string, Person<T>>();
@@ -107,19 +110,24 @@ export function documentOnlyUsers<T extends Document>(
     if (person) person.items.push(item);
     else people.set(key, {identity, organization, items: [item]});
   }
-  const named = new Map<string, Person<T>>();
+  const named = new Map<string, Person<T>>(),
+    systemTags = [
+      ...(options.organizations ?? []),
+      ...(options.proposed ?? []).map(user => user.organization),
+      ...[...people.values()].map(person => person.organization)
+    ].map(compactName);
   for (const item of options.nameOnly ?? []) {
     const identity = personFromIncompleteFilename(item.filename);
     if (!identity) continue;
     const organization = options.organizationOf(item, identity),
-      folder = compactName(organization),
-      tags = [folder, compactName(organizationFrom(item.filename) ?? '')];
+      tags = [...systemTags, compactName(organization), compactName(organizationFrom(item.filename) ?? '')],
+      {last, first} = identity;
     if (
       !validOrganizationFolderName(organization) ||
       !pathSegments(item.path)
         .slice(0, -1)
         .some(segment => segment.trim().toUpperCase() === organization.toUpperCase()) ||
-      [identity.last, identity.first].some(name => tags.includes(compactName(name)))
+      [last, first, last + first, first + last].some(name => tags.includes(compactName(name)))
     )
       continue;
     const key = identityOrganizationKey(identity.last, identity.first, organization),

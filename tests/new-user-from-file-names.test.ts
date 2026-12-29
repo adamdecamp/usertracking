@@ -33,6 +33,7 @@ const propose = (
     evidence?: Item[];
     excluded?: string[];
     proposed?: {last: string; first: string; organization: string}[];
+    organizations?: string[];
   } = {}
 ) => {
   let next = 0;
@@ -42,7 +43,8 @@ const propose = (
     organizationOf: (item, identity) => organizationFromFolderPath(item.path, 'Root', identity),
     excluded: key => (options.excluded ?? []).includes(key),
     nameOnly,
-    proposed: (options.proposed ?? []).map(item => ({...item, email: ''}))
+    proposed: (options.proposed ?? []).map(item => ({...item, email: ''})),
+    organizations: options.organizations ?? []
   });
 };
 const names = (items: ReturnType<typeof propose>) => items.map(item => `${item.record.last}, ${item.record.first}`);
@@ -69,7 +71,29 @@ const incompleteNames = [
   'REWORK-Doe_Jane.pdf',
   'REWORK_REWORK_Doe_Jane.pdf',
   'Doe_Jane_x.pdf',
-  'Doe_Jane_Refresher_Training.pdf'
+  'Doe_Jane_Refresher_Training.pdf',
+  // Names the app recognises as a SAAR, a DoD Cyber Cert or a User Agreement, and plural document words.
+  'Doe_Jane_DD_Form_2875.pdf',
+  'Doe_Jane_DoW_Cyber.pdf',
+  'Doe_Jane_System_Authorization_Access_Request.pdf',
+  'Doe_Jane_Combined_Agreement.pdf',
+  'Doe_Jane_Certs.pdf',
+  'Doe_Jane_Certificates.pdf',
+  'Doe_Jane_Forms.pdf',
+  'Doe_Jane_SAARs.pdf',
+  'Doe_Jane_OPSEC.pdf',
+  'Doe_Jane_redo.pdf',
+  // A course name the app does not know, beside a document word, a part with a digit or text in parentheses.
+  'Doe_Jane_Phishing_Training.pdf',
+  'Doe_Jane_(ORG)_Phishing_Course.pdf',
+  'Doe_Jane_PII_Training.pdf',
+  'Doe_Jane_IA_Training.pdf',
+  'Doe_Jane_Ethics_Training_05JAN2025.pdf',
+  'Doe_Jane_Admin_Cert.pdf',
+  'Doe_Jane_Sec+_Cert.pdf',
+  'Doe_Jane_Ethics_2025.pdf',
+  'Doe_Jane_Ethics (1).pdf',
+  'Doe_Jane_A_B_Cyber.pdf'
 ];
 const junkNames = [
   'Scan0001.pdf',
@@ -125,21 +149,37 @@ const junkNames = [
   'Project_Plan.pdf',
   'Quarterly_Review.pdf',
   'Kickoff_Agenda.pdf',
-  // A word after the name that is not known from file names: a longer name or a title.
+  // Unknown words after the name with no document word, digit or parenthesis beside them: a longer name or a title.
   'Derivative Classification Cert Doe.pdf',
-  'Doe_Mary_Jane_cert.pdf',
-  'Doe_Mary Jane_cert.pdf',
-  'Smith_Jones_Ann_cert.pdf',
-  'Smith Jones_Ann_AUP.pdf',
-  'Doe_Roe_Jane_cert.pdf',
+  'Doe_Mary_Jane.pdf',
+  'Doe_Jane_Roe.pdf',
   'Mc_Sample_Lee.pdf',
   'Mc_Doe_Jane.pdf',
   'Doe_Jane_Roe_Sam.pdf',
   'Doe_Jane_Overviewx.pdf',
-  // A name suffix or a second initial in the name position.
+  // A name suffix or a month beside an unknown word does not make the name plain.
+  'Doe_Mary_Jane_Jr.pdf',
+  'Doe_Mary_Jane_III.pdf',
+  'Doe_Jane_Roe_Jan.pdf',
+  // A name suffix in the name position.
   'Doe_Jr_Jane.pdf',
   'Doe_III_Jane.pdf',
-  'Doe_Jane_A_B_Cyber.pdf',
+  // A document word inside a hyphenated name word.
+  'Insider-Threat_Awareness-Course.pdf',
+  'Sec-Plus_Voucher-Code.pdf',
+  'Network-Plus_Jane_Cert.pdf',
+  'Doe_Jane-Training_Cert.pdf',
+  // More two-word titles.
+  'Help_Desk.pdf',
+  'Team_Photo.pdf',
+  'Lunch_Menu.pdf',
+  'Parking_Pass.pdf',
+  'Phone_Tree.pdf',
+  'Building_Map.pdf',
+  'Welcome_Packet.pdf',
+  'Staff_Directory.pdf',
+  'Emergency_Contacts.pdf',
+  'Lastname_Firstname.pdf',
   // A surname that is not one word after its prefixes, and an unclosed parenthesis.
   'Roe Doe, Jane.pdf',
   'Doe_Jane_(ORG.pdf',
@@ -250,6 +290,58 @@ test('the organization in the name position proposes nobody, whichever folder or
   assert.deepEqual(propose([inOrg('Doe_Sample_Cert.pdf', 'Sample')]), []);
   assert.deepEqual(propose([inOrg('Sample_Doe_(Sample)_Cert.pdf', 'ORG')]), []);
   assert.deepEqual(names(propose([inOrg('Sample_Jane_Cert.pdf', 'ORG')])), ['Sample, Jane']);
+});
+
+test('an organization of two words, or another organization of the system, is not a person', () => {
+  // The two names together are the folder or the tag.
+  assert.deepEqual(propose([inOrg('Sample_Unit_cert.pdf', 'Sample Unit')]), []);
+  assert.deepEqual(propose([inOrg('Unit_Sample_cert.pdf', 'Sample Unit')]), []);
+  assert.deepEqual(propose([inOrg('Sample_Unit_(Sample Unit)_cert.pdf')]), []);
+  assert.deepEqual(names(propose([inOrg('Sample_Jane_cert.pdf', 'Sample Unit')])), ['Sample, Jane']);
+  // An organization of a user in the system, or of a person already proposed, in a name position.
+  assert.deepEqual(names(propose([inOrg('ORGTWO_Doe.pdf')])), ['ORGTWO, Doe']);
+  assert.deepEqual(propose([inOrg('ORGTWO_Doe.pdf')], {organizations: ['OrgTwo']}), []);
+  assert.deepEqual(propose([inOrg('Doe_ORGTWO.pdf')], {organizations: ['ORGTWO']}), []);
+  assert.deepEqual(propose([inOrg('Sample_Unit_cert.pdf')], {organizations: ['Sample Unit']}), []);
+  assert.deepEqual(
+    propose([inOrg('ORGTWO_Doe.pdf')], {proposed: [{last: 'Roe', first: 'Sam', organization: 'ORGTWO'}]}),
+    []
+  );
+  assert.deepEqual(names(propose([inOrg('Doe_Jane.pdf')], {organizations: ['ORGTWO', 'ORG', '']})), ['Doe, Jane']);
+  assert.match(page, /organizations:sourceUsers\.map\(user=>user\.organization\)/);
+  assert.match(guide, /or is, or holds between hyphens or apostrophes, a document word, month, weekday or name suffix/);
+  // A weekday counts beside an unknown word, as the guide says; a month or a name suffix does not.
+  assert.deepEqual(names(propose([inOrg('Doe_Jane_Roe_Monday.pdf')])), ['Doe, Jane']);
+  assert.match(
+    guide,
+    /when a name, or the two names together, is the organization folder that holds the file, the organization tag in the file name, or the organization of a user in the system or of a person already proposed in the same Sync/
+  );
+});
+
+test('a longer name beside a document word is read as its first two words, and a longer existing name is offered', () => {
+  const read = (name: string) => names(propose([inOrg(name)]));
+  assert.deepEqual(read('Doe_Mary_Jane_cert.pdf'), ['Doe, Mary']);
+  assert.deepEqual(read('Doe_Mary Jane_cert.pdf'), ['Doe, Mary']);
+  assert.deepEqual(read('Smith_Jones_Ann_cert.pdf'), ['Smith, Jones']);
+  assert.deepEqual(read('Smith Jones_Ann_AUP.pdf'), ['Smith, Jones']);
+  const [found] = propose([inOrg('Doe_Mary_Jane_cert.pdf')]);
+  assert.ok(found);
+  assert.equal(found.filenameOnly, true);
+  for (const [last, first] of [
+    ['Doe', 'Mary Jane'],
+    ['Doe Mary', 'Jane']
+  ] as const)
+    assert.equal(
+      newUserPossibleMatches(found, [
+        {id: 'u1', last, first, organization: 'ORG', email: '', disabled: false, accountStatus: undefined}
+      ]).length,
+      1,
+      `${last}, ${first}`
+    );
+  assert.match(
+    guide,
+    /unless the name is also followed by a document word or weekday the app knows, a part with a digit, or parentheses\. The app reads the first two words as the Last and First Name, and keeps a surname prefix such as Van or St with the Last Name when two more words follow, so any other longer name beside such a part is proposed with its first two words only\./
+  );
 });
 
 test('the stricter reader leaves the reader used for complete names as it was', () => {
@@ -509,4 +601,6 @@ test('Sync reads the people from every incomplete PDF, REWORK ones included, and
   assert.match(guide, /In Rework Corrections, a PDF listed only because its name was refused starts unselected/);
   assert.match(guide, /A ZIP with an invalid name starts selected\./);
   assert.match(guide, /are marked REWORK in their organization folder when you select them there\./);
+  assert.match(guide, /Files in unaccepted formats are marked REWORK by Sync itself, with no selection\./);
+  assert.doesNotMatch(guide, /Files in unaccepted formats are marked the same way/);
 });
