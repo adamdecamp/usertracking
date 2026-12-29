@@ -26,6 +26,8 @@ internal static partial class PortableStorageTests
         RunLongNameWaitingGone(parent);
         RunLongNameWaitingUnread(parent);
         RunLongNameOldLocalPath(parent);
+        RunFolderLinkChecks(parent);
+        RunFolderLinkOrganizeReads(parent);
     }
 
     private static Dictionary<string, object>[] LongNameRecords(PortableStorage storage, string systemId)
@@ -831,6 +833,275 @@ internal static partial class PortableStorageTests
             PointArtifact(system.Artifacts[0], archived);
             LongNameWorks(system, storage, "After the archive of that Document");
             Assert(!File.Exists(LongNameSharePath(system, key)), "Commit applies the archive.");
+        }
+    }
+
+    // What one action costs: reads of the map from its file, folders listed for the link check, and paths left to the
+    // full walk (PortableSpeedHelpers.cs, FolderLinkChecks). The listed folders are added to listed.
+    private static int[] FolderLinkCounts(Action action, List<string> listed = null)
+    {
+        var counts = new int[3];
+        PortableStorage.EvidenceMapLoadedForTests = systemId => counts[0]++;
+        PortableStorage.FolderLinkCheckForTests = (kind, path) =>
+        {
+            counts[kind == "list" ? 1 : 2]++;
+            if (kind == "list" && listed != null)
+                listed.Add(path);
+        };
+        try
+        {
+            action();
+        }
+        finally
+        {
+            PortableStorage.EvidenceMapLoadedForTests = null;
+            PortableStorage.FolderLinkCheckForTests = null;
+        }
+        return counts;
+    }
+
+    private static void AddLinkCheckEntry(
+        Dictionary<string, Dictionary<string, object>> map,
+        Dictionary<string, object> model,
+        string destination,
+        string localPath = null
+    )
+    {
+        map[destination] = new Dictionary<string, object>(model);
+        map[destination]["destination"] = destination;
+        map[destination]["localPath"] = localPath ?? destination;
+    }
+
+    // The map with count more entries, spread over six folders of three organizations.
+    private static Dictionary<string, Dictionary<string, object>> LinkCheckMap(
+        PortableStorage storage,
+        string systemId,
+        string key,
+        int count
+    )
+    {
+        var map = MoveLedgerMap(storage, systemId);
+        for (int index = 0; index < count; index++)
+        {
+            string organization = "F" + (char)('A' + index % 3),
+                folder = organization + (index % 2 == 0 ? " SAAR" : " DTA Training"),
+                relative = "Organizations/" + organization + "/" + folder + "/Sample_Person" + index + ".pdf.zip",
+                file = Path.Combine(storage.LocalWorkspacePath(systemId), relative.Replace('/', '\\'));
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            if (index % 50 == 0 && !File.Exists(file))
+                File.WriteAllBytes(file, PdfBytes());
+            AddLinkCheckEntry(map, map[key], relative);
+        }
+        return map;
+    }
+
+    // One read of the map checks each folder for links once, and gives every path the answer the full walk gives: a
+    // junction is refused, and a folder with a link in it, or one that cannot be listed, is walked as before.
+    private static void RunFolderLinkChecks(string parent)
+    {
+        const string id = "ln-flc";
+        PortableStorage storage;
+        LongNameSystem system = NewLongNameCase(parent, id, out storage);
+        using (storage)
+        {
+            string name = "Sample_Person_(GOV)_GEN_SAAR_25SEP2026.pdf.zip",
+                key = AddLongNameDocument(system, storage, name),
+                root = storage.LocalWorkspacePath(id),
+                target = Path.Combine(parent, "ln-flc-target"),
+                linked = Path.Combine(root, "Organizations", "LNK", "LNK SAAR"),
+                middle = Path.Combine(root, "Organizations", "LNK", "LINK"),
+                last = Path.Combine(linked, "Linked.pdf.zip"),
+                beside = "Organizations/LNK/LNK SAAR/Beside.pdf.zip",
+                longPath = new string('d', 100) + "/" + new string('d', 100) + "/" + new string('d', 100) + ".zip";
+            LongNameCommit(system, storage);
+            string original = Json.Serialize(MoveLedgerMap(storage, id));
+            Directory.CreateDirectory(target);
+            Directory.CreateDirectory(linked);
+            File.WriteAllBytes(Path.Combine(linked, "Beside.pdf.zip"), PdfBytes());
+            var map = MoveLedgerMap(storage, id);
+            AddLinkCheckEntry(map, map[key], beside);
+            AddLinkCheckEntry(
+                map,
+                map[key],
+                "Organizations/LNK/LNK SAAR/Entry.pdf.zip",
+                beside.Replace("Beside", "Linked")
+            );
+            InvokePrivate(storage, "WriteLocalEvidenceMap", id, map);
+            MakeShareJunction(middle, target);
+            MakeShareJunction(last, target);
+            try
+            {
+                string refused = null;
+                int[] counts = FolderLinkCounts(() => refused = RefusalMessage(() => MoveLedgerMap(storage, id)));
+                Assert(
+                    refused != null
+                        && refused.StartsWith("UnauthorizedAccessException", StringComparison.Ordinal)
+                        && refused.Contains("symbolic link or junction")
+                        && counts[0] == 1,
+                    "An entry whose local file is a junction is refused when the map is read. " + refused
+                );
+                counts = FolderLinkCounts(() => InvokePrivate(null, "RecordedPathUnder", root, key));
+                Assert(
+                    counts[1] == 0 && counts[2] == 0,
+                    "A refused read leaves no folder checks open for the next path on this thread."
+                );
+                Directory.Delete(last, false);
+                counts = FolderLinkCounts(() => map = MoveLedgerMap(storage, id));
+                Assert(
+                    map.ContainsKey(beside) && counts[2] > 0 && counts[1] > 0,
+                    "With the junction gone the map is read, and an entry beside a junction gets the full walk. "
+                        + String.Join(",", counts)
+                );
+                var odd = new List<string>
+                {
+                    key,
+                    key.ToUpperInvariant(),
+                    key.Replace('/', '\\'),
+                    PathLengthSaar + "Missing.pdf.zip",
+                    "Organizations/GOV/GOV Missing/Missing.pdf.zip",
+                    "Organizations/NONE/NONE SAAR/Missing.pdf.zip",
+                    key + "/Child.pdf.zip",
+                    key + "/Deeper/Child.pdf.zip",
+                    "Organizations/LNK/LINK/Inside.pdf.zip",
+                    "Organizations/LNK/LINK/Deeper/Inside.pdf.zip",
+                    "Organizations/LNK/LINK",
+                    "Organizations/LNK/link/Inside.pdf.zip",
+                    "Organizations/LNK/LINK/" + longPath,
+                    beside,
+                    "Organizations/LNK/LNK SAAR/Missing.pdf.zip",
+                    "Organizations/GOV/GOV SAAR",
+                    "Organizations/GOV/GOV SAAR/",
+                    "Organizations/GOV/GOV SAAR./" + name,
+                    "Organizations/GOV/../GOV/GOV SAAR/" + name,
+                    PathLengthSaar + longPath,
+                };
+                foreach (int length in new[] { 258, 259, 260, 268 })
+                    odd.Add(PathLengthSaar + PathLengthName(root.Length, PathLengthSaar, length));
+                foreach (int length in new[] { 247, 248 })
+                    odd.Add(
+                        "Organizations/GOV/"
+                            + new string('f', Math.Max(1, length - root.Length - "/Organizations/GOV/".Length))
+                            + "/a.zip"
+                    );
+                int refusals = 0;
+                foreach (string path in odd)
+                {
+                    string direct = RefusalMessage(() => InvokePrivate(null, "RecordedPathUnder", root, path)),
+                        read = MapEntryRejection(storage, id, key, entry => entry["localPath"] = path);
+                    Assert(
+                        direct == read,
+                        "A read of the map answers as the full walk does: " + path + " | " + direct + " | " + read
+                    );
+                    refusals += read == null ? 0 : 1;
+                    if (path.StartsWith("Organizations/LNK/LIN", StringComparison.OrdinalIgnoreCase))
+                        Assert(
+                            read != null && read.Contains("symbolic link or junction"),
+                            "Refused: " + path + " " + read
+                        );
+                }
+                Assert(refusals == 5, "Only the five paths through the junction are refused. " + refusals);
+            }
+            finally
+            {
+                if (Directory.Exists(last))
+                    Directory.Delete(last, false);
+                Directory.Delete(middle, false);
+            }
+            InvokePrivate(
+                storage,
+                "WriteLocalEvidenceMap",
+                id,
+                MoveLedgerMap(storage, id)
+                    .Where(item => !item.Key.Contains("/LNK/"))
+                    .ToDictionary(item => item.Key, item => item.Value, StringComparer.OrdinalIgnoreCase)
+            );
+            Assert(Json.Serialize(MoveLedgerMap(storage, id)) == original, "The test's entries are taken out again.");
+
+            // More entries in the same folders cost no more listings, and no path is walked.
+            var folders = new List<string>();
+            var more = new List<string>();
+            InvokePrivate(storage, "WriteLocalEvidenceMap", id, LinkCheckMap(storage, id, key, 300));
+            int[] small = FolderLinkCounts(() => map = MoveLedgerMap(storage, id), folders);
+            Assert(map.Count == 301, "The map has 300 more entries. " + map.Count);
+            InvokePrivate(storage, "WriteLocalEvidenceMap", id, LinkCheckMap(storage, id, key, 600));
+            int[] large = FolderLinkCounts(() => map = MoveLedgerMap(storage, id), more);
+            Assert(
+                map.Count == 601
+                    && small[0] == 1
+                    && large[0] == 1
+                    && folders.Count >= 13
+                    && folders.Distinct(StringComparer.OrdinalIgnoreCase).Count() == folders.Count
+                    && folders.SequenceEqual(more)
+                    && small[2] == 0
+                    && large[2] == 0,
+                "300 and 600 entries list the same folders once each and walk no path. "
+                    + String.Join(",", small)
+                    + " "
+                    + String.Join(",", large)
+                    + " "
+                    + String.Join(" | ", folders.Select(folder => folder.Substring(root.Length)))
+                    + " || "
+                    + String.Join(" | ", more.Select(folder => folder.Substring(root.Length)))
+            );
+
+            // A folder that cannot be listed: its paths get the full walk, and the read still answers.
+            var denied = new DirectoryInfo(Path.Combine(root, "Organizations", "FA", "FA SAAR"));
+            var rule = new System.Security.AccessControl.FileSystemAccessRule(
+                System.Security.Principal.WindowsIdentity.GetCurrent().User,
+                System.Security.AccessControl.FileSystemRights.ListDirectory,
+                System.Security.AccessControl.AccessControlType.Deny
+            );
+            System.Security.AccessControl.DirectorySecurity security = denied.GetAccessControl();
+            security.AddAccessRule(rule);
+            denied.SetAccessControl(security);
+            try
+            {
+                string listing = RefusalMessage(() => Directory.GetFiles(denied.FullName));
+                Assert(
+                    listing != null && listing.StartsWith("UnauthorizedAccessException", StringComparison.Ordinal),
+                    "The test folder cannot be listed. " + listing
+                );
+                int[] counts = FolderLinkCounts(() => map = MoveLedgerMap(storage, id));
+                Assert(
+                    map.Count == 601 && counts[1] == folders.Count && counts[2] == 200,
+                    "The 100 entries of a folder that cannot be listed are walked, two paths each. "
+                        + String.Join(",", counts)
+                );
+            }
+            finally
+            {
+                security = denied.GetAccessControl();
+                security.RemoveAccessRule(rule);
+                denied.SetAccessControl(security);
+            }
+
+            // A test that answers for the reparse tags gets the full walk for every path.
+            PortableStorage.ReparseTagOverrideForTests = path => null;
+            try
+            {
+                int[] counts = FolderLinkCounts(() => map = MoveLedgerMap(storage, id));
+                Assert(map.Count == 601 && counts[1] == 0, "No folder is listed then. " + String.Join(",", counts));
+            }
+            finally
+            {
+                PortableStorage.ReparseTagOverrideForTests = null;
+            }
+        }
+    }
+
+    // A first-time organize of a committed Document reads the map from its file four times.
+    private static void RunFolderLinkOrganizeReads(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "ln-flc-organize");
+        using (fixture.Storage)
+        {
+            string source = (string)CommitDocument(fixture, "Counted")["path"];
+            Dictionary<string, object> organize = null;
+            int[] counts = FolderLinkCounts(() => organize = OrganizeBatchItem(fixture, source, "DTA Training"));
+            Assert(
+                Equals(organize["queued"], true) && counts[0] == 4 && counts[2] == 0,
+                "A first-time organize reads the map four times and walks no path of it. " + String.Join(",", counts)
+            );
         }
     }
 }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -168,6 +169,125 @@ internal sealed partial class PortableStorage
                                 + CleanLine(auditError.Message, 220)
                         )
                     );
+            }
+        }
+    }
+
+    // Called with the system id each time the local evidence map is read from its file, so a test can count the reads.
+    internal static Action<string> EvidenceMapLoadedForTests { get; set; }
+
+    // Called with "list" and the folder for each folder FolderLinkChecks lists, and with "walk" and the path for each
+    // path it leaves to the full walk.
+    internal static Action<string, string> FolderLinkCheckForTests { get; set; }
+
+    // One read of the local evidence map checks each folder of the local copy for links once, instead of walking every
+    // recorded path (SafeRelativePath). A folder is listed at most once in a read. It is Clean when its parent is Clean
+    // and no child is a reparse point of any kind, Absent when Windows says it is not there, and Probe otherwise. A
+    // path skips EnsureReparseSafePath only when each of its parents is Clean, or Absent under Clean ones; every
+    // other path gets that walk unchanged. Children are never looked up by name, so short names, letter case and
+    // trailing dots make no difference. Nothing is kept after the read, and no check made before a file is opened
+    // comes through here.
+    private sealed class FolderLinkChecks : IDisposable
+    {
+        private const byte Clean = 1,
+            Absent = 2,
+            Probe = 3;
+
+        [ThreadStatic]
+        private static FolderLinkChecks current;
+
+        private readonly FolderLinkChecks outer = current;
+        private readonly Dictionary<string, byte> folders = new Dictionary<string, byte>(StringComparer.Ordinal);
+
+        // The root with its separator, as SafeRelativePath makes it.
+        private readonly string prefix;
+        private bool rootChecked;
+
+        private FolderLinkChecks(string root)
+        {
+            prefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        }
+
+        // Opened around the entry loop of ReadLocalEvidenceMap only; the using there closes it when an entry throws.
+        internal static FolderLinkChecks Open(string root)
+        {
+            return current = new FolderLinkChecks(root);
+        }
+
+        public void Dispose()
+        {
+            current = outer;
+        }
+
+        // True when this thread's open read has found every parent of full, a path under fullRoot, free of links.
+        internal static bool Covers(string fullRoot, string full)
+        {
+            FolderLinkChecks checks = current;
+            if (
+                checks == null
+                || ReparseTagOverrideForTests != null
+                || !String.Equals(checks.prefix, fullRoot, StringComparison.OrdinalIgnoreCase)
+            )
+                return false;
+            if (!checks.rootChecked)
+                CheckEscapingReparsePoint(fullRoot.TrimEnd(Path.DirectorySeparatorChar));
+            checks.rootChecked = true;
+            int slash = full.LastIndexOf(Path.DirectorySeparatorChar);
+            bool covered =
+                slash >= fullRoot.Length - 1
+                && slash < full.Length - 1
+                && checks.State(full.Substring(0, slash)) != Probe;
+            if (!covered && FolderLinkCheckForTests != null)
+                FolderLinkCheckForTests("walk", full);
+            return covered;
+        }
+
+        private byte State(string folder)
+        {
+            byte state;
+            if (folders.TryGetValue(folder, out state))
+                return state;
+            state =
+                folder.Length < prefix.Length
+                    ? Clean
+                    : State(folder.Substring(0, folder.LastIndexOf(Path.DirectorySeparatorChar)));
+            if (state == Clean)
+                state = Listed(folder);
+            folders[folder] = state;
+            return state;
+        }
+
+        private static byte Listed(string folder)
+        {
+            if (FolderLinkCheckForTests != null)
+                FolderLinkCheckForTests("list", folder);
+            if (folder.Length > FolderPathLimit)
+                return Probe;
+            NativeFindData data;
+            IntPtr handle = FindFirstFileW(folder + Path.DirectorySeparatorChar + "*", out data);
+            if (handle == InvalidFindHandle)
+            {
+                // File not found, path not found, and "the directory name is invalid" for a file in a folder's place.
+                int error = Marshal.GetLastWin32Error();
+                return error == 2 || error == 3 || error == 267 ? Absent : Probe;
+            }
+            try
+            {
+                do
+                {
+                    if (
+                        (data.Attributes & FileAttributes.ReparsePoint) != 0
+                        && data.FileName != "."
+                        && data.FileName != ".."
+                    )
+                        return Probe;
+                } while (FindNextFileW(handle, out data));
+                // Anything but "no more files" is a listing that did not finish.
+                return Marshal.GetLastWin32Error() == 18 ? Clean : Probe;
+            }
+            finally
+            {
+                FindClose(handle);
             }
         }
     }
