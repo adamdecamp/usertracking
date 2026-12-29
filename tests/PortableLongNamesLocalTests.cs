@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 // Names that are too long, and what this computer has of them: loose files with other contents, a PDF at its recorded
 // place, a map entry whose local file is under such a name, and waiting Documents whose local file is gone. The helpers
@@ -27,6 +30,7 @@ internal static partial class PortableStorageTests
         RunLongNameWaitingUnread(parent);
         RunLongNameOldLocalPath(parent);
         RunFolderLinkChecks(parent);
+        RunFolderLinkStaleListings(parent);
         RunFolderLinkOrganizeReads(parent);
     }
 
@@ -383,14 +387,7 @@ internal static partial class PortableStorageTests
         CommitLongOrganization(parent, "ln-r1", 195, name, "Complete/Sample_SAAR_25SEP2026", false);
         CommitLongOrganization(parent, "ln-r2", 210, name, "Complete/Sample_SAAR_25SEP2026", false);
         CommitLongOrganization(parent, "ln-r3", 210, name, "Complete/Sample_SAAR_25SEP2026", true);
-        CommitLongOrganization(
-            parent,
-            "ln-r4",
-            216,
-            "Sample_Person_GEN_SAAR_25SEP2026.pdf.zip",
-            "Complete/Sa",
-            false
-        );
+        CommitLongOrganization(parent, "ln-r4", 216, "Sample_Person_GEN_SAAR_25SEP2026.pdf.zip", "Complete/Sa", false);
         CommitLongOrganization(parent, "ln-r5", 224, name, "Complete/1.pdf.zip", false);
         // The local copy is so deep that some of its own files have no room either; Commit tries those again without a wait.
         Func<int, int> delay = PortableStorage.NetworkRetryDelayForTests;
@@ -466,9 +463,7 @@ internal static partial class PortableStorageTests
                     Convert.ToInt32(first["publishedFiles"]) == 1
                         && Convert.ToInt32(first["completedFiles"]) == (stays ? 0 : 1)
                         && (
-                            stays
-                                ? warnings.Length == 1 && warnings[0].Contains("was committed")
-                                : warnings.Length == 0
+                            stays ? warnings.Length == 1 && warnings[0].Contains("was committed") : warnings.Length == 0
                         ),
                     id + ": the Document is committed. " + Json.Serialize(first)
                 );
@@ -837,8 +832,9 @@ internal static partial class PortableStorageTests
     }
 
     // What one action costs: reads of the map from its file, folders listed for the link check, and paths left to the
-    // full walk (PortableSpeedHelpers.cs, FolderLinkChecks). The listed folders are added to listed.
-    private static int[] FolderLinkCounts(Action action, List<string> listed = null)
+    // full walk (PortableSpeedHelpers.cs, FolderLinkChecks). The listed folders are added to listed and the walked paths
+    // to walked.
+    private static int[] FolderLinkCounts(Action action, List<string> listed = null, List<string> walked = null)
     {
         var counts = new int[3];
         PortableStorage.EvidenceMapLoadedForTests = systemId => counts[0]++;
@@ -847,6 +843,8 @@ internal static partial class PortableStorageTests
             counts[kind == "list" ? 1 : 2]++;
             if (kind == "list" && listed != null)
                 listed.Add(path);
+            if (kind == "walk" && walked != null)
+                walked.Add(path);
         };
         try
         {
@@ -909,30 +907,38 @@ internal static partial class PortableStorageTests
                 root = storage.LocalWorkspacePath(id),
                 target = Path.Combine(parent, "ln-flc-target"),
                 linked = Path.Combine(root, "Organizations", "LNK", "LNK SAAR"),
-                middle = Path.Combine(root, "Organizations", "LNK", "LINK"),
+                middle = Path.Combine(root, "Organizations", "MID", "LINK"),
                 last = Path.Combine(linked, "Linked.pdf.zip"),
                 beside = "Organizations/LNK/LNK SAAR/Beside.pdf.zip",
+                named = "Organizations/LNK/LNK SAAR/Entry.pdf.zip",
+                unseen = "Organizations/NEW/NEW SAAR/Unseen.pdf.zip",
                 longPath = new string('d', 100) + "/" + new string('d', 100) + "/" + new string('d', 100) + ".zip";
             LongNameCommit(system, storage);
             string original = Json.Serialize(MoveLedgerMap(storage, id));
             Directory.CreateDirectory(target);
             Directory.CreateDirectory(linked);
+            Directory.CreateDirectory(Path.GetDirectoryName(middle));
             File.WriteAllBytes(Path.Combine(linked, "Beside.pdf.zip"), PdfBytes());
             var map = MoveLedgerMap(storage, id);
             AddLinkCheckEntry(map, map[key], beside);
-            AddLinkCheckEntry(
-                map,
-                map[key],
-                "Organizations/LNK/LNK SAAR/Entry.pdf.zip",
-                beside.Replace("Beside", "Linked")
-            );
+            AddLinkCheckEntry(map, map[key], named, beside.Replace("Beside", "Linked"));
             InvokePrivate(storage, "WriteLocalEvidenceMap", id, map);
-            MakeShareJunction(middle, target);
+
+            // The junction is alone in its organization here, so LNK SAAR is listed itself and its own listing shows it.
             MakeShareJunction(last, target);
             try
             {
                 string refused = null;
                 int[] counts = FolderLinkCounts(() => refused = RefusalMessage(() => MoveLedgerMap(storage, id)));
+                // A path in a folder no read has seen: checks left open on this thread would list that folder.
+                Action<string> closed = when =>
+                {
+                    counts = FolderLinkCounts(() => InvokePrivate(null, "RecordedPathUnder", root, unseen));
+                    Assert(
+                        counts[1] == 0 && counts[2] == 0,
+                        when + " leaves no folder checks open for the next path on this thread."
+                    );
+                };
                 Assert(
                     refused != null
                         && refused.StartsWith("UnauthorizedAccessException", StringComparison.Ordinal)
@@ -940,18 +946,31 @@ internal static partial class PortableStorageTests
                         && counts[0] == 1,
                     "An entry whose local file is a junction is refused when the map is read. " + refused
                 );
-                counts = FolderLinkCounts(() => InvokePrivate(null, "RecordedPathUnder", root, key));
+                closed("A refused read");
+                map.Remove(named);
+                InvokePrivate(storage, "WriteLocalEvidenceMap", id, map);
+                var listed = new List<string>();
+                var walked = new List<string>();
+                FolderLinkCounts(() => map = MoveLedgerMap(storage, id), listed, walked);
                 Assert(
-                    counts[1] == 0 && counts[2] == 0,
-                    "A refused read leaves no folder checks open for the next path on this thread."
+                    map.ContainsKey(beside)
+                        && listed.Contains(linked)
+                        && walked.Contains(Path.Combine(linked, "Beside.pdf.zip"))
+                        && walked.All(path => path.StartsWith(linked + "\\", StringComparison.Ordinal)),
+                    "An entry beside a junction is read through the full walk, because its own folder's listing shows "
+                        + "the junction. "
+                        + String.Join(" | ", walked)
                 );
+                closed("A read");
                 Directory.Delete(last, false);
+                AddLinkCheckEntry(map, map[key], named, beside.Replace("Beside", "Linked"));
+                InvokePrivate(storage, "WriteLocalEvidenceMap", id, map);
                 counts = FolderLinkCounts(() => map = MoveLedgerMap(storage, id));
                 Assert(
-                    map.ContainsKey(beside) && counts[2] > 0 && counts[1] > 0,
-                    "With the junction gone the map is read, and an entry beside a junction gets the full walk. "
-                        + String.Join(",", counts)
+                    map.ContainsKey(named) && counts[1] > 0 && counts[2] == 0,
+                    "With the junction gone the map is read and no path is walked. " + String.Join(",", counts)
                 );
+                MakeShareJunction(middle, target);
                 var odd = new List<string>
                 {
                     key,
@@ -962,11 +981,11 @@ internal static partial class PortableStorageTests
                     "Organizations/NONE/NONE SAAR/Missing.pdf.zip",
                     key + "/Child.pdf.zip",
                     key + "/Deeper/Child.pdf.zip",
-                    "Organizations/LNK/LINK/Inside.pdf.zip",
-                    "Organizations/LNK/LINK/Deeper/Inside.pdf.zip",
-                    "Organizations/LNK/LINK",
-                    "Organizations/LNK/link/Inside.pdf.zip",
-                    "Organizations/LNK/LINK/" + longPath,
+                    "Organizations/MID/LINK/Inside.pdf.zip",
+                    "Organizations/MID/LINK/Deeper/Inside.pdf.zip",
+                    "Organizations/MID/LINK",
+                    "Organizations/MID/link/Inside.pdf.zip",
+                    "Organizations/MID/LINK/" + longPath,
                     beside,
                     "Organizations/LNK/LNK SAAR/Missing.pdf.zip",
                     "Organizations/GOV/GOV SAAR",
@@ -993,7 +1012,7 @@ internal static partial class PortableStorageTests
                         "A read of the map answers as the full walk does: " + path + " | " + direct + " | " + read
                     );
                     refusals += read == null ? 0 : 1;
-                    if (path.StartsWith("Organizations/LNK/LIN", StringComparison.OrdinalIgnoreCase))
+                    if (path.StartsWith("Organizations/MID/LIN", StringComparison.OrdinalIgnoreCase))
                         Assert(
                             read != null && read.Contains("symbolic link or junction"),
                             "Refused: " + path + " " + read
@@ -1003,9 +1022,9 @@ internal static partial class PortableStorageTests
             }
             finally
             {
-                if (Directory.Exists(last))
-                    Directory.Delete(last, false);
-                Directory.Delete(middle, false);
+                foreach (string junction in new[] { last, middle })
+                    if (Directory.Exists(junction))
+                        Directory.Delete(junction, false);
             }
             InvokePrivate(
                 storage,
@@ -1086,6 +1105,150 @@ internal static partial class PortableStorageTests
             {
                 PortableStorage.ReparseTagOverrideForTests = null;
             }
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLinkW(string name, string existing, IntPtr security);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string name,
+        uint access,
+        uint share,
+        IntPtr security,
+        uint disposition,
+        uint flags,
+        IntPtr template
+    );
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DeviceIoControl(
+        SafeFileHandle handle,
+        uint code,
+        byte[] input,
+        int inputLength,
+        IntPtr output,
+        int outputLength,
+        out int returned,
+        IntPtr overlapped
+    );
+
+    // Makes path a reparse point (FSCTL_SET_REPARSE_POINT; no privilege is needed) and returns the handle, still open.
+    // Nothing asks for path by its name here, so its folder's listing may go on showing it as it was.
+    private static SafeFileHandle SetReparsePointHeld(string path, byte[] data)
+    {
+        // GENERIC_WRITE, all sharing, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT.
+        SafeFileHandle handle = CreateFileW(path, 0x40000000, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        int returned;
+        Assert(
+            !handle.IsInvalid
+                && DeviceIoControl(handle, 0x900A4, data, data.Length, IntPtr.Zero, 0, out returned, IntPtr.Zero),
+            "The test reparse point could not be set: " + path
+        );
+        return handle;
+    }
+
+    // The reparse data of a junction to target.
+    private static byte[] JunctionReparseData(string target)
+    {
+        byte[] substitute = Encoding.Unicode.GetBytes(@"\??\" + target),
+            print = Encoding.Unicode.GetBytes(target),
+            data = new byte[16 + substitute.Length + 2 + print.Length + 2];
+        BitConverter.GetBytes(0xA0000003u).CopyTo(data, 0);
+        BitConverter.GetBytes((ushort)(data.Length - 8)).CopyTo(data, 4);
+        BitConverter.GetBytes((ushort)substitute.Length).CopyTo(data, 10);
+        BitConverter.GetBytes((ushort)(substitute.Length + 2)).CopyTo(data, 12);
+        BitConverter.GetBytes((ushort)print.Length).CopyTo(data, 14);
+        substitute.CopyTo(data, 16);
+        print.CopyTo(data, 16 + substitute.Length + 2);
+        return data;
+    }
+
+    // The reparse data of a made-up tag with the name-surrogate bit, which the full walk refuses as it does a link.
+    private static byte[] SurrogateReparseData()
+    {
+        var data = new byte[28];
+        BitConverter.GetBytes(0x2000F00Du).CopyTo(data, 0);
+        BitConverter.GetBytes((ushort)4).CopyTo(data, 4);
+        new Guid("5b0f1c2e-1111-4222-8333-444455556666").ToByteArray().CopyTo(data, 8);
+        return data;
+    }
+
+    // A folder's listing can show a link as an ordinary folder or file: a junction whose maker still holds it open, and
+    // a file made a reparse point through another hard link. A read of the map refuses each as the full walk does.
+    private static void RunFolderLinkStaleListings(string parent)
+    {
+        const string id = "ln-fls";
+        PortableStorage storage;
+        LongNameSystem system = NewLongNameCase(parent, id, out storage);
+        using (storage)
+        {
+            string key = AddLongNameDocument(system, storage, "Sample_Person_(GOV)_GEN_SAAR_25SEP2026.pdf.zip"),
+                root = storage.LocalWorkspacePath(id),
+                target = Path.Combine(parent, "ln-fls-target"),
+                organization = Path.Combine(root, "Organizations", "HLD"),
+                folder = Path.Combine(organization, "HLD SAAR"),
+                leaf = Path.Combine(organization, "HLD NDA", "Leaf.pdf.zip"),
+                twice = Path.Combine(organization, "HLD DTA Training", "Twice.pdf.zip"),
+                other = Path.Combine(target, "Twice.bin");
+            LongNameCommit(system, storage);
+            object recorded = MoveLedgerMap(storage, id)[key]["localPath"];
+            string original = Json.Serialize(MoveLedgerMap(storage, id));
+            foreach (string made in new[] { target, folder, leaf, Path.GetDirectoryName(twice) })
+                Directory.CreateDirectory(made);
+            File.WriteAllBytes(Path.Combine(target, "Inside.pdf.zip"), PdfBytes());
+            File.WriteAllBytes(twice, PdfBytes());
+            var cases = new[]
+            {
+                Tuple.Create("Organizations/HLD/HLD SAAR/Inside.pdf.zip", folder, "A folder made a junction"),
+                Tuple.Create("Organizations/HLD/HLD NDA/Leaf.pdf.zip", leaf, "A recorded name made a junction"),
+                Tuple.Create("Organizations/HLD/HLD DTA Training/Twice.pdf.zip", twice, "A file made a reparse point"),
+            };
+            foreach (var item in cases)
+            {
+                var map = MoveLedgerMap(storage, id);
+                map[key]["localPath"] = item.Item1;
+                InvokePrivate(storage, "WriteLocalEvidenceMap", id, map);
+                string read = null;
+                int[] counts = FolderLinkCounts(() => read = RefusalMessage(() => MoveLedgerMap(storage, id)));
+                Assert(
+                    read == null && counts[2] == 0,
+                    item.Item3 + ": before that, the entry is read and no path is walked. " + read
+                );
+                bool file = item.Item2 == twice;
+                Assert(!file || CreateHardLinkW(other, twice, IntPtr.Zero), "The test hard link could not be made.");
+                SafeFileHandle handle = file
+                    ? SetReparsePointHeld(other, SurrogateReparseData())
+                    : SetReparsePointHeld(item.Item2, JunctionReparseData(target));
+                try
+                {
+                    // The read comes first: the full walk asks for the path by name, which corrects the listing.
+                    read = RefusalMessage(() => MoveLedgerMap(storage, id));
+                    string direct = RefusalMessage(() => InvokePrivate(null, "RecordedPathUnder", root, item.Item1));
+                    Assert(
+                        direct != null && direct.Contains("symbolic link or junction") && read == direct,
+                        item.Item3 + " is refused by a read of the map as by the full walk: " + read + " | " + direct
+                    );
+                }
+                finally
+                {
+                    handle.Dispose();
+                    if (file)
+                    {
+                        File.Delete(twice);
+                        File.Delete(other);
+                    }
+                    else
+                        Directory.Delete(item.Item2, false);
+                }
+                map[key]["localPath"] = recorded;
+                InvokePrivate(storage, "WriteLocalEvidenceMap", id, map);
+            }
+            Assert(
+                Json.Serialize(MoveLedgerMap(storage, id)) == original,
+                "The test's local paths are taken out again."
+            );
         }
     }
 

@@ -182,9 +182,10 @@ internal sealed partial class PortableStorage
 
     // One read of the local evidence map checks each folder of the local copy for links once, instead of walking every
     // recorded path (SafeRelativePath). A folder is listed at most once in a read. It is Clean when its parent is Clean
-    // and no child is a reparse point of any kind, Absent when Windows says it is not there, and Probe otherwise. A
-    // path skips EnsureReparseSafePath only when each of its parents is Clean, or Absent under Clean ones; every
-    // other path gets that walk unchanged. Children are never looked up by name, so short names, letter case and
+    // and neither it, asked for by name, nor any child in its listing is a reparse point of any kind, Absent when
+    // Windows says it is not there, and Probe otherwise. A path skips EnsureReparseSafePath only when each of its
+    // parents is Clean, or Absent under Clean ones, and the path itself, asked for by name, is not a reparse point;
+    // every other path gets that walk unchanged. No name is looked for in a listing, so short names, letter case and
     // trailing dots make no difference. Nothing is kept after the read, and no check made before a file is opened
     // comes through here.
     private sealed class FolderLinkChecks : IDisposable
@@ -202,6 +203,10 @@ internal sealed partial class PortableStorage
         // The root with its separator, as SafeRelativePath makes it.
         private readonly string prefix;
         private bool rootChecked;
+
+        // The path this read last asked for by name and found plain. An entry's destination and local path are mostly
+        // one path, checked one straight after the other.
+        private string plain;
 
         private FolderLinkChecks(string root)
         {
@@ -236,7 +241,9 @@ internal sealed partial class PortableStorage
             bool covered =
                 slash >= fullRoot.Length - 1
                 && slash < full.Length - 1
-                && checks.State(full.Substring(0, slash)) != Probe;
+                && checks.State(full.Substring(0, slash)) != Probe
+                && (full == checks.plain || PlainByName(full, FilePathLimit));
+            checks.plain = covered ? full : null;
             if (!covered && FolderLinkCheckForTests != null)
                 FolderLinkCheckForTests("walk", full);
             return covered;
@@ -252,17 +259,31 @@ internal sealed partial class PortableStorage
                     ? Clean
                     : State(folder.Substring(0, folder.LastIndexOf(Path.DirectorySeparatorChar)));
             if (state == Clean)
-                state = Listed(folder);
+                state = PlainByName(folder, FolderPathLimit) ? Listed(folder) : Probe;
             folders[folder] = state;
             return state;
+        }
+
+        // Asks Windows for path by its own name: false when it is a reparse point of any kind, is longer than limit, or
+        // cannot be asked about. A listing alone is not proof. It goes on showing a junction as an ordinary folder
+        // while the program that made it holds it open, and a file made a reparse point through another hard link as
+        // an ordinary file.
+        private static bool PlainByName(string path, int limit)
+        {
+            if (path.Length > limit)
+                return false;
+            uint attributes = GetFileAttributesW(path);
+            if (attributes != InvalidFileAttributes)
+                return ((FileAttributes)attributes & FileAttributes.ReparsePoint) == 0;
+            // File not found, path not found, and "the directory name is invalid": it is not there to be a link.
+            int error = Marshal.GetLastWin32Error();
+            return error == 2 || error == 3 || error == 267;
         }
 
         private static byte Listed(string folder)
         {
             if (FolderLinkCheckForTests != null)
                 FolderLinkCheckForTests("list", folder);
-            if (folder.Length > FolderPathLimit)
-                return Probe;
             NativeFindData data;
             IntPtr handle = FindFirstFileW(folder + Path.DirectorySeparatorChar + "*", out data);
             if (handle == InvalidFindHandle)
