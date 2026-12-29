@@ -667,7 +667,10 @@ export function plausiblePersonIdentity(last: string, first: string) {
   if (!lastToken || !firstToken || (lastToken === 'LAST' && firstToken === 'FIRST')) return false;
   return !(documentTitleIdentityWords.has(lastToken) && documentTitleIdentityWords.has(firstToken));
 }
-/** Words that are never a person's name when a file name is the only source for the person. */
+/**
+ * Words that are never a person's name when a file name is the only source for the person. After the name, these are
+ * also the only plain words such a file name may hold.
+ */
 const notPersonNameWords = new Set(
   (
     'CERT CERTIFICATION MEMO MEMORANDUM SAAR FORM AUP DTA PRIV GEN RESPONSIBILITIES ACCEPTABLE USE POLICY ACCOUNT ' +
@@ -675,35 +678,64 @@ const notPersonNameWords = new Set(
     'FILE FILES PDF IMG IMAGE UNTITLED UNKNOWN TEST TEMPLATE BLANK REWORK INCOMPLETE DISABLED LAST FIRST MIDDLE ORG ' +
     'ORGANIZATION TYPE DATE AND THE FOR COMPLETED COMPLETE UPDATED CURRENT EXPIRED MEETING SUMMARY NOTES REPORT ' +
     'LETTER ROSTER LIST PAGE PAGES RECORD RECORDS BACKUP ARCHIVE INCOMING EMAIL ATTACHMENT DOWNLOAD SCREENSHOT ' +
-    'JR SR II III IV'
+    'JR SR II III IV ' +
+    'INSIDER THREAT DERIVATIVE CLASSIFICATION CLASSIFIED PRIVACY ACT NETWORK PLUS DIAGRAM POSITION DESCRIPTION NON ' +
+    'NONDISCLOSURE DISCLOSURE NDA BACKGROUND CHECK APPOINTMENT ORDERS ORDER COVER SHEET FAX ME README MICROSOFT ' +
+    'WORD EXCEL PRINT JOB PROJECT PLAN QUARTERLY MONTHLY WEEKLY DAILY REVIEW KICKOFF AGENDA MINUTES RISK ASSESSMENT ' +
+    'PASSWORD RESET SITE SURVEY TRAVEL VOUCHER MONDAY TUESDAY WEDNESDAY THURSDAY FRIDAY SATURDAY SUNDAY REFRESHER ' +
+    'TRAINED COMPLETION RENEWAL RENEWED ACKNOWLEDGEMENT ACKNOWLEDGMENT BRIEFING BRIEF HANDBOOK GUIDE MANUAL ' +
+    'INSTRUCTIONS CHECKLIST INVENTORY SCHEDULE CALENDAR INVOICE RECEIPT STATEMENT CONTRACT PROPOSAL PRESENTATION ' +
+    'SLIDES OVERVIEW INTRODUCTION REQUIREMENTS STANDARD PROCEDURE PROCESS RULES BEHAVIOR SIGNATURE ORIGINAL ' +
+    'DUPLICATE REVISED RESUBMIT CORRECTED CORRECTION PENDING APPROVED DENIED SUBMITTED WITH FROM NOT NO'
   ).split(' ')
 );
-const personNameWord = /^\p{L}+(?:['’-]\p{L}+)*$/u;
+const personNameWord = /^\p{L}+(?:['’-]\p{L}+)*$/u,
+  surnamePrefixWord = /^(?:VAN|VON|DE|DEL|DA|DI|LA|LE|ST|SAINT)$/i,
+  lettersOf = (value: string) => value.toUpperCase().replace(/[^\p{L}]/gu, ''),
+  knownFilenameWord = (key: string) =>
+    documentTitleIdentityWords.has(key) || notPersonNameWords.has(key) || monthAliases.has(key) || key === 'V';
 
 /**
- * Last and First Name from a PDF file name that fails the storage gate, or undefined unless both are plainly a
- * person's name: letters only (an inner apostrophe or hyphen is allowed), at least two letters in each word, and no
- * word that is a document word, a month or a name suffix. `filename` is the name without a REWORK marker.
+ * Last and First Name from a PDF file name that fails the storage gate, or undefined unless the name plainly begins
+ * with a person. `filename` is the name without a REWORK marker.
+ *
+ * The name is the first two words before any parenthesis (Last, then First; `Last, First` too), where words are split
+ * at underscores, spaces and commas. Surname prefixes such as Van or St join the word after them when two more words
+ * follow. Each name word is letters only (an inner apostrophe or hyphen is allowed), has two letters or more, and is
+ * not a document word, a month, a weekday or a name suffix. Everything after the name must be something a file name is
+ * known to hold: one middle initial, text in parentheses, a part with a digit, or a known document word, month or name
+ * suffix. Any other word there may be part of a longer name or title, so the reader gives no person.
  */
 export function personFromIncompleteFilename(filename: string): {last: string; first: string} | undefined {
-  const stem = (filename.split(/[\\/]/).pop() ?? filename).replace(/\.pdf$/i, ''),
-    identity = stem.length <= 500 ? identityFromFilename(stem) : undefined;
-  if (!identity) return undefined;
-  const compact = (value: string) => value.toUpperCase().replace(/[^\p{L}]/gu, ''),
-    words = [identity.last, identity.first].flatMap(value => value.split(' '));
-  if (compact(identity.last) === compact(identity.first)) return undefined;
-  for (const word of words) {
-    const key = compact(word);
-    if (
-      !personNameWord.test(word) ||
-      key.length < 2 ||
-      documentTitleIdentityWords.has(key) ||
-      notPersonNameWords.has(key) ||
-      monthAliases.has(key)
-    )
-      return undefined;
+  const stem = (filename.split(/[\\/]/).pop() ?? filename).replace(/\.pdf$/i, '');
+  if (stem.length > 500) return undefined;
+  const open = stem.indexOf('('),
+    head = open === -1 ? stem : stem.slice(0, open),
+    tail = open === -1 ? '' : stem.slice(open).replace(/\([^()]*\)/g, ' '),
+    comma = head.indexOf(','),
+    wordsOf = (value: string) => value.split(/[_\s,]+/).filter(Boolean),
+    lastWords = comma === -1 ? [] : wordsOf(head.slice(0, comma)),
+    rest = wordsOf(comma === -1 ? head : head.slice(comma + 1));
+  if (/[()]/.test(tail)) return undefined;
+  if (comma === -1) {
+    while (rest.length > 2 && surnamePrefixWord.test(rest[0] ?? '')) lastWords.push(...rest.splice(0, 1));
+    lastWords.push(...rest.splice(0, 1));
   }
-  return identity;
+  const [first, ...after] = rest,
+    surname = lastWords.at(-1);
+  if (surname === undefined || first === undefined) return undefined;
+  if (lastWords.slice(0, -1).some(word => !surnamePrefixWord.test(word))) return undefined;
+  for (const word of [surname, first]) {
+    const key = lettersOf(word);
+    if (!personNameWord.test(word) || key.length < 2 || knownFilenameWord(key)) return undefined;
+  }
+  const last = lastWords.join(' '),
+    [initial] = after;
+  if (lettersOf(last) === lettersOf(first)) return undefined;
+  if (initial !== undefined && /^\p{L}\.?$/u.test(initial)) after.shift();
+  for (const part of [...after, ...wordsOf(tail)].flatMap(word => word.split(/[^\p{L}\p{N}]+/u)))
+    if (part && !/\d/.test(part) && !knownFilenameWord(part.toUpperCase())) return undefined;
+  return {last: clean(last), first: clean(first)};
 }
 export type NewUserSaarFilenameValidation =
   | {

@@ -88,6 +88,7 @@ import {
   selectLoosePdfCleanupCandidates,
   selectSupersededEvidence,
   shouldReopenCleanupReview,
+  cleanupCountThatReopens,
   supersedingEvidenceApproval
 } from './cleanup-utils';
 import {mapWithConcurrency} from './concurrency-utils';
@@ -99,7 +100,7 @@ import {
   organizationFromFolderPath,
   validOrganizationFolderName
 } from './document-renamer-utils';
-import {documentOnlyUsers} from './application/document-only-users';
+import {documentOnlyUsers, newUserPossibleMatches} from './application/document-only-users';
 import {deletedUserScopes, identityOrganizationKey} from './application/user-identity-duplicate';
 import {errorAuditAction, errorDetail, oneLineText as oneLine} from './error-utils';
 import {changeDescription} from './domain/change-description';
@@ -343,11 +344,7 @@ import {
 } from './application/read-only-recovery';
 import {isOfflineSnapshotSystem, offlineSnapshotRecords} from './application/offline-snapshot';
 import {userInformationEditNotice} from './application/user-information-edit';
-import {
-  possibleDuplicateUserIssues,
-  possibleExistingUserMatches,
-  userInformationEditConflicts
-} from './application/user-match-service';
+import {possibleDuplicateUserIssues, userInformationEditConflicts} from './application/user-match-service';
 
 import {renamerProposalState} from './application/renamer-review-service';
 
@@ -5019,7 +5016,7 @@ export default function Home() {
             identity: key,
             detail: emailTaken
               ? 'These SAARs name different roles or privileged types, and an Official Email on them belongs to another user record. Sync did not propose a new user.'
-              : 'These SAARs name different roles or privileged types, so Sync did not use them. If the person has supporting documents, they are proposed as a new user with SAAR Missing.',
+              : 'These SAARs name different roles or privileged types, so Sync did not use them. If the person has supporting documents, they are proposed as a new user with SAAR Missing; a refused file name that begins with their name can propose them too.',
             files: saarFiles.map(item => item.filename)
           });
           continue;
@@ -5188,7 +5185,7 @@ export default function Home() {
         })
       );
       for (const item of newUsers) {
-        const possibleMatches = possibleExistingUserMatches(item.record, sourceUsers);
+        const possibleMatches = newUserPossibleMatches(item, sourceUsers);
         if (possibleMatches.length) item.possibleMatches = possibleMatches;
       }
       // Worked out again after Sync's rescans, so matched files stay out of ARCHIVE and every REWORK source.
@@ -6296,7 +6293,10 @@ export default function Home() {
         reopenCleanupReview =
           provenanceFailures.length > 0 ||
           matchedDiscoveryFailures.length > 0 ||
-          shouldReopenCleanupReview(requestedActionCount, remainingCount);
+          shouldReopenCleanupReview(
+            requestedActionCount,
+            cleanupCountThatReopens(remainingCount, remainingRework, selectedReworkIds)
+          );
       void rememberSyncReview(pendingSync.systemId, remainingSync, pendingSync.systems, nextUsers);
       if (remainingSync) pendingSyncBySystem.current.set(pendingSync.systemId, remainingSync);
       else pendingSyncBySystem.current.delete(pendingSync.systemId);

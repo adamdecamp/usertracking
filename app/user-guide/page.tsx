@@ -982,19 +982,35 @@ export default function Guide() {
             again while their files are in the active folders.
           </li>
           <li>
-            A PDF in an organization folder whose name is not complete, but begins with a Last and First Name, proposes
-            that person too when a Sync lists the file and the person has no user record in that organization. The SAAR,
-            Official Email and every document are Missing: the file itself is not recorded until its name follows{' '}
-            <code>Last_First_(ORG)_Document_DDMMMYYYY</code>. This covers a file marked <code>REWORK_</code> whose name
-            is still incomplete. One person gives one proposal, however many such files there are. No proposal comes
-            from a name with digits, a document word, a month or the organization in the name position, from a
-            one-letter name, or from a name that resembles another person proposed in the same Sync. If you change the
-            name in the review, or choose an existing user record, rename the file to match; otherwise a later Sync that
-            lists the file proposes the person again. Rework Corrections rows for an incomplete PDF name start unticked.
+            A PDF in an organization folder whose name does not pass the file name check, but begins with a Last and
+            First Name, can propose that person too when a Sync lists the file and the person has no user record in that
+            organization. The SAAR, Official Email and every document are Missing: the file itself is not recorded until
+            its name passes the check. A name that passes has the form <code>Last_First_(ORG)_Document_DDMMMYYYY</code>,
+            with a document type the app recognises and a date that is not in the future. This covers a file with a
+            REWORK marker whose name is still refused. One person gives one proposal, however many such files there are.
+          </li>
+          <li>
+            A proposal from a file name alone starts unselected, because a file name can look like a person without
+            naming one: select its check box to add the person. Until the file is renamed, a later Sync that lists it
+            can propose the same person again, still unselected; this includes a person you added and later deleted. If
+            you change the name in the review, or choose an existing user record, rename the file to match.
+          </li>
+          <li>
+            Among other checks, a file name proposes nobody when a name word has a digit, has one letter, or is a
+            document word, month, weekday or name suffix the app knows; when a name is the organization; when a word
+            made only of letters, two or more, after the name and outside parentheses is not one the app knows from file
+            names, since it may belong to a longer name or a title; or when the name resembles another person proposed
+            in the same Sync. That word list is not complete, so check each of these proposals before you select it.
+          </li>
+          <li>
+            In Rework Corrections, a PDF listed only because its name was refused starts unselected, and one you leave
+            unselected stays under Clean Up and does not by itself reopen the review. A ZIP with an invalid name starts
+            selected.
           </li>
           <li>
             When a discovered identity resembles an existing user, Sync shows possible matches based on reversed names,
-            common nicknames, close spelling, initials, organization, or Official Email.
+            common nicknames, close spelling, initials, organization, or Official Email. For a person proposed from a
+            file name alone, a name whose words are all part of a longer existing name is a possible match too.
           </li>
           <li>
             The operator must select the correct existing user record or explicitly confirm a new user. R.A.P.T.O.R.

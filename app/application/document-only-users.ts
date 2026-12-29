@@ -9,10 +9,16 @@ import {
   organizationFrom,
   personFromIncompleteFilename
 } from '../filename-utils.ts';
-import {filenameExtractionProvenance} from './extraction-provenance.ts';
+import {extractionField, filenameExtractionProvenance} from './extraction-provenance.ts';
 import {newestMatch} from '../user-status-utils.ts';
+import {accountStateLabel} from '../domain/user-account-status.ts';
 import {identityOrganizationKey} from './user-identity-duplicate.ts';
-import {possibleExistingUserMatches, type MatchableUser} from './user-match-service.ts';
+import {
+  comparablePersonName,
+  possibleExistingUserMatches,
+  type MatchableUser,
+  type PossibleUserMatch
+} from './user-match-service.ts';
 
 type Document = {filename: string; path: string};
 type Identity = {last: string; first: string};
@@ -22,6 +28,48 @@ type Person<T> = {identity: Identity; organization: string; items: T[]};
 const shownFilenames = 3;
 const compactName = (value: string) => value.toUpperCase().replace(/[^\p{L}\p{N}]/gu, '');
 const pathSegments = (path: string) => path.replaceAll('\\', '/').split('/');
+/** The name the file has on disk, which keeps a REWORK marker that `filename` leaves out. */
+const onDiskName = (item: Document) => pathSegments(item.path).pop() || item.filename;
+const privilegedKinds: readonly string[] = ['8140 Cert Memo', 'Privileged User Training Cert', 'DTA Training'];
+const marksPrivileged = (filename: string) =>
+  artifactKinds.some(kind => privilegedKinds.includes(kind) && filenameMatchesKind(filename, kind)) ||
+  fileTokens(filename).has('PRIV') ||
+  fileTokens(filename).has('DTA');
+const nameWords = (user: Identity) =>
+  `${user.last} ${user.first}`
+    .split(/[^\p{L}\p{N}'’]+/u)
+    .map(comparablePersonName)
+    .filter(Boolean);
+
+/**
+ * Possible existing users for a proposed new user. Every proposal gets the checks of `possibleExistingUserMatches`.
+ * A person read from a file name alone is also matched to a user when one of the two names holds every word of the
+ * other and more: a file name gives one word for each name, so `Doe, Mary` can be the user `Doe, Mary Jane`, and
+ * `Doe, Roe` can be `Doe-Roe, Jane`.
+ */
+export function newUserPossibleMatches(
+  item: Pick<SyncNewUser, 'record' | 'filenameOnly'>,
+  existing: MatchableUser[]
+): PossibleUserMatch[] {
+  const matches = possibleExistingUserMatches(item.record, existing);
+  if (!item.filenameOnly) return matches;
+  const found = new Set(matches.map(match => match.userId)),
+    words = nameWords(item.record),
+    organization = item.record.organization.trim().toUpperCase();
+  for (const user of existing) {
+    const other = nameWords(user),
+      [shorter, longer] = words.length < other.length ? [words, other] : [other, words];
+    if (found.has(user.id) || shorter.length === longer.length || !shorter.length) continue;
+    if (!shorter.every(word => longer.includes(word))) continue;
+    matches.push({
+      userId: user.id,
+      label: `${user.last}, ${user.first} · ${user.organization} · ${accountStateLabel(user)}${user.email ? ` · ${user.email}` : ''}`,
+      reason: 'One name holds every word of the other name',
+      score: user.organization.trim().toUpperCase() === organization ? 80 : 76
+    });
+  }
+  return matches;
+}
 
 /**
  * New users proposed without a SAAR, one for each person and organization folder.
@@ -85,11 +133,10 @@ export function documentOnlyUsers<T extends Document>(
         kind => kind !== 'SAAR' && items.some(item => filenameMatchesKind(item.filename, kind))
       ),
       hasToken = (token: string) => items.some(item => fileTokens(item.filename).has(token)),
-      privileged =
-        kinds.some(kind => ['8140 Cert Memo', 'Privileged User Training Cert', 'DTA Training'].includes(kind)) ||
-        hasToken('PRIV') ||
-        hasToken('DTA'),
-      firstFilename = items[0]?.filename ?? '';
+      roleItem = items.find(item => marksPrivileged(item.filename)),
+      [firstItem] = items,
+      firstFilename = firstItem?.filename ?? '',
+      firstOnDisk = firstItem ? onDiskName(firstItem) : '';
     return {
       id: options.newId(),
       systemId: options.systemId,
@@ -100,7 +147,7 @@ export function documentOnlyUsers<T extends Document>(
       middle: '',
       email: '',
       disabled: false,
-      roles: [privileged ? 'Privileged' : 'General'],
+      roles: [roleItem ? 'Privileged' : 'General'],
       privilegedUsernames: [],
       privilegedTypes: hasToken('DTA') ? ['DTA'] : [],
       artifacts: recorded
@@ -111,11 +158,23 @@ export function documentOnlyUsers<T extends Document>(
         : [],
       extractionProvenance: recorded
         ? filenameExtractionProvenance(firstFilename)
-        : filenameExtractionProvenance(
-            firstFilename,
-            'Last and First Name read from a file name that does not follow the required format; the file is not recorded.',
-            'Account role inferred from that file name.'
-          ),
+        : {
+            ...filenameExtractionProvenance(
+              firstOnDisk,
+              'Last and First Name read from a file name that does not pass the file name check; the file is not recorded.'
+            ),
+            accountType: roleItem
+              ? extractionField(
+                  'Filename',
+                  'Privileged account role inferred from this file name, which the file name check refused.',
+                  onDiskName(roleItem)
+                )
+              : extractionField(
+                  'Filename',
+                  `General account role: ${items.length === 1 ? 'this file name does not mark' : `none of this person's ${String(items.length)} refused file names marks`} a privileged account.`,
+                  firstOnDisk
+                )
+          },
       changes: [],
       exceptions: []
     };
@@ -137,7 +196,7 @@ export function documentOnlyUsers<T extends Document>(
     const user = record(person, false);
     if (possibleExistingUserMatches(user, lookAlikes, 1).length) continue;
     lookAlikes.push(user);
-    const names = person.items.map(item => pathSegments(item.path).pop() ?? item.filename),
+    const names = person.items.map(onDiskName),
       more = names.length - shownFilenames;
     fromNames.push({
       id: user.id,
