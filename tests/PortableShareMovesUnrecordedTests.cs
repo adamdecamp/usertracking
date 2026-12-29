@@ -436,7 +436,7 @@ internal static partial class PortableStorageTests
     // the page records a file that Sync found. "hash": other bytes, and the record gives the hash of the file that was
     // moved; it names that file and follows it, at both Commits, and the file at the old name gets no record.
     // archived: a collision's Exact Duplicate with the incoming file kept. The old file, which was recorded, is
-    // archived and dropped from the records; in a Full Rescan run the incoming file then takes its name at once.
+    // archived and dropped from the records; the incoming file then takes its name on the system folder.
     private static void RunShareMoveUnrecordedBackAtOldName(string parent, bool archived, string back)
     {
         MoveFixture fixture = NewMoveFixture(
@@ -484,7 +484,7 @@ internal static partial class PortableStorageTests
             if (archived)
             {
                 File.WriteAllBytes(SharePath(fixture, incoming), again);
-                fixture.Storage.NormalizeEvidenceFilename(fixture.SystemId, incoming, OrganizeName("Kept"), true);
+                MoveOnShare(fixture, incoming, old);
             }
             else
                 File.WriteAllBytes(SharePath(fixture, old), again);
@@ -1942,7 +1942,7 @@ internal static partial class PortableStorageTests
     // A rename outside a run of a file in a reserved folder (see RunShareMoveUnrecordedReservedFolder) that a record
     // names is refused: done at once it would leave the committed records, which Read-Only reads, with a path that has
     // no file until the next Commit, and Commit could not apply it as a move. The record may be only in the local
-    // copy, waiting for Commit. A Full Rescan run renames the file at once, as it renames every file.
+    // copy, waiting for Commit. A Full Rescan run renames the file at once, as it did every file before PR 9e.
     private static void RunShareMoveRecordedReservedFolder(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "smu-reserved-rec");

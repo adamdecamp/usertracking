@@ -1,7 +1,7 @@
 import type {Artifact} from '../domain/tracker-models.ts';
 
 /**
- * Text for files marked REWORK outside a Full Rescan run (portable-launcher/PortableShareMovesRework.cs): the launcher
+ * Text for files marked REWORK (portable-launcher/PortableShareMovesRework.cs): the launcher
  * leaves the new name of a PDF on the system folder for the next Commit, so no line says it was renamed there already.
  */
 

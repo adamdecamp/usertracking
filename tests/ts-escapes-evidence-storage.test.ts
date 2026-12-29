@@ -84,10 +84,7 @@ test('decodeUnarchiveBatchResult keeps the launcher reply as it was', () => {
   assert.equal('sourcePreserved' in decodeUnarchiveBatchResult({unarchived: 'x.pdf', sourceRemoved: false}), false);
   assert.throws(() => decodeUnarchiveBatchResult({sourceRemoved: false}), RuntimeDecodeError);
   assert.deepEqual(decodeUnarchiveBatchResult({...reply, queued: true}), {...reply, queued: true});
-  assert.match(
-    source,
-    /paths\.map\(path=>\(\{action:'unarchive',path,\.\.\.\(fullRescanRunOpen\?\{fullRescanRun:true\}:\{\}\)\}\)\),decodeUnarchiveBatchResult,/
-  );
+  assert.match(source, /paths\.map\(path=>\(\{action:'unarchive',path\}\)\),decodeUnarchiveBatchResult,/);
 });
 
 test('the last path segment fallback is never used: split always returns at least one element', () => {

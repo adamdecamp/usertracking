@@ -14,7 +14,7 @@ internal sealed partial class PortableStorage
     // same per-file operations in order inside one request. Every file keeps its own
     // result or error, so one failure never hides the others. The lease is checked
     // again every 30 seconds; once it is lost the remaining files are not touched. fullRescanRun on an item says a
-    // Full Rescan run is open, which still moves a system-folder file at once.
+    // Full Rescan run asks for the move (PortableShareMovesRun.cs).
     public string OrganizeEvidenceBatch(string systemId, byte[] body, Func<bool> leaseStillHeld)
     {
         return RunEvidenceMoveBatch(
@@ -83,7 +83,7 @@ internal sealed partial class PortableStorage
                 if (action == "compress")
                     return CompressEvidence(systemId, path);
                 if (action == "unarchive")
-                    return UnarchiveEvidence(systemId, path, BatchFlag(item, "fullRescanRun"));
+                    return UnarchiveEvidence(systemId, path);
                 if (action == "confirm-move")
                     return ConfirmMove(systemId, path);
                 throw new InvalidDataException("The evidence batch action is not supported.");

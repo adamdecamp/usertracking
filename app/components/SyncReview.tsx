@@ -672,9 +672,8 @@ export function SyncReview({
           <p className="hint">
             Select files that need correcting. Each stays in its organization folder with REWORK_ added to the front of
             its name
-            {isPortableRoot(pending.handle) &&
-              '; outside a Full Rescan, a PDF on the system folder gets that name at the next Commit'}
-            . A selected ZIP is unzipped to a REWORK_ PDF; the ZIP is{' '}
+            {isPortableRoot(pending.handle) && '; a PDF on the system folder gets that name at the next Commit'}. A
+            selected ZIP is unzipped to a REWORK_ PDF; the ZIP is{' '}
             {isPortableRoot(pending.handle) ? 'kept' : 'removed only after that PDF passes its SHA-256 check'}. Fix the
             file and its name (REWORK_ can stay). Once the name meets every naming rule, a later Sync removes REWORK_,
             files the document and matches it automatically. A PDF listed here only because its name was refused starts

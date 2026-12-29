@@ -232,7 +232,7 @@ test('applying an approved changed row re-records the new SHA-256 and writes the
 test('Sync carries digests through the verified organize move and flags both matching gates', () => {
   assert.match(
     page,
-    /promotedSourcePaths\.add\(scanPathKey\(source\)\);(?:\/\/[^\n]*\n)?syncDigests\.current\.move\(source,result\.path\);applyEvidenceRename\(entry\.item,result\);/,
+    /promotedSourcePaths\.add\(scanPathKey\(source\)\);(?:\/\/[^\n]*\n)?syncDigests\.current\.move\(source,result\.path\);run\.apply\(entry\.item,result\);/,
     'the digest follows a verified organize or Rework promotion to its new path'
   );
   assert.ok(
@@ -274,7 +274,7 @@ test('a file renamed to the recorded filename before it is organized still reach
   );
   assert.match(
     page,
-    /NORMALIZE EVIDENCE FILENAME: [^\n]*\);(?:\/\/[^\n]*\n)?syncDigests\.current\.move\(previousPath,result\.path\);applyEvidenceRename\(entry\.item,result\);/,
+    /NORMALIZE EVIDENCE FILENAME: [^\n]*\);(?:\/\/[^\n]*\n)?syncDigests\.current\.move\(previousPath,result\.path\);run\.apply\(entry\.item,result\);/,
     'the filename normalization branch carries the digest to the normalized path'
   );
 });

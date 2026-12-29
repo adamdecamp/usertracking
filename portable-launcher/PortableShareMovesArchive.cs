@@ -3,14 +3,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
-// Archive of a committed Document (local-first PR 8c). Outside a Full Rescan run, an Archive request for a file that
-// only the system folder holds queues a move in the ledger (PortableShareMoves.cs) and changes nothing on the system
-// folder; Commit applies it (PortableShareMovesCommit.cs). The single Archive route and the evidence batch both come
-// here, so the Commit requests archive-user, archive-file and archive-deleted-user, Clean Up and Sync archives are
-// all queued, on any computer, with or without a local copy. A Full Rescan run still moves at once until PR 9,
-// because the run lists the system folder again and checks what it finds there. Files outside Organizations/ (older
-// layouts the ledger does not hold) also move at once. Relabels are in PortableShareMovesRelabel.cs. Also the free _N
-// name that Commit gives an archive whose name another file has taken (ReserveArchiveName).
+// Archive of a committed Document (local-first PR 8c; in a Full Rescan run too since PR 9e, PortableShareMovesRun.cs).
+// An Archive request for a file that only the system folder holds queues a move in the ledger (PortableShareMoves.cs)
+// and changes nothing on the system folder; Commit applies it (PortableShareMovesCommit.cs). The single Archive route
+// and the evidence batch both come here, so the Commit requests archive-user, archive-file and archive-deleted-user,
+// Clean Up and Sync archives are all queued, on any computer, with or without a local copy. Files outside
+// Organizations/ (older layouts the ledger does not hold) move at once. Relabels are in PortableShareMovesRelabel.cs.
+// Also the free _N name that Commit gives an archive whose name another file has taken (ReserveArchiveName).
 internal sealed partial class PortableStorage
 {
     private const string LegacyHashAuditKey = "legacy-hash:";
@@ -24,7 +23,8 @@ internal sealed partial class PortableStorage
         string requestedFilename,
         bool allowReworkSource,
         string requestSha256,
-        bool dropFromRecords
+        bool dropFromRecords,
+        bool fullRescanRun
     )
     {
         string source = (relative ?? "").Replace('\\', '/'),
@@ -40,8 +40,11 @@ internal sealed partial class PortableStorage
             return null;
         }
         // The ledger holds only paths under Organizations/ (LedgerPath). A file in an older layout ('User Evidence/<Org>/'
-        // or a top-level organization folder) is archived at once by the branch below, as before PR 8c, until PR 9.
-        if (!source.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
+        // or a top-level organization folder) is archived at once by the route's own branch, as before PR 8c.
+        if (
+            !source.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase)
+            || MovesAtOnceInRun(fullRescanRun, source)
+        )
             return null;
         if (IsOrganizationReworkEvidencePath(source) ? !allowReworkSource : ContainsManagedStorageDirectory(source))
             throw new InvalidDataException(ArchiveManagedRefusal);
@@ -61,7 +64,7 @@ internal sealed partial class PortableStorage
             // never a write.
             try
             {
-                expected = QueuedSourceSha256(systemId, source, null, false, named, out stamp);
+                expected = QueuedSourceSha256(systemId, source, null, false, named, out stamp, fullRescanRun);
             }
             catch (FileNotFoundException)
             {
@@ -76,7 +79,7 @@ internal sealed partial class PortableStorage
         string bucket,
             destination = LocalArchiveDestination(systemId, records, source, requestedFilename, out bucket);
         // A caller that drops the file from the records and records no archive name (Clean Up's superseded archive, a
-        // collision kept-incoming) says so: Commit then applies the move with neither name in the records.
+        // collision, a flattened SAAR) says so: Commit then applies the move with neither name in the records.
         var result = new Dictionary<string, object>
         {
             {
@@ -89,17 +92,28 @@ internal sealed partial class PortableStorage
                     bucket,
                     expected,
                     named && !dropFromRecords,
-                    stamp
+                    stamp,
+                    null,
+                    RunHold(systemId, fullRescanRun, named)
                 )
             },
             { "queued", true },
         };
-        if (legacy)
+        if (legacy && !(stamp != null && stamp.Staged))
         {
             KeepLegacyHashLine(workspace, source, "archive");
             result["legacyHash"] = true;
         }
         return json.Serialize(result);
+    }
+
+    // The page drops an archived file from the records and records no archive name, so its archive needs none, as when
+    // it is queued with no move waiting. A hold stays: until the records are saved they name the old path. Set before
+    // the checks of a waiting move, which then are those of a move that Commit applies with no record.
+    private static void SetArchiveOfDroppedFile(Dictionary<string, object> entry)
+    {
+        SetShareMoveAction(entry, "archive", null);
+        entry["shareMoveRecordsNamedSource"] = false;
     }
 
     // An archive asked for again: alreadyCompleted, plus queued when the archive found is still waiting for Commit (its

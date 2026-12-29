@@ -3,22 +3,32 @@ import {defined} from './support/defined.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  followOrganizedFile,
   heldMovesNote,
+  keptAfterCommitMessage,
+  organizingEvidenceDetail,
   queuedMoveGoneMessage,
   queuedMovesStand,
+  queuedMovesStopNote,
   recordedQueuedPaths,
   syncReviewNotCleared,
   syncReviewNotClearedMessage,
+  syncRunMoves,
   withoutStaleSyncReview
 } from '../app/application/sync-run-moves.ts';
-import {decodeSavedSyncReview, type SavedLastResults, type SavedSyncReview} from '../app/application/last-results.ts';
+import {
+  decodeSavedSyncReview,
+  recordsFingerprint,
+  type SavedLastResults,
+  type SavedSyncReview
+} from '../app/application/last-results.ts';
 import {CommitInProgressError, PortableStorageBusyError, SessionLeaseLostError} from '../app/portable-request-utils.ts';
-import {decodePublishResponse} from '../app/infrastructure/portable-contracts.ts';
+import {decodePathMutationResponse, decodePublishResponse} from '../app/infrastructure/portable-contracts.ts';
 import type {UserRecord} from '../app/domain/tracker-models.ts';
 import type {CollisionCandidate, SyncCandidate, SyncNewUser} from '../app/tracker-workflow-types.ts';
 
-// Held moves of a Full Rescan run (local-first PR 9d): the page's part. The launcher's is tested in
-// tests/PortableSyncRunTests.cs. All names are synthetic.
+// The file moves of a Full Rescan run (local-first PR 9d and 9e): the page's part. The launcher's is tested in
+// tests/PortableSyncRunTests.cs and tests/PortableShareMovesRunTests.cs. All names are synthetic.
 const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8');
 const folder = 'Organizations/ORG/ORG DTA Training/';
 const user = (id: string, path?: string) =>
@@ -271,4 +281,268 @@ test('a Commit says how many moves wait for the open review', () => {
   assert.equal(heldMovesNote(1), ' 1 file move waits for the open Sync review.');
   assert.equal(heldMovesNote(0) + heldMovesNote(), '');
   assert.equal(page.split('${heldNote}').length, 3);
+});
+
+const artifact = (path: string, sha256?: string) => ({
+  kind: 'DTA Training',
+  filename: path.split('/').pop() ?? path,
+  path,
+  ...(sha256 ? {sha256} : {})
+});
+const one = '1'.repeat(64),
+  two = '2'.repeat(64),
+  from = 'Organizations/ORG/ORG DoD Cyber Cert/a.pdf',
+  to = `${folder}a.pdf`;
+
+test('the records follow a queued organize: the path only, and only in the records of that file', () => {
+  const users = [
+      {
+        id: 'u1',
+        artifacts: [artifact('Organizations\\ORG\\ORG DoD Cyber Cert\\A.pdf', one), artifact('other.pdf', one)]
+      },
+      {id: 'u2', artifacts: [artifact(from, two)]},
+      {id: 'u3', artifacts: [artifact(from)]}
+    ],
+    next = followOrganizedFile(users, from, {path: to, queued: true, hashes: [one]});
+  assert.deepEqual(
+    next.map(item => item.artifacts.map(entry => [entry.path, entry.filename])),
+    [
+      [
+        [to, users[0]?.artifacts[0]?.filename],
+        ['other.pdf', 'other.pdf']
+      ],
+      [[from, 'a.pdf']],
+      [[to, 'a.pdf']]
+    ],
+    'the record of another file at the path stays, and no filename changes'
+  );
+  assert.equal(next[1], users[1]);
+  const hashed = users.slice(0, 2);
+  for (const result of [
+    {path: to},
+    {path: from, queued: true, collisionPath: to},
+    {path: to, queued: true, hashes: ['3'.repeat(64)]}
+  ])
+    assert.equal(followOrganizedFile(hashed, from, result), hashed, 'made at once, a collision, another file');
+  assert.equal(followOrganizedFile(users, 'elsewhere.pdf', {path: to, queued: true}), users, 'an unrecorded file');
+});
+
+test('a path-only change is a change of the records, so a run with nothing to review saves it', async () => {
+  const hash = async (text: string) => text,
+    users = [{...user('u1', from), organization: 'ORG'}] as UserRecord[],
+    moved = followOrganizedFile(users, from, {path: to, queued: true}),
+    print = (list: UserRecord[]) => recordsFingerprint([], list, [], 'sys-1', hash);
+  assert.notEqual(await print(moved), await print(users));
+  assert.equal(
+    await print(followOrganizedFile(moved, to, {path: from, queued: true, cancelled: true})),
+    await print(users)
+  );
+  const sync = section('async function syncMapped(', 'async function sync(');
+  // The organize step changes the working users, from which both the review and the saved records are made.
+  const step = sync.indexOf('sourceUsers=followOrganizedFile(sourceUsers,source,result);'),
+    next = sync.indexOf('nextUsers=[...baseUsers.filter(u=>u.systemId!==sourceSystem.id),...sourceUsers]');
+  assert.ok(step > 0 && next > step);
+  assert.match(sync.slice(next), /^[^;]*users:nextUsers,/);
+  assert.match(
+    sync,
+    /const recordsChanged=\(?await recordsFingerprint\(nextSystems,nextUsers,[^;]*\)!==\(?await recordsFingerprint\(baseSystems,baseUsers,[^;]*;if\(recordsChanged\)\{setSystems\(nextSystems\);setUsers\(nextUsers\);await writeSystemManifest\(h,sourceSystem\.id,nextSystems,nextUsers\);?\}/
+  );
+});
+
+test('a run keeps the last path of each waiting move, and every audit line until it is written', async () => {
+  const appended: [string[], string][] = [],
+    renamed: string[] = [],
+    run = syncRunMoves(
+      (item: {path: string}, result: {path: string; queued?: boolean; cancelled?: boolean; collisionPath?: string}) => {
+        renamed.push(result.path);
+        if (!result.collisionPath) item.path = result.path;
+      },
+      async (lines, systemId) => {
+        appended.push([lines, systemId]);
+      }
+    ),
+    item = {path: 'a'},
+    clash = {path: 'c'};
+  assert.deepEqual(run.review(), {}, 'no list when nothing waits');
+  assert.equal(run.summary(), '');
+  run.apply(item, {path: 'b', queued: true});
+  run.apply(item, {path: 'd', queued: true});
+  run.apply(clash, {path: 'c', collisionPath: 'x', queued: true});
+  run.apply({path: 'e'}, {path: 'f'});
+  assert.deepEqual(run.review(), {queuedMoves: ['d']});
+  assert.equal(run.summary(), ' 1 file move on the system folder waits for Commit.');
+  run.archived('compressed');
+  run.archived('at once', undefined);
+  run.archived('queued', 'saar.zip');
+  run.archived('renamed before', 'D');
+  assert.deepEqual(run.review(), {queuedMoves: ['d']}, 'an archive is not one that Apply records');
+  assert.equal(run.summary(), ' 2 file moves on the system folder wait for Commit.', 'each file once');
+  assert.deepEqual(run.audits.splice(0), ['compressed', 'at once', 'queued', 'renamed before']);
+  run.apply(item, {path: 'a', queued: true, cancelled: true});
+  assert.deepEqual(run.review(), {}, 'a move that was taken back');
+  assert.deepEqual(renamed, ['b', 'd', 'c', 'f', 'a']);
+  await run.write('sys-1');
+  assert.deepEqual(appended, [], 'nothing to write');
+  run.audits.push('one', 'two');
+  await run.write('sys-1');
+  await run.write('sys-1');
+  run.audits.push('three');
+  await run.write('sys-2');
+  assert.deepEqual(appended, [
+    [['one', 'two'], 'sys-1'],
+    [['three'], 'sys-2']
+  ]);
+});
+
+test('a name that a move of this run frees at Commit is no collision to decide', () => {
+  const run = syncRunMoves(
+      (item: {path: string}, result: {path: string; queued?: boolean; cancelled?: boolean; collisionPath?: string}) => {
+        if (!result.collisionPath) item.path = result.path;
+      },
+      async () => undefined
+    ),
+    first = {path: `${folder}N.pdf`},
+    second = {path: `${folder}REWORK_wrong.pdf`, filename: 'wrong.pdf'},
+    rows = [
+      {filename: 'wrong.pdf', path: second.path.replaceAll('/', '\\'), reason: 'The name is not accepted.'},
+      {filename: 'other.pdf', path: 'other.pdf', reason: 'Unreadable.'},
+      {filename: 'nowhere.pdf', reason: 'No path.'}
+    ],
+    waits = (path: string) => run.waitsForName('Filename Normalization', second, path);
+  assert.equal(waits(first.path), false, 'nothing moved yet: a collision');
+  assert.equal(run.withWaitingNames(rows), rows);
+  run.apply(first, {path: first.path, collisionPath: 'x', queued: true});
+  assert.equal(waits(first.path), false, 'a move that was not made');
+  run.apply(first, {path: `${folder}N2.pdf`, queued: true});
+  run.apply(first, {path: `${folder}N3.pdf`, queued: true});
+  assert.equal(waits(`${folder}N2.pdf`), false, 'no file has the name in between, so another file took it');
+  assert.equal(waits(`${folder}N3.pdf`), false, 'the new name is the other file’s');
+  assert.equal(waits(`${folder}n.PDF`.replaceAll('/', '\\')), true);
+  assert.deepEqual(run.withWaitingNames(rows), [
+    ...rows.slice(1),
+    {
+      filename: 'REWORK_wrong.pdf',
+      path: second.path,
+      reason:
+        'Another file has the name n.PDF until the next Commit moves it, so this file was left unchanged. After that Commit, the next Full Rescan or the Document Renamer can give this file the name.'
+    }
+  ]);
+  const organized = {path: `${folder}b.pdf`, filename: 'b.pdf'};
+  run.archived('a flattened SAAR', `${folder}s.pdf`);
+  assert.equal(run.waitsForName('Document-Type Organization', organized, `${folder}s.pdf`), true);
+  assert.match(run.withWaitingNames([])[1]?.reason ?? '', /After that Commit, the next Full Rescan can move this file/);
+  run.apply(first, {path: `${folder}N.pdf`, queued: true, cancelled: true});
+  assert.equal(waits(first.path), false, 'the move was taken back');
+  const atOnce = {path: 'old.pdf'};
+  run.apply(atOnce, {path: 'new.pdf'});
+  assert.equal(waits('old.pdf'), false, 'a move made at once frees its name at once');
+});
+
+test('a file that waited for a name and is archived in the same run is not listed as left unchanged', () => {
+  const run = syncRunMoves(
+      (item: {path: string}, result: {path: string; queued?: boolean}) => {
+        item.path = result.path;
+      },
+      async () => undefined
+    ),
+    saar = {path: `${folder}N.pdf`},
+    flattened = {path: `${folder}B.pdf`, filename: 'B.pdf'},
+    other = {path: `${folder}C.pdf`, filename: 'C.pdf'},
+    archivedRow = {filename: 'B.pdf', path: `${folder}Archive/B.zip`, reason: 'Flattened SAAR: moved.'};
+  run.apply(saar, {path: `${folder}N2.pdf`, queued: true});
+  assert.equal(run.waitsForName('Filename Normalization', flattened, `${folder}N.pdf`), true);
+  assert.equal(run.waitsForName('Filename Normalization', other, `${folder}N.pdf`), true);
+  // The flattened-SAAR step archives the file, at once or at Commit; the page gives the paths as its scan keys.
+  run.archived('a flattened SAAR', flattened.path);
+  run.gone(new Set([flattened.path.toUpperCase(), 'ORGANIZATIONS/ORG/NEVER WAITED.PDF']));
+  assert.deepEqual(
+    run.withWaitingNames([archivedRow]).map(row => row.path),
+    [archivedRow.path, other.path],
+    'the archived file has its archive row only; another waiting file keeps its row'
+  );
+  run.gone([other.path.replaceAll('/', '\\')]);
+  const rows = [archivedRow];
+  assert.equal(run.withWaitingNames(rows), rows);
+  const sync = section('async function syncMapped(', 'async function sync(');
+  assert.match(sync, /saarFields\?\.fillable,run\.archived\);run\.gone\(flattened\.removedPaths\);/);
+});
+
+test('the Sync lists a file that waits for a name and makes no collision review or audit line of it', () => {
+  const sync = section('async function syncMapped(', 'async function sync(');
+  assert.match(
+    sync,
+    /normalizationCollisionPaths\.add\(incomingPath\);if\(run\.waitsForName\(stage,incoming,targetPath\)\)return false;if\(!collisionDrafts\.some\(/
+  );
+  assert.match(
+    sync,
+    /if\(queueCollision\('Document-Type Organization',entry\.item,result\.collisionPath,entry\.item\.filename,entry\.folder\)\)organizationAudits\.push\(`COLLISION REVIEW: /
+  );
+  // The rows are made after every scan of the run, and have no file handle, so none is offered for Rework.
+  const rows = sync.indexOf('scanResult.rejected=run.withWaitingNames(scanResult.rejected).filter(');
+  assert.ok(rows > sync.lastIndexOf('scanResult=await scan(') && rows < sync.indexOf('correctionSources:'));
+});
+
+test('the automatic steps of a Sync give their queued paths to the review and lose no audit line when it stops', () => {
+  const sync = section('async function syncMapped(', 'async function sync(');
+  // Clear REWORK, normalize, the Renamer, new-user SAARs and organize.
+  assert.equal(sync.split('run.apply(').length - 1, 5);
+  // The Renamer's second row for the same file is only renamed on the page.
+  assert.equal(sync.split('applyEvidenceRename(').length - 1, 1);
+  assert.match(sync, /reworkCandidates,\.\.\.run\.review\(\),/);
+  assert.equal(sync.split('await run.write(sourceSystem.id)').length - 1, 3, 'once per group of steps');
+  assert.match(sync, /\}finally\{await run\.write\(systemId\);/);
+  assert.match(sync, /No scan results or record changes were applied\.\$\{stopNote\}`/);
+  assert.equal(sync.split('The saved records were not replaced.${stopNote}`').length - 1, 2);
+  assert.match(sync, /stopNote=isPortableRoot\(h\)\?queuedMovesStopNote:''/);
+  assert.equal(queuedMovesStopNote, ' File moves already queued are cancelled or applied at the next Commit.');
+});
+
+test('only the launcher leaves the organize step for Commit, and the flattened SAARs it queues are counted', () => {
+  const sync = section('async function syncMapped(', 'async function sync('),
+    evidence = readSource(new URL('../app/evidence-storage.ts', import.meta.url), 'utf8');
+  assert.match(organizingEvidenceDetail(true), /a file on the system folder moves at Commit\. Corrected files/);
+  assert.equal(
+    organizingEvidenceDetail(false),
+    'Moving accepted evidence into document-type folders. Corrected files that pass every rule lose the REWORK marker.'
+  );
+  assert.match(sync, /organizingEvidenceDetail\(isPortableRoot\(h\)\),'files'/);
+  assert.match(sync, /saarFields\?\.fillable,run\.archived\)/);
+  assert.match(evidence, /\$\{atCommitSuffix\(\{queued\}\)\}`,queued\?original\.path:undefined\);/);
+});
+
+test('a Sync does not start while a Commit or a record change runs, nor a Commit while a Sync runs', () => {
+  assert.match(
+    page,
+    /if\(syncAbort\.current\)return;if\(syncInProgress\.current\|\|publicationBySystem\.current\.has\(systemId\)\)\{notify\(syncBusyMessage,'warning'\);return;?\}const controller=new AbortController\(\);/
+  );
+  assert.match(
+    section('async function commitSession(', 'async function logOff('),
+    /if\(syncInProgress\.current\)return;/
+  );
+});
+
+test('a kept incoming file whose name is free only after the Commit says who finishes the rename', () => {
+  const evidence = readSource(new URL('../app/evidence-storage.ts', import.meta.url), 'utf8');
+  assert.match(
+    evidence,
+    /if\(archivedAtCommit&&scanPathKey\(result\.collisionPath\)===scanPathKey\(candidate\.existing\.path\)\)return\{archived,archivedAtCommit,winnerPath:candidate\.incoming\.path,winnerFilename:candidate\.incoming\.filename,followUpError:keptAfterCommitMessage\(candidate\.stage\)\};/
+  );
+  assert.match(keptAfterCommitMessage('Filename Normalization'), /current name until then;.* or the Document Renamer /);
+  const folderOnly = keptAfterCommitMessage('Document-Type Organization');
+  assert.match(folderOnly, /stays in its current folder until then; the next Full Rescan after that Commit puts it/);
+  assert.doesNotMatch(folderOnly, /Document Renamer|name/);
+});
+
+test('the answer of a relabel is read although it gives one hash and not a list', () => {
+  const relabel = decodePathMutationResponse('path', 'Evidence reassignment');
+  assert.deepEqual(relabel({path: to, filename: 'a.pdf', sha256: one, queued: true}), {
+    path: to,
+    collision: undefined,
+    existing: undefined,
+    missing: undefined,
+    queued: true,
+    cancelled: undefined,
+    unrecorded: undefined,
+    sha256: undefined
+  });
 });

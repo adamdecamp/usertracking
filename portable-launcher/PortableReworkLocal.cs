@@ -5,13 +5,14 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 
-// Rework of a ZIP on the system folder in the local copy only (local-first PR 8f; ZIPs no record names since PR 9b).
-// Outside a Full Rescan run it changes nothing on the system folder: the PDF is extracted with the REWORK marker into
-// the organization folder of the local copy, from the verified local copy of the ZIP, or, when there is none or it no
-// longer matches, from one read of the ZIP on the system folder (never a write). The PDF is a local intake file, which
-// the next daily Sync lists like any other; Commit publishes it only once a record names it. The ZIP stays where it is
-// on the system folder and in the evidence map, or goes where its waiting move takes it, and no new move is queued: the
-// page drops the artifact from the records, as before. Which files come here is in PortableShareMovesRework.cs.
+// Rework of a ZIP on the system folder in the local copy only (local-first PR 8f; ZIPs no record names since PR 9b, in a
+// Full Rescan run too since PR 9e). It changes nothing on the system folder: the PDF is extracted with the REWORK
+// marker into the organization folder of the local copy, from the verified local copy of the ZIP, or, when there is
+// none or it no longer matches, from one read of the ZIP on the system folder (never a write). The PDF is a local
+// intake file, which the next daily Sync lists like any other; Commit publishes it only once a record names it. The ZIP
+// stays where it is on the system folder and in the evidence map, or goes where its waiting move takes it, and no new
+// move is queued: the page drops the artifact from the records, as before. Which files come here is in
+// PortableShareMovesRework.cs.
 internal sealed partial class PortableStorage
 {
     private const string ReworkManagedRefusal = "Only active correction evidence can be marked REWORK.";
@@ -62,7 +63,7 @@ internal sealed partial class PortableStorage
     // for), and the PDF is extracted from that copy, so the REWORK PDF is named as the system folder names the
     // Document, even when the local copy kept an older name. The copy is removed once the extraction finished; after a failure it
     // stays, so the extraction's storage transaction can still be completed, and the next Rework of a ZIP on the
-    // system folder (every one outside a Full Rescan run comes through here) removes it after recovering transactions.
+    // system folder removes it after recovering transactions.
     private string ExtractReworkCopy(
         string localRoot,
         string zip,
@@ -117,12 +118,12 @@ internal sealed partial class PortableStorage
     // queues again; an old copy), and those of the evidence map and the working records where the local copy has no
     // file. A PDF's REWORK name has no file anywhere until Commit, and a local file with such a name would hide the
     // other Document from every route (HasNewLocalFile). source: the file that is renamed, whose own name is
-    // free for it, or null. The answer takes full paths. It is null for the system folder, where a Full Rescan run
-    // still looks at the files only.
+    // free for it, or null. The answer takes full paths. On the system folder, where a file the ledger cannot
+    // hold is still reworked at once, only the ledger's names are asked for (LedgerNamesHeld).
     private Func<string, bool> LocalNamesHeld(string systemId, string root, string source)
     {
         if (!IsLocalWorkspaceRoot(systemId, root))
-            return null;
+            return LedgerNamesHeld(systemId, root);
         var records = ReadLocalEvidenceMap(systemId);
         HashSet<string> occupied = LocallyOccupiedPaths(systemId, records);
         string own = source == null ? null : LocalPublicEvidencePath(systemId, source);
@@ -275,7 +276,7 @@ internal sealed partial class PortableStorage
 
 internal sealed partial class TrackerContext
 {
-    // POST rework: fullRescan=1 says a Full Rescan run is open, which still reworks a system-folder file at once.
+    // POST rework: fullRescan=1 says a Full Rescan run asks (PortableShareMovesRun.cs).
     private string ReworkEvidenceRoute(string systemId, string target)
     {
         return storage.MoveEvidenceToRework(

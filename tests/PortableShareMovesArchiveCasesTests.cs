@@ -78,7 +78,7 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // Clean Up's superseded archive and a collision kept-incoming drop the archived file from the records and never
+    // Clean Up's superseded archive and a collision drop the archived file from the records and never
     // record the archive name. The page says so (dropFromRecords), and Commit applies the move.
     private static void RunShareMoveArchiveDroppedFromRecords(string parent)
     {

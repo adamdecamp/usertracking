@@ -3,15 +3,17 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
-// Relabel of a committed Document (local-first PR 8d). Outside a Full Rescan run, the relabel route (v9 relabel-user
-// and restore-saar, a daily-Sync matched user, a user-panel identity edit) queues a move in the ledger
-// (PortableShareMoves.cs) for a file that only the system folder holds, and changes nothing there; Commit applies it
-// (PortableShareMovesCommit.cs). A name that is taken only on the system folder is found at Commit and left for
-// review, with the records put back to the old path and filename. A relabel of a file whose archive, relabel,
-// organize, rename or rework waits chains the move. A Full Rescan run and files outside Organizations/ (older layouts
-// the ledger does not hold) still move at once until PR 9.
+// Relabel of a committed Document (local-first PR 8d). The relabel route (v9 relabel-user and restore-saar, a matched
+// user of a Sync, a user-panel identity edit) queues a move in the ledger (PortableShareMoves.cs) for a file that only
+// the system folder holds, and changes nothing there; Commit applies it (PortableShareMovesCommit.cs). A name that is
+// taken only on the system folder is found at Commit and left for review, with the records put back to the old path and
+// filename; in a Full Rescan run it is looked up at once and is a collision (PortableShareMovesRun.cs). A relabel of a
+// file whose archive, relabel, organize, rename or rework waits chains the move. Files outside Organizations/ (older
+// layouts the ledger does not hold) move at once.
 internal sealed partial class PortableStorage
 {
+    private const string ShareMoveUnrecordedField = "shareMoveUnrecorded";
+
     // Waiting moves a relabel chains onto (organize and rename since PR 8e, rework since PR 9b). Any other is refused.
     private static readonly string[] RelabelChainActions = { "archive", "relabel", "organize", "rename", "rework" };
 
@@ -22,7 +24,8 @@ internal sealed partial class PortableStorage
         string organization,
         string kind,
         string filename,
-        string requestSha256
+        string requestSha256,
+        bool fullRescanRun
     )
     {
         string source = (relative ?? "").Replace('\\', '/'),
@@ -37,7 +40,10 @@ internal sealed partial class PortableStorage
             // A pending local file that is gone: the route's own branch reports it as before.
             return null;
         }
-        if (!source.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
+        if (
+            !source.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase)
+            || MovesAtOnceInRun(fullRescanRun, source)
+        )
             return null;
         var records = ReadLocalEvidenceMap(systemId);
         Dictionary<string, object> entry = CommittedMapEntry(records, source);
@@ -68,7 +74,15 @@ internal sealed partial class PortableStorage
             entry = WaitingMoveAt(systemId, records, source);
             if (entry != null)
             {
-                string chained = RelabelWaitingShareMove(systemId, records, entry, organization, kind, filename);
+                string chained = RelabelWaitingShareMove(
+                    systemId,
+                    records,
+                    entry,
+                    organization,
+                    kind,
+                    filename,
+                    fullRescanRun
+                );
                 if (chained != null)
                     return chained;
                 throw new InvalidDataException(WaitingShareMoveRefusal);
@@ -90,7 +104,7 @@ internal sealed partial class PortableStorage
             try
             {
                 // Records with no hash, or with different ones: one counted read of the system folder, never a write.
-                expected = QueuedSourceSha256(systemId, source, null, false, named, out stamp);
+                expected = QueuedSourceSha256(systemId, source, null, false, named, out stamp, fullRescanRun);
             }
             catch (FileNotFoundException)
             {
@@ -106,9 +120,10 @@ internal sealed partial class PortableStorage
             filename,
             expected,
             named,
+            fullRescanRun,
             stamp
         );
-        if (legacy && result.ContainsKey("queued"))
+        if (legacy && !(stamp != null && stamp.Staged) && result.ContainsKey("queued"))
         {
             KeepLegacyHashLine(workspace, source, "relabel");
             result["legacyHash"] = true;
@@ -125,12 +140,13 @@ internal sealed partial class PortableStorage
         string relative,
         string organization,
         string kind,
-        string filename
+        string filename,
+        bool fullRescanRun
     )
     {
         var records = ReadLocalEvidenceMap(systemId);
         Dictionary<string, object> entry = FindShareMoveEntry(systemId, records, relative);
-        return RelabelWaitingShareMove(systemId, records, entry, organization, kind, filename);
+        return RelabelWaitingShareMove(systemId, records, entry, organization, kind, filename, fullRescanRun);
     }
 
     private string RelabelWaitingShareMove(
@@ -139,7 +155,8 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> entry,
         string organization,
         string kind,
-        string filename
+        string filename,
+        bool fullRescanRun
     )
     {
         if (
@@ -157,14 +174,16 @@ internal sealed partial class PortableStorage
                 kind,
                 filename,
                 MapField(entry, "shareMoveSha256"),
-                true
+                true,
+                fullRescanRun
             )
         );
     }
 
     // The relabel name of key, worked out locally (nothing is created on the system folder; Commit's copy makes the
     // folders), then: already there, a move back to where the file still is (cancelled), a name the local copy, the
-    // records or the ledger hold (collision, as the route reports it), or a queued move. shareSource: P of a waiting move.
+    // records or the ledger hold, or in a Full Rescan run the system folder has (collision, as the route reports it),
+    // or a queued move. shareSource: P of a waiting move.
     private Dictionary<string, object> RelabelInLedger(
         string systemId,
         Dictionary<string, Dictionary<string, object>> records,
@@ -175,6 +194,7 @@ internal sealed partial class PortableStorage
         string filename,
         string expected,
         bool named,
+        bool fullRescanRun,
         ShareMoveStamp stamp = null
     )
     {
@@ -205,14 +225,22 @@ internal sealed partial class PortableStorage
         string destination = publicDirectory + "/" + safeName;
         var result = new Dictionary<string, object> { { "sha256", expected } };
         if (SamePath(destination, key))
+        {
             result["alreadyCompleted"] = true;
+            // Asked again while the relabel still waits (an Apply that stopped and is sent again): the answer says so.
+            if (shareSource != null && MapField(records[key], "shareMoveAction") == "relabel")
+                result["queued"] = true;
+        }
         else if (shareSource != null && SamePath(destination, shareSource))
         {
             // Back to where the file still is on the system folder: the move is cancelled, not a clash with itself.
             key = QueueShareMove(systemId, key, destination, "relabel", null, expected, named);
             result["cancelled"] = true;
         }
-        else if (IsOccupiedLocally(systemId, destination, LocallyOccupiedPaths(systemId, records)))
+        else if (
+            IsOccupiedLocally(systemId, destination, LocallyOccupiedPaths(systemId, records))
+            || (fullRescanRun && IsNameTakenInRun(systemId, destination))
+        )
         {
             result["collision"] = true;
             result["existing"] = destination;
@@ -221,12 +249,53 @@ internal sealed partial class PortableStorage
         {
             RequireNewDocumentPathFits(systemId, destination, CommitMoveNameLength);
             LocalIntakeDirectory(systemId, ValidOrganizationName(organization));
-            key = QueueHashedShareMove(systemId, key, destination, "relabel", null, expected, named, stamp);
+            key = QueueHashedShareMove(
+                systemId,
+                key,
+                destination,
+                "relabel",
+                null,
+                expected,
+                named,
+                stamp,
+                null,
+                RunHold(systemId, fullRescanRun && shareSource == null, named)
+            );
             result["queued"] = true;
         }
         result["path"] = key;
         result["filename"] = Path.GetFileName(key);
         return result;
+    }
+
+    // A matched document that Apply gives the name of its user and leaves out of the records on purpose, as the user
+    // has one as new or newer. relative: the name its relabel waits under. Commit then applies that relabel with
+    // neither name in the records (AppliesWithoutRecord); the move keeps this through a review and Try Again, and
+    // loses it when it is chained to another name (QueueHashedShareMove).
+    private string LeaveRelabelUnrecorded(string systemId, string relative, string filename)
+    {
+        var records = ReadLocalEvidenceMap(systemId);
+        Dictionary<string, object> entry = FindShareMoveEntry(systemId, records, relative);
+        string key = entry == null ? null : MapField(entry, "destination");
+        if (
+            entry == null
+            || MapField(entry, "shareMoveAction") != "relabel"
+            || !SamePath(Path.GetFileName(key), filename)
+        )
+            throw new InvalidDataException("No relabel of this file to that name waits for Commit.");
+        if (!MapFlag(entry, ShareMoveUnrecordedField))
+        {
+            entry[ShareMoveUnrecordedField] = true;
+            WriteLocalEvidenceMap(systemId, records);
+        }
+        return json.Serialize(
+            new Dictionary<string, object>
+            {
+                { "path", key },
+                { "filename", Path.GetFileName(key) },
+                { "queued", true },
+            }
+        );
     }
 
     private string RelabelMissing(string relative)

@@ -173,7 +173,7 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> committed,
             entry;
         TryReadLocalWorkspaceBaseDatabase(root, out committed, out committedHash);
-        HashSet<string> identity = ShareMoveIdentity(reviewed, committed, (string)response["from"]);
+        HashSet<string> identity = IdentityOfReviewed(systemId, reviewed, committed, (string)response["from"], review);
         response["sha256"] = identity.ToArray();
         var records = ReadLocalEvidenceMap(systemId);
         string source = (string)response["from"];
@@ -224,7 +224,8 @@ internal sealed partial class PortableStorage
             key = MapField(entry, "destination"),
             bucket = MapField(entry, "shareMoveBucket"),
             reserved = MapField(entry, "shareMoveReservedFrom");
-        bool recordsNamedSource = MapFlag(entry, "shareMoveRecordsNamedSource");
+        bool recordsNamedSource = MapFlag(entry, "shareMoveRecordsNamedSource"),
+            unrecorded = MapFlag(entry, ShareMoveUnrecordedField);
         records.Remove(key);
         foreach (string field in ShareMoveFields)
             entry.Remove(field);
@@ -245,18 +246,14 @@ internal sealed partial class PortableStorage
             };
             if (bucket != null)
                 review["bucket"] = bucket;
+            // A relabel that Apply left out of the records on purpose (LeaveRelabelUnrecorded).
+            if (unrecorded)
+                review["unrecorded"] = true;
             if (reserved != null && action == "archive" && !SamePath(reserved, key))
                 review["reservedFrom"] = reserved;
             entry["shareMoveReview"] = review;
         }
         records[source] = entry;
-    }
-
-    // The size and time of the local and system-folder copies; without them a read checks the files themselves.
-    private static void ForgetReceiptStamps(Dictionary<string, object> entry)
-    {
-        entry.Remove("sharedLength");
-        entry.Remove("sharedLastWriteUtcTicks");
     }
 
     // 3b. After a rebase: a move whose source the base records named but the newer records in the system folder do

@@ -4,8 +4,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 
-// Rework of a file on the system folder (local-first PR 9b). Outside a Full Rescan run nothing on the system folder
-// changes when a file is marked REWORK:
+// Rework of a file on the system folder (local-first PR 9b; in a Full Rescan run too since PR 9e). Nothing on the system
+// folder changes when a file is marked REWORK:
 // - a PDF gets a move in the ledger (PortableShareMoves.cs), action "rework", to the REWORK name in its organization's
 //   folder, which Commit applies. The page drops the file from the records, so the move is queued as one of a file
 //   that no record names (shareMoveRecordsNamedSource false), and Commit applies it when the records name neither path;
@@ -24,8 +24,8 @@ using System.Linq;
 // a file of its own is refused, and so is a PDF over the evidence limit, which Commit could not copy. Files outside
 // Organizations/ (older layouts), and ones in a folder there whose name is not an organization's, are reworked at once
 // as before; a PDF in such a folder that a record names is refused, because the records that Read-Only reads would give
-// a path with no file until the next Commit. Inside a Full Rescan run every Rework is done at once until the run's own
-// moves are queued (PR 9e).
+// a path with no file until the next Commit. Only a Full Rescan run reworks that one, at once
+// (PortableShareMovesRun.cs).
 internal sealed partial class PortableStorage
 {
     private const string ReworkMissing = "The selected correction evidence no longer exists.";
@@ -34,10 +34,10 @@ internal sealed partial class PortableStorage
         + " a Full Rescan.";
     private const int ReworkNumberLimit = 1000;
     private const string ReworkTooLargeRefusal =
-        "The file exceeds the 100 MB evidence limit, so a Commit cannot move it. Mark it REWORK in a Full Rescan.";
+        "The file exceeds the 100 MB evidence limit, so a Commit cannot move it.";
 
     // Null when the local copy holds the file or the route's own branch reworks it (see the header).
-    private string ReworkOutsideFullRescan(string systemId, string relative)
+    private string ReworkAtCommit(string systemId, string relative, bool fullRescanRun)
     {
         string source = (relative ?? "").Replace('\\', '/'),
             root;
@@ -78,10 +78,14 @@ internal sealed partial class PortableStorage
         {
             if (entry == null && !RecordsMayName(systemId, source))
                 return null;
+            if (!zip && fullRescanRun)
+                return null;
             if (!zip)
                 throw new InvalidDataException(ReservedFolderReworkRefusal);
         }
-        return zip ? ReworkZipLocally(systemId, records, entry, source) : QueueRework(systemId, records, entry, source);
+        return zip
+            ? ReworkZipLocally(systemId, records, entry, source)
+            : QueueRework(systemId, records, entry, source, fullRescanRun);
     }
 
     // True when the working or the last committed records name the file, or cannot be read.
@@ -97,12 +101,13 @@ internal sealed partial class PortableStorage
     // The move of a PDF that only the system folder holds. Rework is for a file that needs correcting, which may not
     // hold the bytes the records give, so the file is read once here whatever they say, and moved as it is now. One
     // that is not a valid PDF is accepted, as before. One over the evidence limit is refused, because Commit reads and
-    // copies no such file; a Full Rescan run, which renames it in place, still marks it.
+    // copies no such file.
     private string QueueRework(
         string systemId,
         Dictionary<string, Dictionary<string, object>> records,
         Dictionary<string, object> entry,
-        string source
+        string source,
+        bool fullRescanRun
     )
     {
         string marked = ReworkPath(source, 0),
@@ -120,7 +125,7 @@ internal sealed partial class PortableStorage
         try
         {
             // The first name is measured before the read, so a refused one costs none.
-            sha256 = HashShareMoveSource(systemId, source, marked, false, out stamp);
+            sha256 = HashShareMoveSource(systemId, source, marked, false, out stamp, fullRescanRun);
         }
         catch (FileNotFoundException)
         {
@@ -137,7 +142,7 @@ internal sealed partial class PortableStorage
         bool named,
             recorded = SamePath(ArchiveExpectedSha256(workspace, entry, source, null, out named), sha256);
         destination = QueueHashedShareMove(systemId, source, destination, "rework", null, sha256, false, stamp);
-        if (!recorded)
+        if (!recorded && !(stamp != null && stamp.Staged))
             KeepLegacyHashLine(workspace, source, "rework");
         return ReworkAnswer(destination, "queued");
     }
@@ -242,8 +247,8 @@ internal sealed partial class PortableStorage
             SetAliases(records[destination.Replace('\\', '/')], new[] { previous });
     }
 
-    // The REWORK name of a file in its organization's folder, with _1, _2 and so on for index 1 and up, as Rework in a
-    // Full Rescan run names it.
+    // The REWORK name of a file in its organization's folder, with _1, _2 and so on for index 1 and up, as the route's
+    // own branch names it.
     private static string ReworkPath(string source, int index)
     {
         string[] parts = source.Split('/');

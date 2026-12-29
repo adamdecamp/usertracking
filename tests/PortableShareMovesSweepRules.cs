@@ -539,13 +539,22 @@ internal static partial class PortableStorageTests
                 : files.Any(file => file.Value.Value == document.Pdf && SweepAtTarget(document, file.Key));
             int review = count("COMMIT FILE MOVE REVIEW: " + document.Source + " "),
                 left = count("COMMIT FILE MOVE RETIRE: " + document.Source + " ");
-            if (atTarget)
+            // The archive of a file dropped from the records, in a request from before another operator's Commit, is
+            // left for review (ReviewShareMovesAfterRebase), also when the file is in the Archive already.
+            bool overtaken =
+                IsSweepDrop(run.Case.Kind)
+                && run.Case.Other != null
+                && lines.Any(line =>
+                    line.StartsWith("COMMIT FILE MOVE REVIEW: " + document.Source + " ", StringComparison.Ordinal)
+                    && line.Contains(" not moved: changed by another Commit")
+                );
+            if (atTarget && !overtaken)
                 moved++;
-            if (atTarget && document.Damaged)
+            if (atTarget && document.Damaged && !overtaken)
                 healed++;
             if (review > 1 + run.Retries + (run.OtherReviewed ? 1 : 0) || (!atTarget && review == 0))
                 throw run.Broken("I5", review + " review lines for " + document.Name + state);
-            if (atTarget && review > 0 && run.Retries == 0 && !run.OtherMoved)
+            if (atTarget && review > 0 && run.Retries == 0 && !run.OtherMoved && !overtaken)
                 throw run.Broken("I5", "a review line for " + document.Name + ", which was moved" + state);
             // Only a file that a record names is kept by the records. A line that fills its 460 characters, before
             // its identifier, is cut and may not say so.
@@ -559,7 +568,10 @@ internal static partial class PortableStorageTests
                 throw run.Broken("I5", "a review line that is wrong about the records of " + document.Name + state);
             // A file that somebody put at the old name since is not an old copy: no line says it was left in place.
             bool other = run.Foreign.ContainsKey(document.Source);
-            if (left > (other ? 0 : 1) || (atTarget && left == 0 && !other && files.ContainsKey(document.Source)))
+            if (
+                left > (other ? 0 : 1)
+                || (atTarget && left == 0 && !other && !overtaken && files.ContainsKey(document.Source))
+            )
                 throw run.Broken("I5", left + " old copy lines for " + document.Name + state);
         }
         if (done == 0 && restored != healed)

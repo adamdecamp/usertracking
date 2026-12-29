@@ -573,7 +573,7 @@ export type PathMutationResponse = {
   /** Normalize, with queued: no record was known to name the file, so Commit renames it without one. */
   unrecorded?: boolean | undefined;
   /**
-   * Normalize, with queued: the file's hashes (its own, and that of the PDF in its ZIP when the launcher has
+   * Organize and normalize, with queued: the file's hashes (its own, and that of the PDF in its ZIP when the launcher has
    * it). A relabel (field `path`) gives its one hash as text, which nothing reads.
    */
   sha256?: string[] | undefined;

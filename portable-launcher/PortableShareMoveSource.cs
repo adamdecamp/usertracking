@@ -11,9 +11,9 @@ using System.Linq;
 // whole file again, as it trusts a publication receipt; the copy it makes is still verified by hash. They are stored
 // only beside a hash of the file itself, never beside a recorded one, which can be that of the PDF inside a ZIP. Also
 // the lookup of the new name of a file no record names on the system folder (IsTakenOnSystemFolder), and of the new
-// name of its waiting move before that move is changed (RefuseChangeOfMoveInPlace), and the refusal of a move while the
-// local ZIP that Commit stored the file from still waits (RefuseMoveOfWaitingLocalZip). The path length of a queued move
-// is checked in PortablePathLength.cs.
+// name of its waiting move before that move is changed (IsTakenForWaitingMove, RefuseChangeOfMoveInPlace), and the
+// refusal of a move while the local ZIP that Commit stored the file from still waits (RefuseMoveOfWaitingLocalZip). The
+// path length of a queued move is checked in PortablePathLength.cs.
 internal sealed partial class PortableStorage
 {
     private const string ShareMoveLengthField = "shareMoveSourceLength";
@@ -24,16 +24,21 @@ internal sealed partial class PortableStorage
         public string Sha256;
         public long Length;
         public long Ticks;
+
+        // The bytes were read from the copy the scan staged, not from the system folder (StagedCopy).
+        public bool Staged;
     }
 
     // Reads source on the system folder once, never writes. validate: refuses a file that is not valid evidence. stamp is
-    // null when the file changed while it was read. The new path is measured first, so a refused one costs no read.
+    // null when the file changed while it was read. The new path is measured first, so a refused one costs no read. In a
+    // Full Rescan run the copy that the scan staged is read instead, when it is of the file as it is now.
     private string HashShareMoveSource(
         string systemId,
         string source,
         string destination,
         bool validate,
-        out ShareMoveStamp stamp
+        out ShareMoveStamp stamp,
+        bool fullRescanRun = false
     )
     {
         if (destination != null)
@@ -41,6 +46,14 @@ internal sealed partial class PortableStorage
         string path = SafeRelativePath(Root(systemId), source),
             sha256;
         ShareMoveStamp before = StampOf(path);
+        byte[] staged = fullRescanRun && before != null ? StagedCopy(systemId, source, path, before, validate) : null;
+        if (staged != null)
+        {
+            before.Staged = true;
+            before.Sha256 = Sha256Bytes(staged);
+            stamp = before;
+            return before.Sha256;
+        }
         if (validate)
         {
             byte[] bytes = ReadAllBytesWithRetry(path, EvidenceLimit);
@@ -66,17 +79,18 @@ internal sealed partial class PortableStorage
     // of them must be the file's: a ZIP of which a record gives the hash of the PDF inside (the ZIP is opened again for
     // that) is queued with that hash, so the record follows the move. A file that has none of their hashes was changed:
     // its move is queued with a recorded hash, so Commit reads the file and leaves it for review. No size and time are
-    // kept beside a recorded hash.
+    // kept beside a recorded hash (SetShareMoveStamp).
     private string QueuedSourceSha256(
         string systemId,
         string source,
         string destination,
         bool validate,
         bool named,
-        out ShareMoveStamp stamp
+        out ShareMoveStamp stamp,
+        bool fullRescanRun = false
     )
     {
-        string read = HashShareMoveSource(systemId, source, destination, validate, out stamp);
+        string read = HashShareMoveSource(systemId, source, destination, validate, out stamp, fullRescanRun);
         if (!named)
             return read;
         string[] recorded = ArtifactsAt(ReadLocalWorkspaceDatabase(LocalWorkspaceRoot(systemId)), source)
@@ -86,7 +100,6 @@ internal sealed partial class PortableStorage
             .ToArray();
         if (recorded.Length == 0 || recorded.Contains(read, StringComparer.OrdinalIgnoreCase))
             return read;
-        stamp = null;
         string path = SafeRelativePath(Root(systemId), source);
         return recorded.FirstOrDefault(sha256 => MatchesExpected(path, read, sha256)) ?? recorded[0];
     }
@@ -140,6 +153,34 @@ internal sealed partial class PortableStorage
     {
         NewNameFile found = FileAtNewName(systemId, relative, sha256, length);
         return found == NewNameFile.Other || found == NewNameFile.Unread;
+    }
+
+    // The new name of a move chained onto a waiting one: taken by local knowledge, or, for a move that Commit applies
+    // with no record, on the system folder. A name the move had before is not taken by its own records
+    // (IsOwnEarlierName); it is then looked up on the system folder for every move, as each new name is in a Full Rescan
+    // run.
+    private bool IsTakenForWaitingMove(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> entry,
+        string canonical,
+        bool fullRescanRun = false
+    )
+    {
+        long length;
+        bool occupied = IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records)),
+            own = occupied && IsOwnEarlierName(systemId, records, entry, canonical);
+        return (occupied && !own)
+            || (fullRescanRun && IsNameTakenInRun(systemId, canonical))
+            || (
+                (own || AppliesWithoutRecord(entry))
+                && IsTakenOnSystemFolder(
+                    systemId,
+                    canonical,
+                    MapField(entry, "shareMoveSha256"),
+                    TryReceiptNumber(entry, ShareMoveLengthField, out length) ? length : -1
+                )
+            );
     }
 
     // What the system folder has at a name of a file no record names, whose bytes are sha256: no file (or the name is

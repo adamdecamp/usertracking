@@ -111,7 +111,7 @@ internal sealed partial class PortableStorage
             expected
         );
         // For a relabel queued for Commit, Documents the local evidence map knows come before the published catalog,
-        // which is read from the system folder. A Full Rescan run relabels at once and reads the catalog as before.
+        // which is read from the system folder. A relabel that the route does at once reads the catalog as before.
         if (candidates.Count == 0 && queued)
             candidates = RelabelMapCandidates(systemId, organization, requestedName, expected);
         if (candidates.Count == 0)

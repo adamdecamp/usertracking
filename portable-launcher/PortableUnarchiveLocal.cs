@@ -5,8 +5,8 @@ using System.IO;
 using System.Linq;
 using System.Text;
 
-// Unarchive from the local copy (local-first PR 8g). Outside a Full Rescan run, Unarchive of a ZIP that only the system
-// folder holds changes nothing on the system folder: the PDF is extracted from the verified local copy of the ZIP, or,
+// Unarchive from the local copy (local-first PR 8g). Unarchive of a ZIP that only the system folder holds
+// changes nothing on the system folder: the PDF is extracted from the verified local copy of the ZIP, or,
 // when that copy is missing or no longer matches, from one read of the ZIP on the system folder (never a write), into
 // the local copy's System/Commit Files/Unarchive/<a folder named from the ZIP's path>/, with a protected sidecar that
 // keeps the ZIP's path and both SHA-256 values. Read-Only never sees it. Commit (PortableUnarchiveCommit.cs), after it
@@ -16,8 +16,7 @@ using System.Text;
 // Center, so no loose PDF lands in an active folder. A copy that is already there with the same SHA-256 is not made
 // again, a different file under the name gives _1, _2 and so on, and a Commit that stopped is finished by the next one.
 // A ZIP whose final place is outside an Archive folder is refused here, since Commit would never publish its PDF. A ZIP
-// the local copy holds as a waiting local file, and every request made inside a Full Rescan run, are still
-// unarchived as before.
+// the local copy holds as a waiting local file is unarchived beside itself, in the local copy.
 internal sealed partial class PortableStorage
 {
     private const string UnarchiveSidecarSuffix = ".unarchive";
@@ -187,7 +186,7 @@ internal sealed partial class PortableStorage
         // A PDF beside a ZIP outside the archive tree would be new intake, so Commit never copies one there.
         if (!IsArchiveEvidencePath(zip))
             throw new InvalidDataException(
-                "This ZIP is not in an Archive folder. Outside a Full Rescan only a ZIP in an Archive folder is unarchived, so that Commit can copy its PDF beside it."
+                "This ZIP is not in an Archive folder. Only a ZIP in an Archive folder is unarchived, so that Commit can copy its PDF beside it."
             );
         string workspace = LocalEvidenceRoot(systemId),
             directory = LocalUnarchiveDirectory(workspace, false),

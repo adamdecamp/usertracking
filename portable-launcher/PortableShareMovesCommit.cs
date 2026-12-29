@@ -31,6 +31,9 @@ internal sealed partial class PortableStorage
         // Q holds the local copy's bytes (uploaded by this run or by a stopped one), whose PDF has this hash.
         public bool Uploaded;
         public string UploadedPdf;
+
+        // A record at Q gives a hash that is not the Document's: Sync recorded a changed file (IsMoveOfRecords).
+        public bool Updated;
         public bool LeftChangedSource;
         public bool RetireFailed;
 
@@ -71,6 +74,7 @@ internal sealed partial class PortableStorage
         public HashSet<string> DoneEarlier = new HashSet<string>();
 
         public string SystemId;
+        public string LocalRoot;
         public bool Active;
         public bool MapChanged;
         public int Retired;
@@ -130,7 +134,7 @@ internal sealed partial class PortableStorage
     // The verified local copy L when it matches the expected hash (directly, or as the same PDF as the receipt).
     private string MatchingLocalCopy(string workspaceRoot, ShareMoveItem item, PublicationHashCache hashCache)
     {
-        if (IsMoveOnlyEntry(item.Entry))
+        if (IsMoveOnlyEntry(item.Entry) || item.Updated)
             return null;
         string local = RecordedPathUnder(workspaceRoot, MapField(item.Entry, "localPath"));
         if (!File.Exists(local))
@@ -183,6 +187,7 @@ internal sealed partial class PortableStorage
         var plan = new ShareMovePlan
         {
             SystemId = systemId,
+            LocalRoot = workspaceRoot,
             Names = ReadShareMoveNames(workspaceRoot),
             Published = baseCurrent ? null : PublishedRecords(systemId),
         };
@@ -300,13 +305,16 @@ internal sealed partial class PortableStorage
             Dictionary<string, object> copy = earlier.FirstOrDefault(move =>
                 SamePath(MapField(move, "destination"), item.Destination) && SamePath(MapField(move, "sha256"), hash)
             );
-            if (copy != null || MatchesExpected(destination, hash, item.Expected))
+            bool expected = MatchesExpected(destination, hash, item.Expected);
+            if (copy != null || expected || IsCopyOfChangedFile(sharedRoot, item, database, destination, hash))
             {
                 item.Mode = "copied";
                 item.Sha256 = hash;
                 item.Uploaded = copy != null && MapField(copy, "mode") == "upload-local";
                 if (item.Uploaded)
                     item.UploadedPdf = EvidencePdfSha256(destination);
+                else if (!expected)
+                    FollowsChangedFile(plan, item, database, destination, hash);
                 return;
             }
             if (IsDoneWithAnotherFile(plan, item, sharedRoot, workspaceRoot, database, hashCache, earlier, true))
@@ -344,7 +352,12 @@ internal sealed partial class PortableStorage
                 receipt ? published.ToLowerInvariant()
                 : queued ? item.Expected.ToLowerInvariant()
                 : ShareHash(source);
-            if (receipt || queued || MatchesExpected(source, hash, item.Expected))
+            if (
+                receipt
+                || queued
+                || MatchesExpected(source, hash, item.Expected)
+                || FollowsChangedFile(plan, item, database, source, hash)
+            )
             {
                 item.Mode = "server-copy";
                 item.Sha256 = hash;

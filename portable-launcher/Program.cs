@@ -1285,7 +1285,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                             QueryValue(target, "kind"),
                             QueryValue(target, "filename"),
                             OptionalQueryValue(target, "sha256"),
-                            String.Equals(OptionalQueryValue(target, "fullRescan"), "1", StringComparison.Ordinal)
+                            String.Equals(OptionalQueryValue(target, "fullRescan"), "1", StringComparison.Ordinal),
+                            String.Equals(OptionalQueryValue(target, "unrecorded"), "1", StringComparison.Ordinal)
                         );
                     else if (action == "organizations" && parts[0] == "GET")
                         response = storage.ListOrganizations(systemId);

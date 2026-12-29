@@ -234,7 +234,7 @@ internal static partial class PortableStorageTests
 
     // A recorded file with no local copy here is a collision's Exact Duplicate, and the incoming file is kept: the old
     // file is archived and dropped from the records. The Commit stops with the old file removed, and the system is
-    // opened. In a Full Rescan run the incoming file, another ZIP around the same PDF, takes the old name at once and
+    // opened. The incoming file, another ZIP around the same PDF, then takes the old name on the system folder and
     // is recorded there with no hash. It is not the old copy, whose bytes are those of the archived file: the record
     // stays with it and the file is not removed. pdf: the dropped record gave the hash of the PDF in the ZIP.
     private static void RunShareMoveSettleOtherContainer(string parent, bool pdf)
@@ -272,7 +272,7 @@ internal static partial class PortableStorageTests
                     + Json.Serialize(map)
             );
             File.WriteAllBytes(SharePath(fixture, incoming), again);
-            fixture.Storage.NormalizeEvidenceFilename(fixture.SystemId, incoming, OrganizeName("Kept"), true);
+            MoveOnShare(fixture, incoming, old);
             AddRecord(fixture, old, null);
             for (int commit = 1; commit <= 2; commit++)
             {

@@ -229,8 +229,8 @@ export default function Guide() {
           <li>
             Place new files in the organization root. A file that needs correction stays there too, with{' '}
             <code>REWORK_</code> added to the start of its filename, for example{' '}
-            <code>REWORK_Doe_Jane_(ORG)_SAAR_01JAN2026.pdf</code>. Outside a Full Rescan, a PDF on the system folder
-            that is marked REWORK gets that name at the next Commit.
+            <code>REWORK_Doe_Jane_(ORG)_SAAR_01JAN2026.pdf</code>. A PDF on the system folder that is marked REWORK gets
+            that name at the next Commit.
           </li>
           <li>
             Fix the file and its name in place. You may keep the <code>REWORK_</code> prefix: every Sync rechecks REWORK
@@ -827,7 +827,8 @@ export default function Guide() {
             <b>Sync Scope — Entire Information System:</b> Processes every organization in the selected system.
           </li>
           <li>
-            <b>Full Rescan:</b> Checks every active file again, including network folders.
+            <b>Full Rescan:</b> Checks every active file again, including network folders. Files it renames or puts into
+            document-type folders move on the system folder at the next Commit.
           </li>
           <li>Document-type subfolders cannot be selected as independent Sync scopes.</li>
         </ul>

@@ -216,7 +216,10 @@ test('changed evidence is staged locally once and validated with adaptive bounde
   assert.match(storage, /ReadRelativeFile[\s\S]*?StagedEvidencePath[\s\S]*?File\.ReadAllBytes\(staged\)/);
   assert.match(storage, /PruneEvidenceValidationCache\(root, true\)/);
   assert.match(launcher, /action == "sync-cache-clear"[\s\S]*?ClearEvidenceValidationCache/);
-  assert.match(page, /finally\{if\(isPortableRoot\(h\)\)await portableRequest\(h,'sync-cache-clear'/);
+  assert.match(
+    page,
+    /finally\{await run\.write\(systemId\);if\(isPortableRoot\(h\)\)await portableRequest\(h,'sync-cache-clear'/
+  );
 });
 
 test('unchanged database state avoids redundant shared writes and daily CSV rewrites', () => {

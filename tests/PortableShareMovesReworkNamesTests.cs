@@ -312,8 +312,7 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A PDF over the evidence limit, which Commit cannot read or copy: refused in words, with nothing read or queued,
-    // and renamed at once inside a Full Rescan run.
+    // A PDF over the evidence limit, which Commit cannot read or copy: refused in words, with nothing read or queued.
     private static void RunShareMoveReworkTooLarge(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "smr-large");
@@ -330,16 +329,11 @@ internal static partial class PortableStorageTests
             );
             Assert(
                 refused
-                    == "InvalidDataException: The file exceeds the 100 MB evidence limit, so a Commit cannot move it. Mark it REWORK in a Full Rescan."
+                    == "InvalidDataException: The file exceeds the 100 MB evidence limit, so a Commit cannot move it."
                     && FullReads(fixture, touches, source) == 0
                     && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
                     && File.Exists(SharePath(fixture, source)),
                 "A PDF over the limit is refused: " + refused
-            );
-            Assert(
-                Equals(ReworkBatch(fixture, source, true)["sourceRemoved"], true)
-                    && File.Exists(SharePath(fixture, ReworkMarked("Large"))),
-                "A Full Rescan run marks it at once."
             );
         }
     }
@@ -681,9 +675,10 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A recorded PDF is organized and then reworked, so no record names it, and its move is left for review. A Full
-    // Rescan run then gives the name in between to another file, whose record gives no hash and is not committed yet.
-    // After Try Again that name reads the other file, and the next Commit leaves its record there.
+    // A recorded PDF is organized and then reworked, so no record names it, and its move is left for review. The
+    // Full Rescan of an older release (MoveOnShare) then gives the name in between to another file, whose record gives
+    // no hash and is not committed yet. After Try Again that name reads the other file, and the next Commit leaves its
+    // record there.
     private static void RunShareMoveMiddleNameAfterFullRescan(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "smr-has-run");
@@ -708,10 +703,8 @@ internal static partial class PortableStorageTests
             AddSharedPdf(fixture, "somebody else's", last);
             Publish(fixture);
             Assert(ReviewOf(fixture, source) != null, "The rework is left for review: " + LoggedMoves(fixture));
-            Dictionary<string, object> run = Decode(
-                fixture.Storage.OrganizeEvidence(fixture.SystemId, otherSource, "DTA Training", true)
-            );
-            PointArtifact(other, (string)run["organized"]);
+            MoveOnShare(fixture, otherSource, middle);
+            PointArtifact(other, middle);
             SaveRecords(fixture);
             File.Delete(SharePath(fixture, last));
             PostReview(fixture, "retry", source, source);
@@ -724,7 +717,7 @@ internal static partial class PortableStorageTests
                     && File.ReadAllBytes(SharePath(fixture, middle)).SequenceEqual(otherBytes)
                     && File.ReadAllBytes(SharePath(fixture, last)).SequenceEqual(own)
                     && !File.Exists(SharePath(fixture, source)),
-                "The record of a file that a Full Rescan run moved to a name in between stays with it: "
+                "The record of a file that was moved at once to a name in between stays with it: "
                     + String.Join(", ", ReadOnlyPaths(fixture))
                     + " | "
                     + LoggedMoves(fixture)
@@ -732,11 +725,11 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // Recorded PDFs are organized and renamed, and are left for review because they are locked. A Full Rescan run then
-    // gives each name in between to another file, whose record gives no hash. The first file's record leaves its old
-    // name before the next Commit, while the review waits (Waits) or after Keep Where It Is: archived, reworked, renamed
-    // or reworked in the run, or dropped, once a record with no hash (Bare). The record of each other file stays with
-    // its file.
+    // Recorded PDFs are organized and renamed, and are left for review because they are locked. The Full Rescan of
+    // an older release (MoveOnShare) then gives each name in between to another file, whose record gives no hash. The
+    // first file's record leaves its old name before the next Commit, while the review waits (Waits) or after Keep
+    // Where It Is: archived, reworked, renamed or reworked in the run, or dropped, once a record with no hash (Bare).
+    // The record of each other file stays with its file.
     private static void RunShareMoveMiddleNameLeft(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "smr-left");
@@ -785,13 +778,8 @@ internal static partial class PortableStorageTests
                 PointArtifact(first[index], source);
                 if (tags[index] != "Waits")
                     FollowReviewAnswer(fixture, PostReview(fixture, "dismiss", source, source));
-                PointArtifact(
-                    second[index],
-                    (string)
-                        Decode(fixture.Storage.OrganizeEvidence(fixture.SystemId, others[index], "DTA Training", true))[
-                            "organized"
-                        ]
-                );
+                MoveOnShare(fixture, others[index], middles[index]);
+                PointArtifact(second[index], middles[index]);
             }
             SaveRecords(fixture);
             for (int index = 0; index < tags.Length; index++)

@@ -84,8 +84,8 @@ internal static partial class PortableStorageTests
     // REWORK PDF is a local intake file the next daily Sync lists, the ZIP and its evidence map entry stay, and no move
     // is queued. An archive of another Document waiting in the same Commit is applied as before; the records drop the
     // reworked artifact, and Commit publishes neither the PDF nor anything else for it. A ZIP no record names is
-    // extracted into the local copy as well; a Full Rescan run still extracts onto the system folder at once (until PR
-    // 9e). An archived Document is refused.
+    // extracted into the local copy as well, and a Full Rescan run does the same (PR 9e). An archived Document is
+    // refused.
     private static void RunReworkLocalCommitted(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "rework-local");
@@ -159,8 +159,7 @@ internal static partial class PortableStorageTests
                 "Rework refuses an archived Document: " + archived
             );
             // A ZIP no record names (a loose file on the system folder) is extracted into the local copy, from one read
-            // of it, and the next daily Sync lists the PDF. A Full Rescan run still extracts onto the system folder at
-            // once until its own moves are queued (PR 9e).
+            // of it, and the next daily Sync lists the PDF. A Full Rescan run does the same.
             string stray = ReworkCyber + "Sample Stray GOV Cyber Cert.pdf.zip",
                 strayName = "REWORK_Sample Stray GOV Cyber Cert.pdf";
             AddSharedFile(fixture, stray, "rework stray");
@@ -189,8 +188,9 @@ internal static partial class PortableStorageTests
             Dictionary<string, object> fullRescan = ReworkBatch(fixture, source, true);
             Assert(
                 (string)fullRescan["reworked"] == relative
-                    && File.ReadAllBytes(SharePath(fixture, relative)).SequenceEqual(TaggedPdf("rework local Invalid")),
-                "A Full Rescan run extracts onto the system folder: " + Json.Serialize(fullRescan)
+                    && Equals(fullRescan["extracted"], true)
+                    && ShareSnapshot(fixture) == shareAfter,
+                "A Full Rescan run extracts into the local copy as well: " + Json.Serialize(fullRescan)
             );
         }
     }

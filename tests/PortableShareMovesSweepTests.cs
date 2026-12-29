@@ -26,7 +26,9 @@ using System.Text.RegularExpressions;
 // rework-pdf, rework-chain, rework-unsaved, rework-fixed, rework-same, rework-same-back, rework-zip-waiting,
 // rework-zip-relabel, rework-zip-fixed and rework-zip-back are reworks (PortableShareMovesSweepReworkTests.cs); all made
 // through the launcher's routes. held-organize, held-rename and held-with-receipt are moves of a Full Rescan run whose
-// review is open (PortableShareMovesSweepHeldTests.cs)). All names and files are synthetic.
+// review is open (PortableShareMovesSweepHeldTests.cs), and organize-run, rename-run, archive-run, relabel-run,
+// rework-run, collision-run, drop-run, update-organize-run and update-rename-run are moves of such a run after Apply
+// (PortableShareMovesSweepRunTests.cs)). All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private const string SweepStop = "Sweep stop";
@@ -426,6 +428,9 @@ internal static partial class PortableStorageTests
         public string Pdf;
         public bool Recorded;
 
+        // The bytes somebody gave its file on the system folder before the scan, or null.
+        public byte[] Updated;
+
         // The file was changed or removed on the system folder before any copy of it was there.
         public bool Damaged;
 
@@ -650,6 +655,11 @@ internal static partial class PortableStorageTests
         if (SweepReworks.Contains(kind))
         {
             SweepRework(run, document);
+            return;
+        }
+        if (SweepRuns.Contains(kind))
+        {
+            SweepInRun(run, document);
             return;
         }
         if (SweepHeldKinds.Contains(kind))
@@ -974,8 +984,10 @@ internal static partial class PortableStorageTests
             return;
         string source = SharePath(fixture, run.Main.Source),
             kept = killed + source.Substring(run.Base.Live.Length);
-        // A locked P could not be copied; it is as it was.
-        if (locked && !File.Exists(kept))
+        // A locked P could not be copied; it is as it was, or as somebody changed it before the scan.
+        if (locked && !File.Exists(kept) && run.Main.Updated != null)
+            File.WriteAllBytes(kept, run.Main.Updated);
+        else if (locked && !File.Exists(kept))
             File.Copy(run.Base.Saved + source.Substring(run.Base.Live.Length), kept);
         fixture.Storage.Dispose();
         SweepDelete(run.Base.Live);
@@ -1609,6 +1621,7 @@ internal static partial class PortableStorageTests
                     !(kill && style == "same")
                     && (scenario.Reviews || (style != "dismiss" && style != "retry"))
                     && !SweepNeedsReconciling(scenario, kind, style, null)
+                    && !(style == "retry" && SweepUpdateNeedsReconciling(kind, stops.ToList(), stop, kill))
                 )
                     yield return item(style, null);
             if (SweepsAgain(scenario, kind))
@@ -1702,6 +1715,7 @@ internal static partial class PortableStorageTests
                 .Concat(scenario.Main != "Released" ? SweepRecordedUnarchives : new string[0])
                 .Concat(SweepReworkKinds(scenario))
                 .Concat(SweepHeldKindsOf(scenario))
+                .Concat(SweepRunKinds(scenario))
                 .Select(kind => new KeyValuePair<SweepScenario, string>(scenario, kind))
         );
     }
@@ -1763,6 +1777,7 @@ internal static partial class PortableStorageTests
                 .Concat(SweepShippedUnarchives)
                 .Concat(SweepShippedReworks)
                 .Concat(SweepShippedHeld)
+                .Concat(SweepShippedRuns)
         )
             yield return new KeyValuePair<SweepScenario, string>(
                 SweepScenarios.Single(scenario => scenario.Name == pair[0]),

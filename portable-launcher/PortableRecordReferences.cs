@@ -18,8 +18,8 @@ using System.Linq;
 // (FollowWrittenRecords, PortableWrittenRecords.cs).
 //
 // A record with a hash follows a receipt also by the name the file had first, unless the file is gone from the place in
-// the receipt and the system folder has one at the record's own path (IsGoneFrom): another operator, or a Full Rescan
-// run, gave the file its name back.
+// the receipt and the system folder has one at the record's own path (IsGoneFrom): another operator, or a Full
+// Rescan run of an older release, gave the file its name back.
 //
 // A record with a hash whose name is that of a new local ZIP with other content stops the Commit, unless another record
 // claims the ZIP by its hash, or the record's own file is still on the system folder. The ZIP then stays in the local

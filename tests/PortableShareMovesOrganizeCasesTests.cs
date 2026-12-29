@@ -321,7 +321,7 @@ internal static partial class PortableStorageTests
     // The answer of a queued rename gives the hashes of the file: those of its receipt (the ZIP and the PDF in it), the
     // one hash the records give a file with no receipt here, or that of the file read. The hash of another record at the
     // path of a file with a receipt is not among them, also when the last committed records have that record. A repeat,
-    // a chained rename and a cancel answer the same; a collision, which changes no record, and an organize give none.
+    // a chained rename, a cancel and an organize answer the same; a collision, which changes no record, gives none.
     private static void RunShareMoveRenameHashes(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-rename-hashes");
@@ -388,7 +388,7 @@ internal static partial class PortableStorageTests
                     && Equals(collision["collision"], true)
                     && !collision.ContainsKey("sha256")
                     && Equals(organize["queued"], true)
-                    && !organize.ContainsKey("sha256")
+                    && new HashSet<string>(Strings(organize["sha256"])).SetEquals(new[] { hash, pdf })
                     && ShareWrites(touches).Length == 0,
                 "A queued rename answers with the hashes of its own file only: "
                     + String.Join(", ", touches)

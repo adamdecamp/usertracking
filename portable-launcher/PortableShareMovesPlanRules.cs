@@ -24,8 +24,20 @@ using System.Linq;
 // The next Commit decides the move again. When a Commit is sent again, a hold may have ended since the one that
 // stopped. The records it published name P, and a cancel would be a line that Commit did not have, so the move waits.
 // A move with no hold was cancelled in the map before that Commit wrote its records, so it is not met there.
+//
+// The records also decide about a file that was changed on the system folder. Its move was queued with the hash it had,
+// and Sync may have recorded the changed file at Q since. The move is then done with the file as it is now
+// (FollowsChangedFile). When it is left for review, that record goes back to P like the others (WithHashesOfChangedFile);
+// at Q it would give a path with no file, or with another one.
 internal sealed partial class PortableStorage
 {
+    // The size and time of the local and system-folder copies; without them a read checks the files themselves.
+    private static void ForgetReceiptStamps(Dictionary<string, object> entry)
+    {
+        entry.Remove("sharedLength");
+        entry.Remove("sharedLastWriteUtcTicks");
+    }
+
     private enum RecordsRule
     {
         Apply,
@@ -86,6 +98,10 @@ internal sealed partial class PortableStorage
             sourceNamed = false;
             named = RecordPaths(database);
         }
+        // The local copy is of the file before that change, so it does not stand in for it (MatchingLocalCopy).
+        item.Updated = ArtifactsAt(database, item.Destination)
+            .Select(artifact => MapField(artifact, "sha256"))
+            .Any(hash => IsSha256(hash) && !identity.Contains(hash));
         switch (RuleOfRecords(entry, sourceNamed, destinationNamed, () => waits(entry), out item.Reason))
         {
             case RecordsRule.LeaveWaiting:
@@ -103,6 +119,238 @@ internal sealed partial class PortableStorage
             default:
                 return true;
         }
+    }
+
+    // The hash that a record at the move's new name gives, when the file at path has it (hash: its own), else null.
+    private static string RecordedHashOf(
+        ShareMoveItem item,
+        Dictionary<string, object> database,
+        string path,
+        string hash
+    )
+    {
+        return ArtifactsAt(database, item.Destination)
+            .Select(artifact => MapField(artifact, "sha256"))
+            .FirstOrDefault(recorded => IsSha256(recorded) && MatchesExpected(path, hash, recorded));
+    }
+
+    // For a file that does not have the expected hash any more: true when a record at its new name gives the one it has
+    // now. The move and the receipt then have that hash, kept in the map before the records file is written, so a Commit
+    // that stops and opening the system know the file as well. The local copy is of the file before the change; reads
+    // check it against the receipt and do not use it.
+    private static bool FollowsChangedFile(
+        ShareMovePlan plan,
+        ShareMoveItem item,
+        Dictionary<string, object> database,
+        string path,
+        string hash
+    )
+    {
+        string recorded = RecordedHashOf(item, database, path, hash);
+        if (recorded == null || !SetHashesOfChangedFile(item.Entry, path, hash, recorded))
+            return false;
+        item.Expected = recorded.ToLowerInvariant();
+        plan.MapChanged = true;
+        return true;
+    }
+
+    // hash: that of the changed file at path. recorded: the one that its record gives, which can be that of the PDF in it.
+    // False, with nothing changed, for a ZIP that is no evidence.
+    private static bool SetHashesOfChangedFile(
+        Dictionary<string, object> entry,
+        string path,
+        string hash,
+        string recorded
+    )
+    {
+        if (entry.ContainsKey("publishedSha256"))
+        {
+            string pdf;
+            try
+            {
+                pdf = EvidencePdfSha256(path);
+            }
+            catch (InvalidOperationException)
+            {
+                // A ZIP without exactly one PDF is no evidence: left for review as changed.
+                return false;
+            }
+            entry["pdfSha256"] = pdf.ToLowerInvariant();
+            entry["publishedSha256"] = hash;
+        }
+        entry["sha256"] = hash;
+        entry["shareMoveSha256"] = recorded.ToLowerInvariant();
+        ForgetReceiptStamps(entry);
+        foreach (
+            string field in new[] { "localLength", "localLastWriteUtcTicks", ShareMoveLengthField, ShareMoveTicksField }
+        )
+            entry.Remove(field);
+        return true;
+    }
+
+    // When the system is opened (SettleCommittedMoves): the hashes that identify an entry's Document. waiting: its move
+    // waits. The ledger holds the new name of that move, so a record there in this computer's working records is the
+    // Document's, also when Sync recorded a changed file. When the records in the system folder (shared) have the same
+    // record and the file there has its hash, another operator made the move with the changed file, and the entry gets
+    // that hash. The move stays as it is while a file or the records cannot be read.
+    private HashSet<string> IdentityAtOpen(
+        string systemId,
+        Dictionary<string, object> entry,
+        Dictionary<string, object> before,
+        Dictionary<string, object> shared,
+        bool waiting
+    )
+    {
+        string name = MapField(entry, "destination"),
+            source = waiting ? MapField(entry, "shareSource") : name;
+        HashSet<string> identity = ShareMoveIdentity(entry, before, source);
+        if (
+            !waiting
+            || before == null
+            || ArtifactsAt(before, name).Any()
+            || !ArtifactsAt(shared, name).Any()
+            || NamesOwnFile(shared, name, identity)
+        )
+            return identity;
+        try
+        {
+            string path = SafeRelativePath(Root(systemId), name);
+            Dictionary<string, object> working = ReadLocalWorkspaceDatabase(LocalWorkspaceRoot(systemId));
+            string[] given = ArtifactsAt(working, name).Select(artifact => MapField(artifact, "sha256")).ToArray();
+            string hash = ShareFileExists(Root(systemId), path) ? ShareHash(path) : null,
+                recorded = hash == null
+                    ? null
+                    : ArtifactsAt(shared, name)
+                        .Select(artifact => MapField(artifact, "sha256"))
+                        .FirstOrDefault(value =>
+                            IsSha256(value)
+                            && given.Contains(value, StringComparer.OrdinalIgnoreCase)
+                            && MatchesExpected(path, hash, value)
+                        );
+            if (recorded != null && SetHashesOfChangedFile(entry, path, hash, recorded))
+                return ShareMoveIdentity(entry, before, source);
+        }
+        catch (Exception error)
+        {
+            if (error is OutOfMemoryException)
+                throw;
+        }
+        return identity;
+    }
+
+    // For a move left for review, or one that this Commit leaves so: the Document's hashes, with those that only a record
+    // at name, a name the move did not get, gives: Sync recorded the changed file there, and the file at the old name
+    // cannot be read, or was changed again. Without those of a record in the last committed records, which is another
+    // Document's, and of one whose file is there. None are added when another file of this computer has the name or
+    // waits for it, or when the file there cannot be read now.
+    private static HashSet<string> WithHashesOfChangedFile(
+        ShareMovePlan plan,
+        string sharedRoot,
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> database,
+        Dictionary<string, object> entry,
+        string name,
+        HashSet<string> identity
+    )
+    {
+        string[] given = ArtifactsAt(database, name)
+            .Select(artifact => MapField(artifact, "sha256"))
+            .Where(hash => IsSha256(hash) && !identity.Contains(hash))
+            .ToArray();
+        if (
+            given.Length == 0
+            || plan.Committed == null
+            || records.Values.Any(item =>
+                item != entry && SamePath(WithoutZip(MapField(item, "destination")), WithoutZip(name))
+            )
+            || NamesWithZip(WithoutZip(name))
+                .Select(path => RecordedPathUnder(plan.LocalRoot, path))
+                .Any(path => path != null && File.Exists(path))
+        )
+            return identity;
+        given = given
+            .Except(
+                ArtifactsAt(plan.Committed, name).Select(artifact => MapField(artifact, "sha256")),
+                StringComparer.OrdinalIgnoreCase
+            )
+            .ToArray();
+        string there = given.Length == 0 ? null : RecordedPathUnder(sharedRoot, name);
+        try
+        {
+            if (there != null && ShareFileExists(sharedRoot, there))
+            {
+                string hash = ShareHash(there);
+                given = given.Where(recorded => !MatchesExpected(there, hash, recorded)).ToArray();
+            }
+        }
+        catch (InvalidDataException)
+        {
+            // Larger than any Document may be: not a file that a record gives.
+        }
+        catch (Exception error)
+        {
+            if (!IsPerFileShareError(error))
+                throw;
+            return identity;
+        }
+        return new HashSet<string>(identity.Concat(given), StringComparer.OrdinalIgnoreCase);
+    }
+
+    // For Try Again and Keep Where It Is on a move left for review (review), whose file is at key: the Document's hashes,
+    // with that of a changed file whose record this computer's working records have at key, or at a name the move did not
+    // get. The last committed records may still give the hash the file had before, as after a Commit that stopped.
+    private HashSet<string> IdentityOfReviewed(
+        string systemId,
+        Dictionary<string, object> entry,
+        Dictionary<string, object> committed,
+        string key,
+        Dictionary<string, object> review
+    )
+    {
+        HashSet<string> identity = ShareMoveIdentity(entry, committed, key);
+        string workspaceRoot = LocalWorkspaceRoot(systemId);
+        Dictionary<string, object> working;
+        try
+        {
+            working = ReadLocalWorkspaceDatabase(workspaceRoot);
+        }
+        catch (Exception)
+        {
+            return identity;
+        }
+        if (!NamesOwnFile(working, key, identity))
+            identity.UnionWith(
+                ArtifactsAt(working, key).Select(artifact => MapField(artifact, "sha256")).Where(IsSha256)
+            );
+        var plan = new ShareMovePlan { Committed = committed, LocalRoot = workspaceRoot };
+        var records = ReadLocalEvidenceMap(systemId);
+        records.Remove(key);
+        try
+        {
+            foreach (string name in ReviewedNames(review))
+                identity = WithHashesOfChangedFile(plan, Root(systemId), records, working, null, name, identity);
+        }
+        catch (IOException)
+        {
+            // The system folder cannot be read now: Commit decides then.
+        }
+        return identity;
+    }
+
+    // The copy of a changed file that the stopped Commit of another computer made at the new name (hash: what that name
+    // holds): a record gives its hash there, and the old name still has the same bytes.
+    private static bool IsCopyOfChangedFile(
+        string sharedRoot,
+        ShareMoveItem item,
+        Dictionary<string, object> database,
+        string destination,
+        string hash
+    )
+    {
+        string source = SafeRelativePath(sharedRoot, item.Source);
+        return RecordedHashOf(item, database, destination, hash) != null
+            && ShareFileExists(sharedRoot, source)
+            && SamePath(ShareHash(source), hash);
     }
 
     // The local evidence map as the rest of the Commit sees it: a move left waiting is not there, and its entry is back

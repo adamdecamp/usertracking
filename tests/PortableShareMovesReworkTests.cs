@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 
-// Rework of a file on the system folder outside a Full Rescan run (local-first PR 9b, PortableShareMovesRework.cs): a
+// Rework of a file on the system folder (local-first PR 9b, PortableShareMovesRework.cs): a
 // PDF gets a waiting move to its REWORK name, and a file whose move waits is reworked as well. Commit applies both with
 // no record of the file. The page can also stop before it has saved that it dropped the record. A ZIP with no waiting
 // move is in PortableReworkLocalTests.cs. The fixture is in PortableShareMovesCommitTests.cs; all names and files are
@@ -450,10 +450,14 @@ internal static partial class PortableStorageTests
                     + " "
                     + Json.Serialize(map)
             );
-            string inRun = RefusalMessage(() =>
-                fixture.Storage.MoveEvidenceToRework(fixture.SystemId, targets[0], true)
+            string unchanged = Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId));
+            Dictionary<string, object> inRun = ReworkBatch(fixture, targets[0], true);
+            Assert(
+                Json.Serialize(inRun) == Json.Serialize(answers[0])
+                    && Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == unchanged
+                    && ShareSnapshot(fixture) == shareBefore,
+                "Inside a Full Rescan run it is the same: " + Json.Serialize(inRun)
             );
-            Assert(inRun == ReworkWaitingRefusal, "Inside a Full Rescan run it is still refused: " + inRun);
             fixture.Artifacts.RemoveRange(0, 4);
             Dictionary<string, object> result = Publish(fixture);
             Assert(
@@ -895,10 +899,14 @@ internal static partial class PortableStorageTests
             Dictionary<string, object>[] answers = new[] { loose, older }
                 .Select(path => ReworkBatch(fixture, path, false))
                 .ToArray();
+            bool stayed = File.Exists(SharePath(fixture, recorded));
+            // The run that the refusal names does it at once.
+            answers = answers.Concat(new[] { ReworkBatch(fixture, recorded, true) }).ToArray();
             Assert(
                 refused
                     == "InvalidDataException: A record names this file, and its folder under Organizations is not an organization's folder. Mark it REWORK in a Full Rescan."
-                    && File.Exists(SharePath(fixture, recorded))
+                    && stayed
+                    && !File.Exists(SharePath(fixture, recorded))
                     && answers.All(answer =>
                         Equals(answer["sourceRemoved"], true)
                         && !answer.ContainsKey("queued")

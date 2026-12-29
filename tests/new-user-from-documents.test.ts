@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   applyConfirmedUserMatches,
-  dropMatchesBehindUnreworked
+  dropMatchesBehindUnreworked,
+  leaveMatchesUnrecorded,
+  type UnrecordedMatch
 } from '../app/application/sync-user-match-application.ts';
 import {documentOnlyUsers} from '../app/application/document-only-users.ts';
 import {deletedUserScopes, identityOrganizationKey} from '../app/application/user-identity-duplicate.ts';
@@ -86,6 +88,100 @@ test('a matched older document never replaces a newer one on the record', async 
   assert.deepEqual(older.older, [cert('Jacob', '05MAR2023').filename], 'the completion message counts it');
   const same = await match([cert('Jacob', '05MAR2026')], [proposal('n1', '05MAR2026')]);
   assert.deepEqual(same.candidates, []);
+});
+
+test('a renamed document that is not recorded is named to storage once the records are saved, so a rename that waits for Commit is made', async () => {
+  const paths = (list: readonly UnrecordedMatch[]) => list.map(item => item.artifact.path),
+    one = await match([cert('Jacob', '05MAR2026')], [proposal('n1', '05MAR2023')]);
+  assert.deepEqual(paths(one.unrecorded), [cert('Jacob', '05MAR2023').path]);
+  assert.equal(one.unrecorded[0]?.target.id, 'u1');
+  // The newer of two matches is recorded; the one it replaces was renamed already.
+  const two = await match([], [proposal('n1', '05MAR2024'), proposal('n2', '05MAR2025')]);
+  assert.deepEqual(paths(two.unrecorded), [cert('Jacob', '05MAR2024').path]);
+  assert.deepEqual(two.older, [cert('Jacob', '05MAR2024').filename]);
+  assert.deepEqual((await match([], [proposal('n1', '05MAR2023')])).unrecorded, [], 'a recorded document is not named');
+
+  // Storage is told of a rename that waits for Commit, and of no other.
+  const waiting = cert('Jacob', '05MAR2023'),
+    renamed = cert('Jacob', '05MAR2022'),
+    refused = cert('Jacob', '05MAR2021'),
+    target = person('u1', 'Jacob', []),
+    queued = new Set([waiting.path ?? '', refused.path ?? '', 'another relabel']),
+    told: [string, string][] = [],
+    result = await leaveMatchesUnrecorded(
+      [waiting, renamed, refused].map(artifact => ({artifact, target})),
+      queued,
+      async (artifact, user) => {
+        if (artifact === refused) throw new Error('refused');
+        told.push([artifact.path ?? '', user.id]);
+      }
+    );
+  assert.deepEqual(told, [[waiting.path, 'u1']]);
+  assert.deepEqual(result.failures, [
+    `${refused.filename}: the rename waits for Commit and is left for review there (refused)`
+  ]);
+  assert.deepEqual(
+    [...queued],
+    [waiting.path, 'another relabel'],
+    'a rename left for review is not one made at Commit'
+  );
+  assert.equal(
+    result.summary,
+    ' 1 matched document was renamed but not recorded, and 1 matched document is renamed at Commit and not recorded, because the user has one that is as new or newer.'
+  );
+  assert.equal(
+    result.audit,
+    ' (2 matched document(s) renamed for their user and not recorded: the user has one as new or newer; 1 of them at Commit)'
+  );
+  assert.deepEqual(await leaveMatchesUnrecorded([], new Set(), async () => undefined), {
+    failures: [],
+    audit: '',
+    summary: ''
+  });
+  const atOnce = await leaveMatchesUnrecorded(
+    [waiting, renamed].map(artifact => ({artifact, target})),
+    new Set(),
+    async () => {
+      throw new Error('not asked');
+    }
+  );
+  assert.deepEqual(atOnce, {
+    failures: [],
+    audit: ' (2 matched document(s) renamed for their user and not recorded: the user has one as new or newer)',
+    summary: ' 2 matched documents were renamed but not recorded, because the user has one that is as new or newer.'
+  });
+
+  // Apply names the files only once its records are saved: one that fails before leaves the renames for review.
+  const save = 'await writeSystemManifest(pendingSync.handle,pendingSync.systemId,pendingSync.systems,nextUsers);',
+    name =
+      'const leftUnrecorded=await leaveMatchesUnrecorded(matchedResult.unrecorded,queuedRelabels,(artifact,target)=>leaveRelabelUnrecorded(pendingSync.handle,artifact,target,queuedRelabels));matchedDiscoveryFailures.push(...leftUnrecorded.failures);';
+  assert.ok(page.includes(save + name), 'the files are named straight after the records are saved');
+  assert.equal(page.split('leaveRelabelUnrecorded(').length, 2, 'and nowhere else');
+  assert.ok(page.includes('${leftUnrecorded.audit}') && page.includes('${leftUnrecorded.summary}'));
+  const storage = readSource(new URL('../app/evidence-storage.ts', import.meta.url), 'utf8'),
+    leave = storage.slice(storage.indexOf('export async function leaveRelabelUnrecorded('));
+  assert.match(
+    leave,
+    /^[^]*?if\(!isPortableRoot\(root\)\|\|!artifact\.path\|\|!queued\.has\(artifact\.path\)\)return;/
+  );
+  assert.ok(
+    leave
+      .slice(0, leave.indexOf('export async function', 1))
+      .includes(
+        "portableRelabelAction(artifact.path,user.organization,artifact.kind,artifact.filename,artifact.sha256??'',fullRescanRunOpen,true),{method:'POST'}"
+      ),
+    'the request says unrecorded'
+  );
+  assert.match(
+    readSource(new URL('../app/portable-request-utils.ts', import.meta.url), 'utf8'),
+    /unrecorded\?'&unrecorded=1':''/
+  );
+  const launcher = (file: string) => readSource(new URL(`../portable-launcher/${file}`, import.meta.url), 'utf8');
+  assert.match(launcher('Program.cs'), /OptionalQueryValue\(target, "unrecorded"\), "1"/);
+  assert.match(
+    launcher('PortableShareMovesSettle.cs'),
+    /MapFlag\(entry, ShareMoveUnrecordedField\) \|\| \(action != "relabel" && action != "restore-saar"\)/
+  );
 });
 
 test('a matched newer document is recorded, and the newest of several matches wins in either order', async () => {
@@ -199,7 +295,7 @@ test('a newer recorded document that the same review marks REWORK does not hold 
 test('when the REWORK of the newer recorded document fails, the matched older one is not recorded', async () => {
   const recorded = cert('Jacob', '05MAR2026'),
     users = [person('u1', 'Jacob', [recorded])],
-    {candidates} = await match([recorded], [proposal('n1', '05MAR2025')], [], [recorded.path ?? '']),
+    {candidates, moves} = await match([recorded], [proposal('n1', '05MAR2025')], [], [recorded.path ?? '']),
     updates = () => new Map([['u1', [...candidates]]]),
     failed = updates(),
     done = updates();
@@ -209,6 +305,20 @@ test('when the REWORK of the newer recorded document fails, the matched older on
   assert.deepEqual(failed.get('u1'), []);
   assert.deepEqual(dropMatchesBehindUnreworked(done, candidates, users, []), []);
   assert.equal(done.get('u1')?.length, 1);
+  // The file has its new name and is not recorded, so it is named to storage like any other such file.
+  const left: UnrecordedMatch[] = [];
+  dropMatchesBehindUnreworked(updates(), candidates, users, [recorded.path ?? ''], moves, left);
+  assert.deepEqual(
+    left.map(item => [item.artifact.path, item.target.id]),
+    [[cert('Jacob', '05MAR2025').path, 'u1']]
+  );
+  dropMatchesBehindUnreworked(updates(), candidates, users, [], moves, left);
+  assert.equal(left.length, 1, 'a match that stays in the updates is recorded');
+  assert.ok(
+    page.includes(
+      'dropMatchesBehindUnreworked(byUser,matchedResult.candidates,pendingSync.users,unreworkedPaths,matchedEvidenceMoves,matchedResult.unrecorded)'
+    )
+  );
 });
 
 test('conflicting SAARs still compare their Official Emails with the existing records', () => {

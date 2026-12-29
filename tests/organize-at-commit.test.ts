@@ -31,17 +31,18 @@ test('the launcher queues an organize or rename of a file no record names too, a
   assert.match(organize, /if \(!named\)\s+LastCommittedRecordsMayName\(workspace, source, out named\);/);
   assert.match(
     organize,
-    /QueueHashedShareMove\(systemId, source, canonical, action, null, expected, named, stamp\);\s*result\["queued"\] = true;\s*if \(!named\)\s+result\["unrecorded"\] = true;/
+    /QueueHashedShareMove\(systemId, source, canonical, action, null, expected, named, stamp, null, RunHold\(systemId, fullRescanRun, recorded\)\);\s*result\["queued"\] = true;\s*if \(!named\)\s+result\["unrecorded"\] = true;/
   );
   // The file is read once when its move is queued, and an organize checks those bytes.
   assert.match(
     organize,
-    /expected = QueuedSourceSha256\(systemId, source, canonical, action == "organize", named && !unreadable, out stamp\);/
+    /expected = QueuedSourceSha256\(systemId, source, canonical, action == "organize", named && !unreadable, out stamp, fullRescanRun\);/
   );
   // Commit still leaves a relabel or a restored SAAR of such a file for review, and a rename chained onto one says so.
+  // The one relabel it makes is that of a matched document that Apply left out of the records on purpose.
   assert.match(
     read('../portable-launcher/PortableShareMovesSettle.cs'),
-    /return !MapFlag\(entry, "shareMoveRecordsNamedSource"\) && action != "relabel" && action != "restore-saar";/
+    /return !MapFlag\(entry, "shareMoveRecordsNamedSource"\) && \(MapFlag\(entry, ShareMoveUnrecordedField\) \|\| \(action != "relabel" && action != "restore-saar"\)\);/
   );
   assert.match(organize, /result\.ContainsKey\("queued"\) && AppliesWithoutRecord\(entry\)/);
   assert.match(
@@ -109,8 +110,10 @@ test('every organize and normalize caller sends the Full Rescan run flag, single
   );
   assert.match(batches, /BatchText\(item, "folder"\), BatchFlag\(item, "fullRescanRun"\)/);
   assert.match(batches, /BatchText\(item, "filename"\), BatchFlag\(item, "fullRescanRun"\)/);
-  assert.match(storage, /waitingMove = fullRescanRun \? null : QueueCommittedOrganize\(systemId, relative, folder\);/);
-  assert.match(storage, /waitingMove = fullRescanRun \? null : QueueCommittedRename\(systemId, relative, filename\);/);
+  // The launcher queues the move inside a run too (PR 9e): the flag never chooses the route's own branch.
+  assert.match(storage, /waitingMove = QueueCommittedOrganize\(systemId, relative, folder, fullRescanRun\);/);
+  assert.match(storage, /waitingMove = QueueCommittedRename\(systemId, relative, filename, fullRescanRun\);/);
+  assert.doesNotMatch(storage, /fullRescanRun \? null/);
 });
 
 const page = read('../app/page.tsx'),
@@ -125,13 +128,16 @@ test('a queued organize or rename carries queued through to the audit line', () 
   assert.equal(atCommitSuffix({queued: false}), '');
   assert.equal(atCommitSuffix({}), '');
   assert.equal((evidence.match(/queued:result\.queued,cancelled:result\.cancelled,/g) ?? []).length, 2);
+  assert.equal((evidence.match(/hashes:result\.sha256,/g) ?? []).length, 2, 'an organize gives its hashes too');
   assert.match(
     evidence,
-    /collisionPath:value\.collision\?value\.existing:undefined,queued:value\.queued,cancelled:value\.cancelled,/
+    /collisionPath:value\.collision\?value\.existing:undefined,queued:value\.queued,cancelled:value\.cancelled,hashes:value\.sha256,/
   );
   assert.equal(
-    (evidence.match(/existing:value\.existing,queued:value\.queued===true,cancelled:value\.cancelled===true\}/g) ?? [])
-      .length,
+    (
+      evidence.match(/existing:value\.existing,queued:value\.queued===true,cancelled:value\.cancelled===true[,}]/g) ??
+      []
+    ).length,
     2
   );
   for (const line of [

@@ -8,9 +8,9 @@ using System.Linq;
 // read the local copy, reads of a moved file, Open File Location, and the Archive and Organize routes for a file
 // whose move waits for Commit (Rename's is in PortableShareMovesOrganize.cs). The name checks never open the system
 // folder, except to look up the new name of a file no record names, and to read a file there that has the size of the
-// file to move (IsTakenOnSystemFolder), and to look for another file at an earlier name of a moved file that no record
-// tells apart (IsNameOfAnotherFile); queueing reads it only to check a file that nothing has checked yet
-// (ValidateRenamedSource). Also what share-move-review lists.
+// file to move (IsTakenOnSystemFolder), to look up any new name in a Full Rescan run (IsNameTakenInRun), and to look
+// for another file at an earlier name of a moved file that no record tells apart (IsNameOfAnotherFile); queueing reads
+// it only to check a file that nothing has checked yet (ValidateRenamedSource). Also what share-move-review lists.
 internal sealed partial class PortableStorage
 {
 #if RAPTOR_E2E
@@ -87,12 +87,12 @@ internal sealed partial class PortableStorage
     // a name the move ledger holds on the system folder, or a path in the working records, even with no local file
     // there. previous, the file's own name, is not a clash with itself, unless the ledger holds it too (HasNewLocalFile).
     // A PDF whose ZIP would have such a name is accepted: the ZIP gets another one (PortableShareMovesZipNames.cs).
+    // Not local: a file that is moved on the system folder at once (PortableShareMovesRun.cs) takes no name the ledger
+    // holds there; the route looks up the files itself.
     private bool LocalNameTaken(string systemId, bool local, string relative, string previous)
     {
-        if (!local)
-            return false;
         var records = ReadLocalEvidenceMap(systemId);
-        return SamePath(relative, previous)
+        return !local || SamePath(relative, previous)
             ? IsLedgerOccupied(records, relative)
             : IsOccupiedLocally(systemId, relative, LocallyOccupiedPaths(systemId, records));
     }
@@ -200,12 +200,14 @@ internal sealed partial class PortableStorage
     }
 
     // Archive of a file whose move waits for Commit: an idempotent hit for an archive, else a chain to the archive
-    // name worked out from local knowledge. Null when relative names no waiting move.
+    // name worked out from local knowledge. dropFromRecords: as for a file with no waiting move (QueueCommittedArchive).
+    // Null when relative names no waiting move.
     private string ArchiveWaitingShareMove(
         string systemId,
         string relative,
         string requestedFilename,
-        bool allowReworkSource
+        bool allowReworkSource,
+        bool dropFromRecords
     )
     {
         var records = ReadLocalEvidenceMap(systemId);
@@ -227,7 +229,10 @@ internal sealed partial class PortableStorage
         return json.Serialize(
             new Dictionary<string, object>
             {
-                { "archived", QueueShareMove(systemId, relative, destination, "archive", bucket, null, true) },
+                {
+                    "archived",
+                    QueueShareMove(systemId, relative, destination, "archive", bucket, null, !dropFromRecords)
+                },
                 { "queued", true },
             }
         );
@@ -283,33 +288,8 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // The new name of a move chained onto a waiting one: taken by local knowledge, or, for a move that Commit applies
-    // with no record, on the system folder. A name the move had before is not taken by its own records
-    // (IsOwnEarlierName); it is then looked up on the system folder for every move.
-    private bool IsTakenForWaitingMove(
-        string systemId,
-        Dictionary<string, Dictionary<string, object>> records,
-        Dictionary<string, object> entry,
-        string canonical
-    )
-    {
-        long length;
-        bool occupied = IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records)),
-            own = occupied && IsOwnEarlierName(systemId, records, entry, canonical);
-        return (occupied && !own)
-            || (
-                (own || AppliesWithoutRecord(entry))
-                && IsTakenOnSystemFolder(
-                    systemId,
-                    canonical,
-                    MapField(entry, "shareMoveSha256"),
-                    TryReceiptNumber(entry, ShareMoveLengthField, out length) ? length : -1
-                )
-            );
-    }
-
     // Organize of a file whose move waits for Commit. Null when relative names no waiting move.
-    private string OrganizeWaitingShareMove(string systemId, string relative, string folder)
+    private string OrganizeWaitingShareMove(string systemId, string relative, string folder, bool fullRescanRun)
     {
         var records = ReadLocalEvidenceMap(systemId);
         Dictionary<string, object> entry = FindShareMoveEntry(systemId, records, relative);
@@ -345,24 +325,31 @@ internal sealed partial class PortableStorage
             key = QueueShareMove(systemId, relative, canonical, "organize", null, null, true);
             WaitingMoveQueued(result, "cancelled");
         }
-        else if (!idempotent && IsTakenForWaitingMove(systemId, records, entry, canonical))
+        else if (!idempotent && IsTakenForWaitingMove(systemId, records, entry, canonical, fullRescanRun))
         {
             result["collision"] = true;
             result["existing"] = canonical;
         }
         else
         {
-            ValidateRenamedSource(systemId, entry, canonical);
+            ValidateRenamedSource(systemId, entry, canonical, fullRescanRun);
             key = QueueShareMove(systemId, relative, canonical, "organize", null, null, true);
             result["queued"] = true;
         }
         result["organized"] = key;
+        if (result.ContainsKey("queued"))
+            result["sha256"] = MovedFileHashes(entry, null);
         return json.Serialize(result);
     }
 
     // An organize refuses an invalid file. A rename or a rework does not check one, so when the waiting move is one of
     // those, of a file with no recorded hash, its bytes are checked here, with one read of the file where it still is.
-    private void ValidateRenamedSource(string systemId, Dictionary<string, object> entry, string canonical)
+    private void ValidateRenamedSource(
+        string systemId,
+        Dictionary<string, object> entry,
+        string canonical,
+        bool fullRescanRun
+    )
     {
         if (
             !IsMoveOnlyEntry(entry)
@@ -376,7 +363,7 @@ internal sealed partial class PortableStorage
         ShareMoveStamp stamp;
         try
         {
-            HashShareMoveSource(systemId, MapField(entry, "shareSource"), canonical, true, out stamp);
+            HashShareMoveSource(systemId, MapField(entry, "shareSource"), canonical, true, out stamp, fullRescanRun);
         }
         catch (FileNotFoundException)
         {
@@ -385,8 +372,8 @@ internal sealed partial class PortableStorage
     }
 
     // A relabel of a file whose waiting move it cannot chain onto (a restore-saar) refuses a file whose move waits, so
-    // it is never moved on the system folder ahead of the ledger. So does Rework inside a Full Rescan run, which still
-    // writes the system folder; outside one it changes the waiting move (ReworkWaitingShareMove).
+    // it is never moved on the system folder ahead of the ledger. So does Rework of a waiting file that is neither a PDF
+    // nor a ZIP; for those two it changes the waiting move (ReworkWaitingShareMove).
     private void RefuseWaitingShareMove(string systemId, string relative)
     {
         if (TryLedgerEntry(systemId, relative) != null)

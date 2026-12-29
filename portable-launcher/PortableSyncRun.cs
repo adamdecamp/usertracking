@@ -4,11 +4,13 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 
-// The hold on the file moves of a Full Rescan run (local-first PR 9d). Between the scan and Apply the records still name
-// each file at its old name, so a Commit in that time would cancel the run's moves under the open review. A move that
-// the run queues for a recorded file therefore carries the run's token (shareMoveHeld in the ledger, map version 4), and
-// Commit leaves it waiting while its hold is live (PortableShareMovesPlanRules.cs). No move is queued inside a run yet
-// (PR 9e), so nothing sets a hold.
+// The hold on the file moves of a Full Rescan run (local-first PR 9d and 9e). Between the scan and Apply the records
+// still name each file at its old name, so a Commit in that time would cancel the run's moves under the open review. A
+// move that the run queues for a recorded file therefore carries the run's token (shareMoveHeld in the ledger, map
+// version 4), and Commit leaves it waiting while its hold is live (PortableShareMovesPlanRules.cs). RunHold sets it
+// (PortableShareMovesRun.cs). Before the review is saved no hold is live: a Commit cannot start while a Sync runs, nor
+// a Sync while a Commit runs, so a Commit in that time comes after a Sync that stopped, and no review will ask for the
+// moves.
 //
 // The launcher owns the hold. A hold is live when the entry's token is the one in the run file and the saved Sync review
 // can be read and is at most 7 days old, as the page reopens it (app/application/last-results.ts). The review and the

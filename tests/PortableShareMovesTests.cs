@@ -264,11 +264,10 @@ internal static partial class PortableStorageTests
                 "The local status reports the waiting move as evidence work."
             );
 
-            // Rework refuses a file whose archive waits, on Q and on P, as it refuses any archived file, and inside a
-            // Full Rescan run any file whose move waits (RefuseWaitingShareMove); Normalize refuses the archived
-            // name. None changes anything. A relabel of a waiting archive is chained instead
-            // (PortableShareMovesArchiveCasesTests.cs), and so is Rework of a file with any other waiting move
-            // (PortableShareMovesReworkTests.cs).
+            // Rework refuses a file whose archive waits, on Q and on P, as it refuses any archived file, inside a Full
+            // Rescan run too; Normalize refuses the archived name. None changes anything. A relabel of a waiting
+            // archive is chained instead (PortableShareMovesArchiveCasesTests.cs), and so is Rework of a file with any
+            // other waiting move (PortableShareMovesReworkTests.cs).
             const string archivedRefusal =
                 "InvalidDataException: Only active evidence or REWORK-marked evidence can be normalized.";
             string otherName = "Sample_Pat_Other_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf.zip",
@@ -289,16 +288,15 @@ internal static partial class PortableStorageTests
                     {
                         archivedRefusal,
                         ReworkArchivedRefusal,
-                        ReworkWaitingRefusal,
+                        ReworkArchivedRefusal,
                         archivedRefusal,
                         ReworkArchivedRefusal,
-                        ReworkWaitingRefusal,
+                        ReworkArchivedRefusal,
                     }
                 )
                     && File.ReadAllBytes(sharedSource).SequenceEqual(committed)
                     && Json.Serialize(MoveLedgerMap(storage, systemId)[archived]) == entryBefore,
-                "Normalize and Rework refuse the archived name, and Rework in a run a file whose move waits: "
-                    + String.Join(" | ", waitingRefusals)
+                "Normalize and Rework refuse the archived name, in a run too: " + String.Join(" | ", waitingRefusals)
             );
 
             // A Full Rescan is refused when a run starts; scan?full=1 and locations?full=1 inside a run are not, and list

@@ -277,8 +277,7 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // Inside a Full Rescan run the archive moves on the system folder at once (PR 9 scope), with no ledger entry,
-    // through the single route and the batch.
+    // Inside a Full Rescan run the archive waits for Commit too (PR 9e), through the single route and the batch.
     private static void RunShareMoveArchiveFullRescan(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-archive-full");
@@ -312,14 +311,14 @@ internal static partial class PortableStorageTests
             string batchMoved = (string)((Dictionary<string, object>)outcome["result"])["archived"];
             Assert(
                 (string)moved["archived"] == ArchivePath(fixture, single)
-                    && !moved.ContainsKey("queued")
-                    && File.Exists(SharePath(fixture, (string)moved["archived"]))
-                    && !File.Exists(SharePath(fixture, singleSource))
+                    && Equals(moved["queued"], true)
+                    && !File.Exists(SharePath(fixture, (string)moved["archived"]))
+                    && File.Exists(SharePath(fixture, singleSource))
                     && batchMoved == ArchivePath(fixture, batch)
-                    && File.Exists(SharePath(fixture, batchMoved))
-                    && !File.Exists(SharePath(fixture, batchSource))
-                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
-                "An archive inside a Full Rescan run still moves at once: " + Json.Serialize(moved)
+                    && !File.Exists(SharePath(fixture, batchMoved))
+                    && File.Exists(SharePath(fixture, batchSource))
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 2,
+                "An archive inside a Full Rescan run waits for Commit: " + Json.Serialize(moved)
             );
         }
     }
