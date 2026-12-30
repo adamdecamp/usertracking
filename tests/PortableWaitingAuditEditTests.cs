@@ -123,4 +123,75 @@ internal static partial class PortableStorageTests
         object lease = HeldLeases(storage)[systemId];
         return (string)lease.GetType().GetField("SessionId").GetValue(lease);
     }
+
+    // The page lets the lines about a file move wait only when the answer says queued or local (move-answers.ts). A file
+    // that only the local copy has says local, a committed one says queued, and one that is moved in the system folder at
+    // once says neither: a file in an older layout and, in a Full Rescan, one in a folder with a reserved name.
+    private static void RunWaitingAuditMoveAnswers(string parent)
+    {
+        MoveFixture fixture = NewWaitingFixture(parent, "wait-move-answers");
+        PortableStorage storage = fixture.Storage;
+        string id = fixture.SystemId,
+            folder = "Organizations/GOV/GOV DoD Cyber Cert/",
+            sha256 = (string)CommitDocument(fixture, "Queued")["sha256"];
+        Func<Dictionary<string, object>, string> flags = answer =>
+            String.Join(
+                "+",
+                new[] { "queued", "local" }.Where(flag => answer.ContainsKey(flag) && Equals(answer[flag], true))
+            );
+        foreach (string tag in new[] { "Fresh", "Added" })
+        {
+            string pdf = "Sample_" + tag + "_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf";
+            File.WriteAllBytes(
+                Path.Combine(storage.LocalWorkspacePath(id), "Organizations", "GOV", pdf),
+                TaggedPdf("local " + tag)
+            );
+            storage.OrganizeEvidence(id, "Organizations/GOV/" + pdf, "DoD Cyber Cert");
+            storage.CompressEvidence(id, folder + pdf);
+        }
+        string before = SystemFolderSnapshot(fixture.Shared),
+            renamed = flags(
+                Relabel(fixture, folder + RelabeledName("Fresh", "GOV"), "GOV", RelabeledName("Named", "GOV"), "")
+            ),
+            archived = flags(Decode(storage.ArchiveEvidence(id, folder + RelabeledName("Added", "GOV")))),
+            queued = flags(
+                Relabel(fixture, folder + RelabeledName("Queued", "GOV"), "GOV", RelabeledName("Moved", "GOV"), sha256)
+            );
+        Assert(
+            renamed == "local"
+                && archived == "local"
+                && queued == "queued"
+                && SystemFolderSnapshot(fixture.Shared) == before,
+            "The answers say that the system folder did not change: " + renamed + " " + archived + " " + queued
+        );
+        foreach (string place in new[] { "User Evidence/GOV/", "Organizations/UserAgreement/" })
+        {
+            bool fullRescan = place.StartsWith("Organizations/", StringComparison.Ordinal);
+            string first = place + RelabeledName("Older", "GOV"),
+                second = place + RelabeledName("Oldest", "GOV");
+            AddSharedFile(fixture, first, "first " + place);
+            AddSharedFile(fixture, second, "second " + place);
+            archived = flags(Decode(storage.ArchiveEvidence(id, first, null, false, null, fullRescan)));
+            renamed = flags(
+                Decode(
+                    storage.RelabelUserEvidence(
+                        id,
+                        second,
+                        "GOV",
+                        "DoD Cyber Cert",
+                        RelabeledName(fullRescan ? "Second" : "First", "GOV"),
+                        null,
+                        fullRescan
+                    )
+                )
+            );
+            Assert(
+                archived == ""
+                    && renamed == ""
+                    && !File.Exists(SharePath(fixture, first))
+                    && !File.Exists(SharePath(fixture, second)),
+                "The answer about a file moved at once says neither: " + place + " " + archived + " " + renamed
+            );
+        }
+    }
 }

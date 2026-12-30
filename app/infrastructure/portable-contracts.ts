@@ -732,6 +732,8 @@ export type PathMutationResponse = {
   queued?: boolean | undefined;
   /** Organize, normalize and rework: a waiting move was cancelled (back to the path the file holds on the system folder). */
   cancelled?: boolean | undefined;
+  /** Relabel: only the local copy has the file, so nothing in the system folder changed. */
+  local?: true;
   /** Normalize, with queued: no record was known to name the file, so Commit renames it without one. */
   unrecorded?: boolean | undefined;
   /**
@@ -750,6 +752,7 @@ export function decodePathMutationResponse(field: string, context: string): Runt
       missing: optionalBoolean(record, 'missing', context),
       queued: optionalBoolean(record, 'queued', context),
       cancelled: optionalBoolean(record, 'cancelled', context),
+      ...(optionalBoolean(record, 'local', context) ? {local: true} : {}),
       unrecorded: optionalBoolean(record, 'unrecorded', context),
       sha256:
         record.sha256 === undefined || field === 'path'

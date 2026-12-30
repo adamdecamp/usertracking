@@ -69,7 +69,7 @@ test('batch path converters return exactly what the old casts returned for launc
       'Organizations/ORG/x.pdf.zip'
     );
   assert.throws(() => evidenceBatchPath('archived', 'Evidence archive')({}), RuntimeDecodeError);
-  assert.match(source, /archiveBatchPath\(queued\)/);
+  assert.match(source, /archiveBatchPath\(queued,answers\)/);
   assert.match(source, /reworkBatchPath\(waiting\)/);
   assert.match(source, /evidenceBatchPath\('compressed','Evidence compression'\)/);
 });

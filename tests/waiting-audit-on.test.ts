@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {auditContinuationPrefix, auditEntryParts} from '../app/application/audit-entry.ts';
 import {actionsThatWait, waitsForCommit} from '../app/application/audit-timing.ts';
 import {onAuditLinesKept, waitingEntryLimit, writeLauncherAudits} from '../app/application/launcher-audit.ts';
-import {waitingAuditCheckDelaysMs} from '../app/components/useWaitingAuditCheck.ts';
+import {planWaitingAuditCheck, waitingAuditCheckDelaysMs} from '../app/components/useWaitingAuditCheck.ts';
 import {defined} from './support/defined.ts';
 import {readSource} from './support/read-source.ts';
 
@@ -177,6 +177,42 @@ test('the change indicator hears of kept lines only', async () => {
   const page = read('app/page.tsx');
   assert.match(page, /useWaitingAuditCheck\(sessionChangeSummary\.message===auditLinesWaitText\)/);
   assert.match(page, /systemCommitState,waitingAuditCheck\]\);/);
+  // A look does not replace the words by "checking": the hook would take that for another state and start again.
+  assert.match(
+    page,
+    /setSessionChangeSummary\(current=>\(?current\.message===auditLinesWaitText\?current:\{state:'checking'\}\)?\);/
+  );
+  // The hook hears of kept lines, and plans the next look after every look.
+  const hook = read('app/components/useWaitingAuditCheck.ts');
+  assert.match(hook, /useEffect\(\(\)=>onAuditLinesKept\(\(\)=>setChecks\(count=>count\+1\)\),\[\]\);/);
+  assert.match(
+    hook,
+    /useEffect\(\(\)=>planWaitingAuditCheck\(onlyAuditLines,looks,\(\)=>setChecks\(count=>count\+1\)\),\[onlyAuditLines,checks\]\);return checks/
+  );
+});
+
+test('while only audit lines wait, the indicator looks again after each delay and then stops', context => {
+  context.mock.timers.enable({apis: ['setTimeout']});
+  const looks = {current: 0};
+  let seen = 0;
+  const plan = (only: boolean) => planWaitingAuditCheck(only, looks, () => seen++);
+  assert.equal(plan(false), undefined, 'nothing to look for');
+  for (const [index, delay] of waitingAuditCheckDelaysMs.entries()) {
+    assert.ok(plan(true));
+    context.mock.timers.tick(delay - 1);
+    assert.equal(seen, index);
+    context.mock.timers.tick(1);
+    assert.equal(seen, index + 1);
+  }
+  assert.equal(plan(true), undefined, 'not for ever');
+  plan(false);
+  const cancel = defined(plan(true));
+  cancel();
+  context.mock.timers.tick(waitingAuditCheckDelaysMs[0] ?? 0);
+  assert.equal(seen, waitingAuditCheckDelaysMs.length, 'a cancelled look does not come');
+  assert.ok(plan(true), 'the delays start again after another state');
+  context.mock.timers.tick(waitingAuditCheckDelaysMs[0] ?? 0);
+  assert.equal(seen, waitingAuditCheckDelaysMs.length + 1);
 });
 
 test('the time and the right to wait are taken when the work is done, and a Commit waits for the lines before it', () => {

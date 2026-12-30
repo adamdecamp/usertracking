@@ -309,7 +309,7 @@ test('every path that can start a background Commit runs the queued record moves
   );
   assert.match(
     between(page, 'async function publishSystemWorkspace', 'async function publishRecords'),
-    /\{const queued=await afterStartChecks\(h,sessionId,\(\)=>recordQueuedMoves\(h,systemId,nextSystems,nextUsers,\(done,total,label\)=>onPhase\?\.\(queuedMovesPhase,label,done,total,'requests'\)\),\(\)=>onPhase\?\.\(publicationPhaseLabel\('start-checks'\)\),signal\);return withMoveWarnings\(await publishRecords\(h,systemId,queued\.systems,queued\.users,signal,onPhase,background\),queued\.warnings\);?\}$/
+    /\{return commitSaves\.commit\(systemId,async\(\)=>\(await systemCommitState\(nextSystems,nextUsers,systemId\)\)\.stateHash===committedStateHashes\.current\.get\(systemId\),async\(\)=>\{const queued=await afterStartChecks\(h,sessionId,\(\)=>recordQueuedMoves\(h,systemId,nextSystems,nextUsers,\(done,total,label\)=>onPhase\?\.\(queuedMovesPhase,label,done,total,'requests'\)\),\(\)=>onPhase\?\.\(publicationPhaseLabel\('start-checks'\)\),signal\);return withMoveWarnings\(await publishRecords\(h,systemId,queued\.systems,queued\.users,signal,onPhase,background\),queued\.warnings\);?\}\);?\}$/
   );
   // A background request is forwarded only by publishForShutdown and by publishSystemWorkspace to publishRecords; a
   // publish that waits for one already running loops instead of calling itself again.

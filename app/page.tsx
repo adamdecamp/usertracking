@@ -75,6 +75,7 @@ import {
   type BackgroundCommitRequest
 } from './application/background-commit';
 import {startCommit} from './application/background-commit-start';
+import {CommitSaveGuard, SaveDuringCommitError} from './application/commit-save-guard';
 import {failLogOffCommit, finishLogOffCommit, logOffCommitRequest} from './application/log-off-commit';
 import {
   derivedAffiliatedOrganizations,
@@ -836,6 +837,7 @@ export default function Home() {
     committedStateHashes = useRef(new Map<string, string>()),
     systemPayloadCache = useRef(new SystemCommitPayloadCache()).current,
     saveGenerations = useRef(new SaveGenerations()).current,
+    commitSaves = useRef(new CommitSaveGuard()).current,
     publicationBySystem = useRef(new Map<string, {stateHash: string; promise: Promise<PublishResponse>}>()),
     // Background Commit: the systems whose last workspace-status offered it (until commit-start is refused), and the
     // systems whose lease a job holds.
@@ -1475,8 +1477,9 @@ export default function Home() {
             status: 'checking',
             message: 'Automatic save is waiting for the current storage operation to finish.'
           });
+          // A Commit can run for longer than a minute; waiting for its end uses up no attempt.
           if (attempt < 12) {
-            timer = window.setTimeout(() => void save(attempt + 1), 5000);
+            timer = window.setTimeout(() => void save(commitSaves.running(systemId) ? attempt : attempt + 1), 5000);
             return;
           }
           await reportOperationalError('Automatic save waited one minute and did not run.', error, systemId);
@@ -2184,14 +2187,22 @@ export default function Home() {
     nextSystems = systems,
     nextUsers = users,
     signal?: AbortSignal,
-    nextAliases = recognitionAliases
+    nextAliases = recognitionAliases,
+    ofCommit = false
   ) {
+    // Only the Commit itself saves records while it runs; records that are saved already need no save.
+    if (!ofCommit && commitSaves.running(systemId)) {
+      const {stateHash} = await systemCommitState(nextSystems, nextUsers, systemId, nextAliases);
+      if (committedStateHashes.current.get(systemId) !== stateHash) throw new SaveDuringCommitError();
+      const saved = storageHealth[systemId]?.lastSaved ?? new Date().toISOString();
+      return {saved, backup: storageHealth[systemId]?.lastBackup ?? saved, unchanged: true};
+    }
     updateHealth(systemId, {
       status: 'saving',
       message: isPortableRoot(h) ? 'Saving changes to the local copy…' : 'Saving records and backup…'
     });
     try {
-      const result = await trackedBackupWrite(
+      const saving = trackedBackupWrite(
         async operationSignal => {
           throwIfSyncCancelled(operationSignal);
           await requireActiveLease(h);
@@ -2252,6 +2263,7 @@ export default function Home() {
         signal,
         isPortableRoot(h) ? portableNetworkWriteTimeoutMs : 120000
       );
+      const result = await (ofCommit ? saving : commitSaves.save(systemId, saving));
       if (!result.unchanged) saveGenerations.advance(systemId);
       updateHealth(systemId, {
         status: 'healthy',
@@ -2341,7 +2353,7 @@ export default function Home() {
       users: nextUsers,
       operations: () => queuedMoveOperations(h, queuedMoveStorage, currentActor(), onProgress),
       save: async (saved, savedUsers) => {
-        await writeSystemManifest(h, systemId, saved, savedUsers);
+        await writeSystemManifest(h, systemId, saved, savedUsers, undefined, undefined, true);
         onSaved?.();
         setSystems(saved);
         setUsers(savedUsers);
@@ -2358,19 +2370,27 @@ export default function Home() {
     onPhase?: (phase: string, detail?: string, processed?: number, total?: number, unit?: string) => void,
     background?: BackgroundCommitRequest
   ): Promise<PreparedPublishResponse> {
-    const queued = await afterStartChecks(
-      h,
-      sessionId,
-      () =>
-        recordQueuedMoves(h, systemId, nextSystems, nextUsers, (done, total, label) =>
-          onPhase?.(queuedMovesPhase, label, done, total, 'requests')
-        ),
-      () => onPhase?.(publicationPhaseLabel('start-checks')),
-      signal
-    );
-    return withMoveWarnings(
-      await publishRecords(h, systemId, queued.systems, queued.users, signal, onPhase, background),
-      queued.warnings
+    return commitSaves.commit(
+      systemId,
+      async () =>
+        (await systemCommitState(nextSystems, nextUsers, systemId)).stateHash ===
+        committedStateHashes.current.get(systemId),
+      async () => {
+        const queued = await afterStartChecks(
+          h,
+          sessionId,
+          () =>
+            recordQueuedMoves(h, systemId, nextSystems, nextUsers, (done, total, label) =>
+              onPhase?.(queuedMovesPhase, label, done, total, 'requests')
+            ),
+          () => onPhase?.(publicationPhaseLabel('start-checks')),
+          signal
+        );
+        return withMoveWarnings(
+          await publishRecords(h, systemId, queued.systems, queued.users, signal, onPhase, background),
+          queued.warnings
+        );
+      }
     );
   }
   async function publishRecords(
@@ -2384,7 +2404,7 @@ export default function Home() {
   ): Promise<PublishResponse> {
     if (!isPortableRoot(h)) {
       onPhase?.('Committing to System Folder', 'Saving the records and backup in the system folder.');
-      return writeSystemManifest(h, systemId, nextSystems, nextUsers, signal);
+      return writeSystemManifest(h, systemId, nextSystems, nextUsers, signal, undefined, true);
     }
     throwIfSyncCancelled(signal);
     onPhase?.('Checking Local Changes', 'Checking for uncommitted changes on this computer.');

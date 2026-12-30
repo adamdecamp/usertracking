@@ -100,12 +100,15 @@ test('manual re-enable queues the newest disabled SAAR to return to the active f
     /target=preserveEvidenceExtension\(located\.path,filename\)/,
     'a disabled SAAR stored as a plain PDF keeps its .pdf extension'
   );
-  assert.match(page, /relocateUserEvidenceFile\(root,located\.path,located\.ref,user,'SAAR',target\)/);
+  assert.match(
+    page,
+    /relocateUserEvidenceFile\(root,located\.path,located\.ref,user,'SAAR',target,'',undefined,answers\)/
+  );
   assert.match(page, /restoreQueued=reactivating&&!replacements\.has\('SAAR'\)/);
   assert.match(page, /restoreQueued\?\[newPendingEvidenceMove\('restore-saar',draft,currentActor\(\)\)\]/);
   assert.match(
     page,
-    /restoreSaar:user=>storage\.restoreDisabledSaarForReactivation\(root,user\)/,
+    /restoreSaar:user=>storage\.restoreDisabledSaarForReactivation\(root,user,answers\)/,
     'Session Commit performs the restore'
   );
   assert.doesNotMatch(

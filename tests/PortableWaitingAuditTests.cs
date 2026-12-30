@@ -14,6 +14,7 @@ internal static partial class PortableStorageTests
         RunWaitingAuditKept(parent);
         RunWaitingAuditKeptWithoutShare(parent);
         RunWaitingAuditPlainEdit(parent);
+        RunWaitingAuditMoveAnswers(parent);
         RunWaitingAuditRequest(parent);
         RunWaitingAuditTimeOfWork(parent);
         RunWaitingAuditClock(parent);

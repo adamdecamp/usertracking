@@ -86,6 +86,7 @@ function operations(overrides: Partial<PendingEvidenceOperations> = {}) {
         blockingErrors: []
       };
     },
+    movedAtOnce: () => false,
     isArchived: path => / Archive\//i.test(path),
     isMissing: error => error instanceof MissingFile,
     isFatal: error => error instanceof LeaseLost,
@@ -430,25 +431,21 @@ test('released files and deleted users are archived at commit, and a blocked del
   assert.match(elementAt(blocked.audit, 0), /kept for the next commit: x\.pdf\.zip: access denied/);
 });
 
-test('lines about a file outside an organization folder do not wait, because its move is made at once', async () => {
-  const file = (path: string) =>
+test('the result says whether a file can have been moved at once, asked after every request ran', async () => {
+  const file = (name: string) =>
     move(
       'archive-file',
       {id: 'u3', last: 'Prior', first: 'Owner'},
-      {file: {kind: 'SAAR', filename: 'Prior_Owner_(GOV)_GEN_SAAR_01OCT2026.pdf.zip', path}}
+      {file: {kind: 'SAAR', filename: name, path: `Organizations/GOV/GOV SAAR/${name}`}}
     );
-  for (const [path, atOnce] of [
-    ['Organizations/GOV/GOV SAAR/Prior.pdf.zip', false],
-    ['General Users/Prior.pdf.zip', true],
-    ['Organizations/Users/Prior.pdf.zip', true]
-  ] as const)
-    assert.equal((await runPendingEvidenceMoves(system([file(path)]), [], operations().ops)).movedAtOnce, atOnce);
-  for (const file of ['Archive', 'Relabel'])
-    assert.match(
-      readSource(`portable-launcher/PortableShareMoves${file}.cs`, 'utf8'),
-      /"Organizations/,
-      'the launcher queues only these'
+  for (const expected of [true, false]) {
+    const {ops, calls} = operations({movedAtOnce: () => calls.length === 2 && expected});
+    assert.equal(
+      (await runPendingEvidenceMoves(system([file('A.pdf.zip'), file('B.pdf.zip')]), [], ops)).movedAtOnce,
+      expected
     );
+  }
+  // What the launcher answers for each kind of request is in queued-move-answers.test.ts.
 });
 
 // A Full Rescan with the launcher runs the queue before its scan (local-first PR 9f). No Commit Session ran, so the
@@ -562,7 +559,7 @@ test('record changes queue their file moves, and every publish runs them before 
   assert.doesNotMatch(page, /runPendingEvidenceMoves|runQueuedEvidenceMoves/);
   assert.match(
     publish,
-    /save:async\(saved,savedUsers\)=>\{await writeSystemManifest\(h,systemId,saved,savedUsers\);onSaved\?\.\(\);setSystems\(saved\);setUsers\(savedUsers\);?\}/,
+    /save:async\(saved,savedUsers\)=>\{await writeSystemManifest\(h,systemId,saved,savedUsers,undefined,undefined,true\);onSaved\?\.\(\);setSystems\(saved\);setUsers\(savedUsers\);?\}/,
     'the moved references are saved locally before publication'
   );
   assert.match(

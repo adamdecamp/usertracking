@@ -93,6 +93,7 @@ test('Session Commit records a long SAAR restore error within the limit', async 
       error: `${'Example_Avery_(GOV)_GEN_SAAR_DISABLED_'.repeat(10)}01OCT2026.pdf.zip: ${'The shared folder refused the move. '.repeat(10)}`
     }),
     archiveDeletedUser: async () => ({moved: [], missingErrors: [], blockingErrors: []}),
+    movedAtOnce: () => false,
     isArchived: () => false,
     isMissing: () => false,
     isFatal: () => false,

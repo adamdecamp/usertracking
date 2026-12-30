@@ -539,7 +539,7 @@ test('a Full Rescan with the launcher records the queued file moves and saves th
   // The drain says when it saved, so a Sync that ends early does not say that nothing was saved.
   assert.match(
     page,
-    /save:async\(saved,savedUsers\)=>\{await writeSystemManifest\(h,systemId,saved,savedUsers\);onSaved\?\.\(\);setSystems\(saved\);setUsers\(savedUsers\);?\}/
+    /save:async\(saved,savedUsers\)=>\{await writeSystemManifest\(h,systemId,saved,savedUsers,undefined,undefined,true\);onSaved\?\.\(\);setSystems\(saved\);setUsers\(savedUsers\);?\}/
   );
   assert.match(sync, /let finishLauncherOperation:\(\(\)=>void\)\|undefined,ended=syncEndedEarly\(false\);/);
   assert.deepEqual(syncEndedEarly(true), {

@@ -1111,7 +1111,8 @@ export default function Guide() {
         <ul>
           <li>R.A.P.T.O.R. uses a Windows-user-protected local copy for responsive editing.</li>
           <li>
-            Changes remain local until <b>Commit Session</b> saves them to the system folder.
+            Changes remain local until <b>Commit Session</b> saves them to the system folder. While a Commit runs, a
+            change to a record is not saved, and R.A.P.T.O.R. says so. Make it again when the Commit has finished.
           </li>
           <li>Only changed files and changed organization data are written at each Commit.</li>
           <li>Successful files move to the local Complete area for manual review; nothing is deleted automatically.</li>
@@ -1132,7 +1133,12 @@ export default function Guide() {
             computer: edits to users and the file moves they queue, the system record, organizations, approved filename
             patterns, SAAR requests, answers to file moves left for review, and changed file versions that Apply
             records. The next Commit writes them to the audit log just before the records, each with the time the work
-            was done and the operator who did it.
+            was done and the operator who did it. They can be written sooner: after the next start with Full Access,
+            when nothing else waits for Commit, or just before a restore or reset replaces uncommitted changes.
+          </li>
+          <li>
+            Lines about queued file moves are written at once when one of the files can have been moved in the system
+            folder already, for example a file that is not in an organization folder or a move that ended in an error.
           </li>
           <li>
             Audit lines about file moves made at Commit are also kept there first and are written to the audit log at

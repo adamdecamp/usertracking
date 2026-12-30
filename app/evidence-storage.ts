@@ -9,6 +9,7 @@ import {
   settleEach,
   type EvidenceMoveOutcome
 } from './application/evidence-move-batch';
+import type {MoveAnswers} from './application/move-answers';
 import {waitForEvidenceReceipt} from './application/publication-progress';
 import {sha256Bytes} from './backup-utils';
 import {collisionArchiveFilename, distinctByPath} from './cleanup-utils';
@@ -493,7 +494,8 @@ export async function relocateUserEvidenceFile(
   kind: string,
   targetFilename: string,
   expectedSha256 = '',
-  queued?: Set<string>
+  queued?: Set<string>,
+  answers?: MoveAnswers
 ) {
   await requireActiveLease(root);
   const targetPath = evidenceStoragePath(targetUser, kind, targetFilename),
@@ -501,6 +503,7 @@ export async function relocateUserEvidenceFile(
     normalizedTarget = scanPathKey(targetPath);
   if (normalizedSource === normalizedTarget) return targetPath;
   if (isPortableRoot(root)) {
+    answers?.asked();
     const response = await portableRequest(
         root,
         portableRelabelAction(
@@ -518,6 +521,8 @@ export async function relocateUserEvidenceFile(
         'Evidence reassignment',
         decodePathMutationResponse('path', 'Evidence reassignment')
       );
+    if (result.queued || result.cancelled || result.local || result.collision || result.missing)
+      answers?.answeredWithoutChange();
     if (result.collision)
       throw new Error(
         `The edit would overwrite existing evidence at ${result.existing}. Resolve that file collision before changing this user.`
@@ -563,14 +568,25 @@ export async function relabelUserArtifacts(
   root: StorageRoot,
   previous: UserRecord,
   next: UserRecord,
-  queued?: Set<string>
+  queued?: Set<string>,
+  answers?: MoveAnswers
 ) {
   return relabelArtifactsForUserIdentity(
     previous,
     next,
     artifact => artifactEvidenceReference(root, previous, artifact),
     (artifact, filename, located) =>
-      relocateUserEvidenceFile(root, located.path, located.ref, next, artifact.kind, filename, artifact.sha256, queued),
+      relocateUserEvidenceFile(
+        root,
+        located.path,
+        located.ref,
+        next,
+        artifact.kind,
+        filename,
+        artifact.sha256,
+        queued,
+        answers
+      ),
     queued && (() => false)
   );
 }
@@ -707,20 +723,23 @@ export async function archiveEvidence(
   root: StorageRoot,
   candidate: ArchiveCandidate,
   signal?: AbortSignal,
-  allowReworkSource = false
+  allowReworkSource = false,
+  answers?: MoveAnswers
 ) {
-  return (await archiveEvidenceResult(root, candidate, signal, allowReworkSource)).path;
+  return (await archiveEvidenceResult(root, candidate, signal, allowReworkSource, answers)).path;
 }
 /** As archiveEvidence, and queued says the launcher left the move of a committed file for the next Commit. */
 export async function archiveEvidenceResult(
   root: StorageRoot,
   candidate: ArchiveCandidate,
   signal?: AbortSignal,
-  allowReworkSource = false
+  allowReworkSource = false,
+  answers?: MoveAnswers
 ): Promise<{path: string; queued: boolean}> {
   throwIfSyncCancelled(signal);
   await requireActiveLease(root);
   if (isPortableRoot(root)) {
+    answers?.asked();
     const response = await portableRequest(
       root,
       portableArchiveAction(
@@ -733,7 +752,9 @@ export async function archiveEvidenceResult(
       ),
       {method: 'POST', signal}
     );
-    return decodeJsonResponse(response, 'Evidence archive', decodeArchiveResult);
+    const result = await decodeJsonResponse(response, 'Evidence archive', decodeArchiveResult);
+    if (result.queued || result.local) answers?.answeredWithoutChange();
+    return result;
   }
   if (isPortableFile(candidate.ref))
     throw new Error('The selected archive file does not belong to this browser folder.');
@@ -807,7 +828,7 @@ export async function artifactEvidenceReference(root: StorageRoot, user: UserRec
     ref: BrowserFileRef = {kind: 'browser', path, name, parent, handle};
   return {path, ref};
 }
-export async function restoreDisabledSaarForReactivation(root: StorageRoot, user: UserRecord) {
+export async function restoreDisabledSaarForReactivation(root: StorageRoot, user: UserRecord, answers?: MoveAnswers) {
   // Kept `!`: the filter only passes filenames parseDate accepts; tests/manual-evidence-storage.test.ts pins this comparator.
   const candidate = user.artifacts
     .filter(
@@ -841,7 +862,7 @@ export async function restoreDisabledSaarForReactivation(root: StorageRoot, user
     const located = await artifactEvidenceReference(root, user, candidate),
       target = preserveEvidenceExtension(located.path, filename),
       path = await withStorageMutationTimeout(`Restoring disabled SAAR ${candidate.filename}`, () =>
-        relocateUserEvidenceFile(root, located.path, located.ref, user, 'SAAR', target)
+        relocateUserEvidenceFile(root, located.path, located.ref, user, 'SAAR', target, '', undefined, answers)
       );
     return {
       artifact: {
@@ -870,7 +891,8 @@ export async function archiveAllUserEvidence(
     root: StorageRoot,
     onProgress?: (processed: number, total?: number, filename?: string) => void
   ) => Promise<DeleteEvidenceScanResult>,
-  onProgress?: (processed: number, total?: number, filename?: string) => void
+  onProgress?: (processed: number, total?: number, filename?: string) => void,
+  answers?: MoveAnswers
 ) {
   const ownershipUsers: DeletionEvidenceUser[] = systemUsers,
     deletingUser: DeletionEvidenceUser = user,
@@ -971,7 +993,9 @@ export async function archiveAllUserEvidence(
             sha256: recordedHashes.get(scanPathKey(item.path)),
             ref: item.ref
           },
-          signal
+          signal,
+          false,
+          answers
         )
       );
       moved.push({source: item.path, destination});
@@ -2186,10 +2210,12 @@ export async function archiveEvidenceBatch(
   candidates: ArchiveCandidate[],
   signal?: AbortSignal,
   allowReworkSource = false,
-  queued?: Set<string>
+  queued?: Set<string>,
+  answers?: MoveAnswers
 ): Promise<EvidenceMoveOutcome<string>[]> {
   if (!isPortableRoot(root))
     return settleEach(candidates, candidate => archiveEvidence(root, candidate, signal, allowReworkSource));
+  answers?.asked(candidates.length);
   return evidenceActionBatch(
     root,
     candidates.map(candidate => ({
@@ -2201,7 +2227,7 @@ export async function archiveEvidenceBatch(
       ...(fullRescanRunOpen ? {fullRescanRun: true} : {}),
       ...(candidate.dropFromRecords ? {dropFromRecords: true} : {})
     })),
-    archiveBatchPath(queued),
+    archiveBatchPath(queued, answers),
     signal
   );
 }
@@ -2259,7 +2285,8 @@ export async function unarchiveEvidenceBatch(
 export async function archiveArtifactsBatch(
   root: StorageRoot,
   owner: UserRecord,
-  artifacts: Artifact[]
+  artifacts: Artifact[],
+  answers?: MoveAnswers
 ): Promise<EvidenceMoveOutcome<string>[]> {
   const located = await settleEach(artifacts, artifact => artifactEvidenceReference(root, owner, artifact)),
     ready = located.flatMap((item, index) => {
@@ -2291,7 +2318,10 @@ export async function archiveArtifactsBatch(
         archiveEvidenceBatch(
           root,
           batch.map(item => item.candidate),
-          signal
+          signal,
+          false,
+          undefined,
+          answers
         )
       ),
     (item, outcome) => {

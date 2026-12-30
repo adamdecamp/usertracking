@@ -22,7 +22,7 @@ test('Reconciliation and the deleted-user archive use the operator-started listi
   // The queued deleted-user archive (commit-preparation.ts) is given the listing with the other storage operations.
   assert.match(
     preparation,
-    /storage\.archiveAllUserEvidence\(root, user as UserRecord, systemUsers, storage\.locateEvidenceForCheck\)/
+    /storage\.archiveAllUserEvidence\(\s*root,\s*user as UserRecord,\s*systemUsers,\s*storage\.locateEvidenceForCheck,\s*undefined,\s*answers\s*\)/
   );
   assert.match(page, /const queuedMoveStorage = \{[^}]*\blocateEvidenceForCheck,/);
   assert.doesNotMatch(

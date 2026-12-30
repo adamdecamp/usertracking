@@ -4,7 +4,6 @@ import type {
   PendingEvidenceMove,
   PendingEvidenceMoveWork
 } from '../domain/pending-evidence-moves.ts';
-import {validOrganizationFolderName} from '../document-renamer-utils.ts';
 import {changeDescription} from '../domain/change-description.ts';
 import {canonicalArtifactKind, disabledSaarFilename} from '../filename-utils.ts';
 
@@ -26,6 +25,11 @@ export type PendingEvidenceOperations = {
     user: DeletedUserEvidence,
     systemUsers: UserRecord[]
   ): Promise<{moved: {source: string; destination: string}[]; missingErrors: string[]; blockingErrors: string[]}>;
+  /**
+   * With the launcher: a move asked for so far was not answered as one that leaves the system folder as it is, so its
+   * file can have been moved there at once (MoveAnswers). A browser folder has no lines that wait, and says false.
+   */
+  movedAtOnce(): boolean;
   isArchived(path: string): boolean;
   isMissing(error: unknown): boolean;
   /** Errors that must stop the commit and use up no request, such as a lost shared-folder lease (stopsQueuedMoves). */
@@ -41,7 +45,7 @@ export type PendingEvidenceCommitResult = {
   users: UserRecord[];
   /** One line per finished or retained request, for the audit trail. */
   audit: string[];
-  /** The launcher could not queue the move of every file asked for: one can be made in the system folder already. */
+  /** A file can have been moved in the system folder already, so the lines may not wait for Commit. */
   movedAtOnce: boolean;
   /** Requests left in the queue because of a problem that may clear up (for example the shared folder was busy). */
   retained: number;
@@ -55,15 +59,6 @@ const order: Record<PendingEvidenceMoveWork, number> = {
   'archive-user': 2,
   'archive-file': 3,
   'archive-deleted-user': 4
-};
-/**
- * The launcher queues the move of a file in an organization's folder for the Commit. Any other file moves in the system
- * folder at once: always in an older layout, and in a Full Rescan also in a folder with a reserved name
- * (QueueCommittedArchive, MovesAtOnceInRun).
- */
-const moveIsQueued = (path: string | undefined) => {
-  const [root = '', organization = '', name] = (path ?? '').split(/[\\/]/);
-  return /^organizations$/i.test(root) && !!name && validOrganizationFolderName(organization);
 };
 const basename = (path: string) => path.replaceAll('\\', '/').split('/').at(-1) ?? path;
 
@@ -94,8 +89,6 @@ export async function runPendingEvidenceMoves(
   const retained: PendingEvidenceMove[] = [],
     audit: string[] = [],
     warnings: string[] = [],
-    // The recorded path of each file asked to move; one that is not known counts as moved at once.
-    asked: (string | undefined)[] = [],
     now = ops.now ?? (() => new Date().toISOString());
   const replaceUser = (next: UserRecord) => {
     users = users.map(user => (user.id === next.id ? next : user));
@@ -131,7 +124,6 @@ export async function runPendingEvidenceMoves(
           failed: string[] = [];
         const artifacts: Artifact[] = [],
           toArchive = user.artifacts.filter(artifact => !(artifact.path && ops.isArchived(artifact.path)));
-        asked.push(...toArchive.map(artifact => artifact.path));
         // With archiveMany, the user's files move together; each file's outcome is then handled exactly as one archive call was.
         let outcomes: ({ok: true; value: string} | {ok: false; error: unknown})[] | undefined,
           position = 0;
@@ -203,7 +195,6 @@ export async function runPendingEvidenceMoves(
           audit.push(`${lines}: SAAR restore for ${move.userLabel} skipped; the user already has an active SAAR`);
           continue;
         }
-        asked.push(...user.artifacts.map(artifact => artifact.path));
         const restored = await ops.restoreSaar(user);
         if (restored.artifact) {
           replaceUser(
@@ -234,7 +225,6 @@ export async function runPendingEvidenceMoves(
           audit.push(`${lines}: file renaming for ${move.userLabel} skipped; the user is no longer in this system`);
           continue;
         }
-        asked.push(...user.artifacts.map(artifact => artifact.path));
         const relabeled = await ops.relabel(user);
         replaceUser(relabeled.user);
         if (relabeled.issues) warnings.push(`${move.userLabel}: ${relabeled.detail}`);
@@ -242,7 +232,6 @@ export async function runPendingEvidenceMoves(
           `${lines}: ${move.userLabel}; renamed files to match the edited user${relabeled.issues ? `; ${relabeled.issues} kept at the prior name for Reconciliation: ${relabeled.detail}` : ''}`
         );
       } else if (move.work === 'archive-file' && move.file) {
-        asked.push(move.file.path);
         try {
           const destination = await ops.archive(
             {id: move.userId, last: '', first: '', organization: ''},
@@ -272,7 +261,6 @@ export async function runPendingEvidenceMoves(
           move.user,
           users.filter(item => item.systemId === system.id)
         );
-        asked.push(...result.moved.map(item => item.source));
         warnings.push(...result.missingErrors, ...result.blockingErrors);
         if (result.blockingErrors.length) retained.push(move);
         audit.push(
@@ -297,7 +285,7 @@ export async function runPendingEvidenceMoves(
     system: next,
     users,
     audit,
-    movedAtOnce: !asked.every(moveIsQueued),
+    movedAtOnce: ops.movedAtOnce(),
     retained: stays.length,
     warnings
   };
