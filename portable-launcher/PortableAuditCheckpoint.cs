@@ -17,8 +17,10 @@ using System.Threading;
 // When another computer has added entries since the checkpoint was saved (the newest file is longer, or newer days'
 // files follow it), an append checks the added entries only, as the continuation of the chain the checkpoint holds
 // (TailAuditCheckpoint). That does not read the earlier part of the newest file again, so the checkpoint is then
-// marked "history due". The mark is removed only by a complete verification. While it is set, a Full Access start
-// and a last-logon read make the complete verification first, exactly as they did before the mark existed.
+// marked "history due". The mark is removed only by a complete verification. While it is set, a last-logon read and a
+// Full Access start that makes the complete check make the complete verification first, exactly as they did before the
+// mark existed. A fast start (PortableStartQuick.cs) checks the added entries only, as an append does, and saves no
+// checkpoint: its background run then makes the complete verification.
 //
 // A newest file with the same length and only a new modification time is accepted the same way: nothing was added, so
 // it is not opened, its new time is remembered and the checkpoint is marked "history due". A change inside it that
@@ -26,9 +28,10 @@ using System.Threading;
 //
 // Any other difference (a file removed, renamed or inserted, a newest file that became shorter, added entries that do
 // not continue the chain) means the whole chain is verified again at once. A change to an older file is caught by
-// complete verification, which runs on Verify, in the Audit Log viewer and Operators list, at startup when a file
-// differs or history is due, before a start-up or last-logon read once the last complete verification is 7 days old,
-// and before an append once it is 30 days old.
+// complete verification, which runs on Verify Storage, in the Audit Log viewer and Operators list, at startup when a
+// file differs or history is due, for a start-up or last-logon read once the last complete verification is 7 days old,
+// and before an append once it is 30 days old. After a fast start it runs in the background; when the last one is 30
+// days old, before Full Access opens.
 internal sealed partial class PortableStorage
 {
     // Called with "list:<folder>" for each listing of the daily audit files and "stat:<filename>" for each daily file
@@ -381,7 +384,8 @@ internal sealed partial class PortableStorage
     private AuditState TailAuditCheckpoint(AuditState state, string[] current, AuditFileStamp changed)
     {
         int newest = state.FileStamps.Count - 1;
-        long covered = state.FileStamps[newest].Length;
+        long covered = state.FileStamps[newest].Length,
+            entries = state.Entries;
         if (covered <= 0)
             return null;
         try
@@ -404,6 +408,7 @@ internal sealed partial class PortableStorage
         {
             return null;
         }
+        state.AddedEntriesRead = state.Entries != entries;
         // The earlier part of the newest remembered file was not read again, so a complete verification is owed.
         state.HistoryDueSinceUtc =
             state.HistoryDueSinceUtc ?? DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);

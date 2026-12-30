@@ -300,20 +300,23 @@ test('startup reuses a recently fully verified audit checkpoint; explicit checks
     /cached = ReadAuditCheckpoint\(directory, true, false\);[\s\S]*?if \(cached != null && cached\.HistoryDueSinceUtc == null && AuditFullVerificationRecent\(cached, now, StartupAuditFullVerificationDays\)\)/,
     'startup reads every file length and time, never reads on from added entries, and uses the checkpoint only with no history due and a complete verification under 7 days old'
   );
-  assert.match(
-    launcher,
-    /VerifyLatest\(systemId, QueryValue\(target, "logical"\), String\.Equals\(QueryValue\(target, "audit"\), "startup", StringComparison\.Ordinal\)\)/
-  );
+  assert.match(launcher, /VerifyLatest\(systemId, QueryValue\(target, "logical"\), QueryValue\(target, "audit"\)\)/);
   assert.match(
     page,
-    /verify\?logical=\$\{encodeURIComponent\(systemId\)\}&audit=\$\{startup\?'startup':'manual'\}/,
-    'every check sends the audit value the launcher requires; only startup reuses the checkpoint'
+    /verify\?logical=\$\{encodeURIComponent\(systemId\)\}&audit=\$\{startup==='quick'\?'quick':startup\?'startup':'manual'\}/,
+    'every check sends the audit value the launcher requires; only a start reuses the checkpoint'
   );
   assert.equal(
     (page.match(/verifyMappedStorageHealth\([^)]*,true,true\)/g) ?? []).length,
-    4,
-    'the four startup, mapped-folder, switch-to-Full-Access, and reconnect paths use the startup check (R.A.P.T.O.R. has no system switch)'
+    2,
+    'Map System Folder and Reconnect make the complete start-up check'
   );
+  assert.equal(
+    (page.match(/verifyMappedStorageHealth\([^)]*,true,'quick'\)/g) ?? []).length,
+    2,
+    'the launch and Switch to Full Access make the quick check'
+  );
+  assert.equal((page.match(/verifyMappedStorageHealth\(/g) ?? []).length, 6 + 1, 'six calls and the declaration');
   for (const explicit of [
     'async function verifyStorage',
     "updateProcessing('Checking the Restored Records and Audit Log'"

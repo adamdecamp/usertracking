@@ -2,20 +2,36 @@
 export const movePhaseLabel = (phase: 'move-copy' | 'move-retire') =>
   phase === 'move-copy' ? 'Moving files on the system folder' : 'Removing old copies';
 
+/** The Commit waits for the start-up checks, or runs the ones that have not passed, before it copies anything. */
+export const startChecksPhase = 'start-checks';
+export const startChecksPhaseLabel = 'Finishing the start-up checks before Commit…';
+
+/** What the live progress of a Commit says below its phase. */
+export const publicationDetail = (progress: {phase: string; filename: string; total: number}) =>
+  progress.phase === startChecksPhase
+    ? 'Records and documents are copied to the system folder after the checks pass.'
+    : progress.filename
+      ? `Latest file: ${progress.filename}`
+      : progress.total
+        ? `${progress.total} evidence file${progress.total === 1 ? '' : 's'} planned.`
+        : 'Committing record changes.';
+
 export const publicationPhaseLabel = (phase: string) =>
-  phase === 'move-copy' || phase === 'move-retire'
-    ? movePhaseLabel(phase)
-    : phase === 'prepared'
-      ? 'Preparing Commit'
-      : phase === 'evidence-copy'
-        ? 'Copying Evidence to System Folder'
-        : phase === 'evidence-verified'
-          ? 'Verifying Copied Evidence'
-          : phase === 'manifest-committed'
-            ? 'Saving Records to System Folder'
-            : phase === 'local-completion'
-              ? 'Moving Local Files to Complete'
-              : 'Committing to System Folder';
+  phase === startChecksPhase
+    ? startChecksPhaseLabel
+    : phase === 'move-copy' || phase === 'move-retire'
+      ? movePhaseLabel(phase)
+      : phase === 'prepared'
+        ? 'Preparing Commit'
+        : phase === 'evidence-copy'
+          ? 'Copying Evidence to System Folder'
+          : phase === 'evidence-verified'
+            ? 'Verifying Copied Evidence'
+            : phase === 'manifest-committed'
+              ? 'Saving Records to System Folder'
+              : phase === 'local-completion'
+                ? 'Moving Local Files to Complete'
+                : 'Committing to System Folder';
 
 export function publicationPollDelay(signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {

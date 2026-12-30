@@ -189,7 +189,7 @@ test('logoff rechecks local evidence after a clean manual commit even when React
   );
   assert.match(
     statusPath,
-    /async function publishSystemWorkspace\([^]*?\{const queued=await recordQueuedMoves\(h,systemId,nextSystems,nextUsers,/,
+    /async function publishSystemWorkspace\([^]*?\{const queued=await afterStartChecks\(h,sessionId,\(\)=>recordQueuedMoves\(h,systemId,nextSystems,nextUsers,/,
     'publishSystemWorkspace runs the queued file moves before that preflight, for every shutdown path too.'
   );
   assert.match(

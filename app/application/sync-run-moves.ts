@@ -121,7 +121,8 @@ export const queuedMovesStopNote =
 /**
  * What a Sync that ends early says of the saved records. recorded: a Full Rescan with the launcher first ran the file
  * moves that record changes had queued and saved the records that gave (local-first PR 9f), so the records were saved
- * once before the scan.
+ * once before the scan. refused: the start-up checks have not passed, so the launcher did not take the Sync; nothing
+ * failed, and refusedPhase is its title.
  */
 export const syncEndedEarly = (recorded: boolean) =>
   recorded
@@ -131,12 +132,17 @@ export const syncEndedEarly = (recorded: boolean) =>
         paused:
           'Sync paused because Full Access was lost. Recording queued file moves ran first and saved the records. After that the saved records were not replaced.',
         failed:
-          'Sync failed. Recording queued file moves ran first and saved the records. After that the saved records were not replaced.'
+          'Sync failed. Recording queued file moves ran first and saved the records. After that the saved records were not replaced.',
+        refusedPhase: 'Sync stopped',
+        refused:
+          'Sync stopped. Recording queued file moves ran first and saved the records. No scan results were applied.'
       }
     : {
         stopped: 'Sync was stopped. No scan results or record changes were applied.',
         paused: 'Sync paused because Full Access was lost. The saved records were not replaced.',
-        failed: 'Sync failed. The saved records were not replaced.'
+        failed: 'Sync failed. The saved records were not replaced.',
+        refusedPhase: 'Sync not started',
+        refused: 'Sync not started. No scan results or record changes were applied.'
       };
 
 /**

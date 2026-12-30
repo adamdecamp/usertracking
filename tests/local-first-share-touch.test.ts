@@ -26,7 +26,10 @@ test("Session Commit sends its queued file moves' audit lines as one batch", () 
     page.indexOf('const recordQueuedMoves=(') >= 0 && publish.includes('async function publishSystemWorkspace'),
     'recordQueuedMoves and publishSystemWorkspace must still precede publishRecords in app/page.tsx'
   );
-  assert.match(publish, /\{const queued=await recordQueuedMoves\(h,systemId,nextSystems,nextUsers,/);
+  assert.match(
+    publish,
+    /\{const queued=await afterStartChecks\(h,sessionId,\(\)=>recordQueuedMoves\(h,systemId,nextSystems,nextUsers,/
+  );
   assert.match(publish, /audit:async lines=>warnAuditFailure\(await appendAudits\(lines,systemId\)\)/);
   assert.match(preparation, /if\(result\.audit\.length\)await input\.audit\(result\.audit\);/);
   assert.doesNotMatch(

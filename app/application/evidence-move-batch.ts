@@ -1,4 +1,4 @@
-import {SessionLeaseLostError} from '../portable-request-utils.ts';
+import {SessionLeaseLostError, startChecksError} from '../portable-request-utils.ts';
 
 /**
  * Sync organizes and renames files in batches of this many per launcher request. A batch
@@ -46,7 +46,13 @@ export function evidenceMoveOutcomes<Raw, Value>(
       typeof entry.error === 'string' && entry.error.trim()
         ? entry.error.trim()
         : 'The evidence file could not be changed.';
-    return {ok: false, error: entry.leaseLost === true ? new SessionLeaseLostError(message) : new Error(message)};
+    return {
+      ok: false,
+      error:
+        entry.leaseLost === true
+          ? new SessionLeaseLostError(message)
+          : (startChecksError(message) ?? new Error(message))
+    };
   });
 }
 

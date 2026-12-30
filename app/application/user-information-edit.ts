@@ -7,6 +7,7 @@ import {
   saarLabelFromFilename
 } from '../filename-utils.ts';
 import type {Artifact, UserRecord} from '../domain/tracker-models.ts';
+import {stopsQueuedMoves} from '../portable-request-utils.ts';
 
 export type BestEffortFailure<T> = {item: T; reason: string};
 
@@ -15,11 +16,16 @@ export type BestEffortResult<T, R> = {
   failures: BestEffortFailure<T>[];
 };
 
+/**
+ * Renames a user's files to match the record. An error that isFatal accepts is thrown, so that the queued request is
+ * kept; Apply accepts none, because a file it could not rename stays in the Sync review.
+ */
 export async function relabelArtifactsForUserIdentity<TLocated extends {path: string}>(
   previous: UserRecord,
   next: UserRecord,
   locate: (artifact: Artifact) => Promise<TLocated>,
-  relocate: (artifact: Artifact, targetFilename: string, located: TLocated) => Promise<string>
+  relocate: (artifact: Artifact, targetFilename: string, located: TLocated) => Promise<string>,
+  isFatal: (error: unknown) => boolean = stopsQueuedMoves
 ) {
   const result = await runBestEffort(
     previous.artifacts,
@@ -49,7 +55,8 @@ export async function relabelArtifactsForUserIdentity<TLocated extends {path: st
       const path = await relocate(artifact, targetFilename, located);
       return {before: artifact, after: {...artifact, filename: targetFilename, path}};
     },
-    error => errorDetail(error, 'The evidence file could not be relabeled.')
+    error => errorDetail(error, 'The evidence file could not be relabeled.'),
+    isFatal
   );
   return {
     moves: result.completed,
@@ -103,11 +110,13 @@ export function userInformationEditNotice(
  * Runs independent evidence corrections sequentially so one stale or missing
  * file cannot prevent the remaining files or the user record from being
  * corrected. Storage mutations remain sequential to preserve launcher locks.
+ * An error that isFatal accepts is thrown at once instead.
  */
 export async function runBestEffort<T, R>(
   items: readonly T[],
   operation: (item: T) => Promise<R>,
-  describeError: (error: unknown) => string
+  describeError: (error: unknown) => string,
+  isFatal: (error: unknown) => boolean = () => false
 ): Promise<BestEffortResult<T, R>> {
   const completed: R[] = [];
   const failures: BestEffortFailure<T>[] = [];
@@ -115,6 +124,7 @@ export async function runBestEffort<T, R>(
     try {
       completed.push(await operation(item));
     } catch (error) {
+      if (isFatal(error)) throw error;
       failures.push({item, reason: describeError(error)});
     }
   }

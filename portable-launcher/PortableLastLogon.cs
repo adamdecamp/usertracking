@@ -7,8 +7,9 @@ internal sealed partial class PortableStorage
 {
     private const int StartupAuditFullVerificationDays = 7;
 
-    // An append may go on from the checkpoint for longer, because every Full Access start and last-logon read in
-    // between still makes the complete verification after 7 days or when history is due.
+    // An append may go on from the checkpoint for longer, because every Full Access start in between has the complete
+    // verification made after 7 days or when history is due (before Full Access opens, or after a fast start in the
+    // background), and so does every last-logon read. A fast start goes on from the checkpoint for as long.
     private const int AppendAuditFullVerificationDays = 30;
 
     /// <summary>True when the checkpoint's last complete chain verification ran less than the given days ago.</summary>
@@ -26,8 +27,9 @@ internal sealed partial class PortableStorage
             && now - fullyVerified < TimeSpan.FromDays(days);
     }
 
-    // Startup reuses this Windows user's protected checkpoint when every audit filename, length, and
-    // modification time still matches it, no history is due (an append on this computer went on from entries
+    // The audit check of a start that makes the complete check, and of Commit when it makes the start-up checks itself.
+    // It reuses this Windows user's protected checkpoint when every audit filename, length, and modification time
+    // still matches it, no history is due (an append on this computer went on from entries
     // another computer added, without reading the whole history) and a complete chain verification ran within the
     // last week. Otherwise, and for another Windows user or computer, startup verifies the whole chain. Explicit
     // verification, restoration, and audit viewing always verify the whole chain.

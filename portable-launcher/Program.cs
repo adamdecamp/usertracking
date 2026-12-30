@@ -952,7 +952,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                         );
                         return;
                     }
-                    if (await RefuseForStartChecks(stream, systemId, action, parts[0]))
+                    if (await RefuseForStartChecks(stream, systemId, action, parts[0], target))
                         return;
                     string response;
                     if (
@@ -1151,7 +1151,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                     else if (action == "catalog-restore-previous" && parts[0] == "POST")
                         response = RestoreEarlierRecords(systemId, target);
                     else if (action == "workspace-publish" && parts[0] == "POST")
-                        response = storage.PublishWorkspace(systemId, requestBody);
+                        response = storage.PublishForSession(systemId, requestBody, leaseSession);
                     else if (action == "commit-start" && parts[0] == "POST")
                         response = StartCommitJob(systemId, requestBody, leaseSession, target);
                     else if (action == "commit-status" && parts[0] == "GET")
@@ -1176,7 +1176,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                         response = storage.VerifyLatest(
                             systemId,
                             QueryValue(target, "logical"),
-                            String.Equals(QueryValue(target, "audit"), "startup", StringComparison.Ordinal)
+                            QueryValue(target, "audit")
                         );
                     else if (action == "sync-cache-clear" && parts[0] == "POST")
                         response = storage.ClearEvidenceValidationCache(systemId);
@@ -1444,6 +1444,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                 }
                 catch (Exception ex)
                 {
+                    if (AnswerStartChecksRefusal(stream, systemId, action, recoveryRunId, ex))
+                        return;
                     Program.WriteLocalError("Windows launcher storage operation " + CleanError(storageAction), ex);
                     if (!String.IsNullOrWhiteSpace(recoveryRunId))
                         try
@@ -1459,8 +1461,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                             );
                         }
                         catch { }
-                    // commit-start's answers given before any job state existed keep their text and answer 409.
-                    bool conflict = ex is CommitStartConflictException;
+                    bool conflict = ex is CommitStartConflictException; // keeps its text and is answered 409
                     string message =
                         (conflict ? ex.Message : StorageError(ex, storageAction))
                         + (

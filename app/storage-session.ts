@@ -16,6 +16,8 @@ import {
   PortableRequestTimeoutError,
   PortableStorageBusyError,
   SessionLeaseLostError,
+  StartChecksUnfinishedError,
+  startChecksRefusal,
   type PortableRequestInit
 } from './portable-request-utils';
 import {storageWorkInProgress, type AccessMode} from './session-utils';
@@ -48,6 +50,7 @@ import {pendingPublicationRefusal, staleTakeOverNotice} from './application/pend
 import {notify} from './components/NotificationCenter';
 import {auditEntryParts} from './application/audit-entry';
 import {leaseRenewedRecently} from './application/lease-renewal';
+import {fullRescanRefusal} from './application/start-checks';
 import {
   isQuickLauncherStep,
   slowLauncherRequestNote,
@@ -387,6 +390,52 @@ export async function requireActiveLease(root: StorageRoot) {
   const result = await renewOrReacquireLease(root, sessionId);
   if (!result.acquired) throw new SessionLeaseLostError(leaseHolderMessage(result));
 }
+/**
+ * Asked before a Full Rescan with the launcher begins, while its saved review, the moves held for it and the queue are
+ * untouched. The lease is renewed first, because the last report can be a minute old or from an earlier Full Access.
+ */
+export async function requireChecksForFullRescan(root: StorageRoot, sessionId: string) {
+  if (!isPortableRoot(root)) return;
+  const refusal = fullRescanRefusal(await currentStartChecks(root, sessionId));
+  if (refusal) throw new StartChecksUnfinishedError(refusal);
+}
+/** The launcher's start-up checks now. A lease that had to be taken again names none, so it is renewed once more. */
+async function currentStartChecks(root: PortableRoot, sessionId: string) {
+  for (let attempt = 1; ; attempt++) {
+    const lease = await renewOrReacquireLease(root, sessionId);
+    if (!lease.acquired) throw new SessionLeaseLostError(leaseHolderMessage(lease));
+    const checks = lastStartChecks(root, sessionId);
+    if (checks || attempt === 2) return checks;
+  }
+}
+/**
+ * Does the first step of a Commit, which hands the queued file moves to the launcher. The launcher queues them at any
+ * time, except a file in an older folder layout, which it moves at once and so refuses while the start-up checks run.
+ * The Commit then waits for the checks and does the step again. Checks that did not pass keep the refusal.
+ */
+export async function afterStartChecks<T>(
+  root: StorageRoot,
+  sessionId: string,
+  step: () => Promise<T>,
+  onWait: () => void,
+  signal?: AbortSignal,
+  pollMs = 5000
+): Promise<T> {
+  try {
+    return await step();
+  } catch (error) {
+    if (!(error instanceof StartChecksUnfinishedError) || !isPortableRoot(root)) throw error;
+    let checks = await currentStartChecks(root, sessionId);
+    while (checks?.state === 'running') {
+      onWait();
+      await new Promise(resolve => setTimeout(resolve, pollMs));
+      throwIfSyncCancelled(signal);
+      checks = await currentStartChecks(root, sessionId);
+    }
+    if (checks?.state !== 'passed') throw error;
+  }
+  return step();
+}
 export async function verifyBrowserAudit(directory: FileSystemDirectoryHandle) {
   const names: string[] = [];
   for await (const [name, entry] of (directory as DirectoryWithEntries).entries()) {
@@ -571,6 +620,8 @@ export async function reportOperationalError(
   systemId = trackerWindow().__activeSystemId,
   options?: {audit?: boolean; fallback?: string}
 ) {
+  const refusal = startChecksRefusal(error, context);
+  if (refusal) return refusal;
   const detail = errorDetail(error, options?.fallback),
     reportDetail = errorReportDetail(error, options?.fallback),
     root = systemId ? rootFor(systemId) : undefined,

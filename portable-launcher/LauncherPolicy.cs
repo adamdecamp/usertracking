@@ -170,7 +170,10 @@ internal static class LauncherPolicy
     // its system folder have passed in this launcher run when it holds Full Access, its lease check reads the fence
     // (so it is not a local-copy-only action), it is a POST or DELETE, and it is not exempt below. That is the
     // default for every action, so a new action that reaches the system folder is refused without being listed.
-    internal static bool StartChecksGated(string action, string method)
+    //
+    // full is the request's own "full" value, or null when it names none. It decides for the two parts of a Sync that
+    // take one (StartChecksLocalSync).
+    internal static bool StartChecksGated(string action, string method, string full = null)
     {
         return (
                 String.Equals(method, "POST", StringComparison.Ordinal)
@@ -178,10 +181,24 @@ internal static class LauncherPolicy
             )
             && StorageActionRequiresLease(action, method)
             && LeaseCheckReadsFence(action, method)
-            && !StartChecksExempt(action);
+            && !StartChecksExempt(action)
+            && !StartChecksLocalSync(action, full);
     }
 
-    // The actions the choke point lets through while the checks have not passed, each with its reason.
+    // A daily Sync works on the local copy, and a Full Rescan (full=1, as the handlers read it) on the system folder. A
+    // request that does not say which is taken as a Full Rescan.
+    internal static bool StartChecksLocalSync(string action, string full)
+    {
+        return (
+                String.Equals(action, "sync-pipeline", StringComparison.Ordinal)
+                || String.Equals(action, "rework-retention", StringComparison.Ordinal)
+            )
+            && full != null
+            && !String.Equals(full, "1", StringComparison.Ordinal);
+    }
+
+    // The actions the choke point lets through while the checks have not passed, each with its reason. Their lease check
+    // still reads the fence (StorageActionWritesOnlyLocalCopy does not name them).
     internal static bool StartChecksExempt(string action)
     {
         action = action ?? "";
@@ -199,7 +216,51 @@ internal static class LauncherPolicy
             || String.Equals(action, "audit-batch", StringComparison.Ordinal)
             || String.Equals(action, "error-report", StringComparison.Ordinal)
             // The Full Access hold: lock files only.
-            || action.StartsWith("lease-", StringComparison.Ordinal);
+            || action.StartsWith("lease-", StringComparison.Ordinal)
+            || StartChecksKeepsToLocalCopy(action)
+            || StartChecksGuardedInHandler(action);
+    }
+
+    // The handlers were followed to their last write: files on this computer, and at most an audit entry.
+    private static bool StartChecksKeepsToLocalCopy(string action)
+    {
+        // Documents go into the local copy, Compress refuses a file that is not there, and closing a Sync run, clearing
+        // the evidence cache and postponing a recovery item each write one local file.
+        return String.Equals(action, "evidence", StringComparison.Ordinal)
+            || String.Equals(action, "evidence-pdf", StringComparison.Ordinal)
+            || String.Equals(action, "compress", StringComparison.Ordinal)
+            || String.Equals(action, "sync-commit", StringComparison.Ordinal)
+            || String.Equals(action, "sync-cache-clear", StringComparison.Ordinal)
+            || String.Equals(action, "recovery-defer", StringComparison.Ordinal)
+            // These open File Explorer.
+            || String.Equals(action, "workspace-open", StringComparison.Ordinal)
+            || String.Equals(action, "file-location", StringComparison.Ordinal)
+            // The one write to the system folder is an audit entry, as for "audit" above.
+            || String.Equals(action, "outlook-draft", StringComparison.Ordinal)
+            || String.Equals(action, "outlook-folder", StringComparison.Ordinal)
+            || String.Equals(action, "outlook-intake", StringComparison.Ordinal)
+            || String.Equals(action, "outlook-sender", StringComparison.Ordinal)
+            || String.Equals(action, "outlook-held", StringComparison.Ordinal)
+            || String.Equals(action, "workspace-recovery-export", StringComparison.Ordinal);
+    }
+
+    // These queue a change of a file in the system folder for Commit, or change a file of the local copy. The few files
+    // that cannot be queued are changed in the system folder at once: the handler refuses those itself, before its first
+    // write there (RecoverTransactionsForChange). Choosing files to unarchive only lists them while the checks have not
+    // passed.
+    internal static bool StartChecksGuardedInHandler(string action)
+    {
+        return String.Equals(action, "archive", StringComparison.Ordinal)
+            || String.Equals(action, "organize", StringComparison.Ordinal)
+            || String.Equals(action, "normalize-date", StringComparison.Ordinal)
+            || String.Equals(action, "relabel-user-evidence", StringComparison.Ordinal)
+            || String.Equals(action, "rework", StringComparison.Ordinal)
+            || String.Equals(action, "unarchive", StringComparison.Ordinal)
+            || String.Equals(action, "organize-batch", StringComparison.Ordinal)
+            || String.Equals(action, "normalize-batch", StringComparison.Ordinal)
+            || String.Equals(action, "evidence-batch", StringComparison.Ordinal)
+            || String.Equals(action, "unarchive-select-folder", StringComparison.Ordinal)
+            || String.Equals(action, "unarchive-select-files", StringComparison.Ordinal);
     }
 
     internal static int StorageQueueWaitMilliseconds(string action, string method)

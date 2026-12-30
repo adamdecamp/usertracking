@@ -327,52 +327,64 @@ internal sealed partial class PortableStorage
     {
         try
         {
-            string root = LocalSaarCopiesRoot(workspaceRoot);
-            if (!Directory.Exists(root))
-                return;
-            foreach (string directory in Directory.EnumerateDirectories(root).ToArray())
-            {
-                string id = Path.GetFileName(directory);
-                if (!SaarRequestFolderName(id))
-                    continue;
-                foreach (
-                    string file in Directory.EnumerateFiles(directory, "*.pdf", SearchOption.TopDirectoryOnly).ToArray()
-                )
+            foreach (Tuple<string, string, string> copy in MismatchedSaarCopies(systemId, workspaceRoot, database))
+                try
                 {
-                    string name = Path.GetFileName(file),
-                        recorded = SaarCopyName(name) ? RecordedSaarCopyHash(database, systemId, id, name) : null;
-                    if (
-                        recorded == null
-                        || String.Equals(LocalSaarSidecarHash(file), recorded, StringComparison.OrdinalIgnoreCase)
-                    )
-                        continue;
-                    try
-                    {
-                        string moved = QuarantineSaarCopy(workspaceRoot, id, file);
-                        QueueRecoveryRetry(
-                            systemId,
-                            "",
-                            "saar-copy-quarantine",
-                            Sha256("saar-copy-quarantine-v1\n" + id + "\n" + name + "\n" + recorded),
-                            "",
-                            "The local SAAR copy "
-                                + id
-                                + "\\"
-                                + name
-                                + " differs from the copy of that name in the records in the system folder, so it was set aside as "
-                                + SaarQuarantineDirectoryName
-                                + "\\"
-                                + moved
-                                + " in the local copy. RAPTOR will not use or publish it."
-                        );
-                    }
-                    catch (IOException) { }
-                    catch (UnauthorizedAccessException) { }
+                    string id = copy.Item1,
+                        name = Path.GetFileName(copy.Item2),
+                        moved = QuarantineSaarCopy(workspaceRoot, id, copy.Item2);
+                    QueueRecoveryRetry(
+                        systemId,
+                        "",
+                        "saar-copy-quarantine",
+                        Sha256("saar-copy-quarantine-v1\n" + id + "\n" + name + "\n" + copy.Item3),
+                        "",
+                        "The local SAAR copy "
+                            + id
+                            + "\\"
+                            + name
+                            + " differs from the copy of that name in the records in the system folder, so it was set aside as "
+                            + SaarQuarantineDirectoryName
+                            + "\\"
+                            + moved
+                            + " in the local copy. RAPTOR will not use or publish it."
+                    );
                 }
-            }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+
+    // The local copies with another SHA-256 than the records give for that name: request, file and recorded SHA-256.
+    private static IEnumerable<Tuple<string, string, string>> MismatchedSaarCopies(
+        string systemId,
+        string workspaceRoot,
+        Dictionary<string, object> database
+    )
+    {
+        string root = LocalSaarCopiesRoot(workspaceRoot);
+        if (!Directory.Exists(root))
+            yield break;
+        foreach (string directory in Directory.EnumerateDirectories(root).ToArray())
+        {
+            string id = Path.GetFileName(directory);
+            if (!SaarRequestFolderName(id))
+                continue;
+            foreach (
+                string file in Directory.EnumerateFiles(directory, "*.pdf", SearchOption.TopDirectoryOnly).ToArray()
+            )
+            {
+                string name = Path.GetFileName(file),
+                    recorded = SaarCopyName(name) ? RecordedSaarCopyHash(database, systemId, id, name) : null;
+                if (
+                    recorded != null
+                    && !String.Equals(LocalSaarSidecarHash(file), recorded, StringComparison.OrdinalIgnoreCase)
+                )
+                    yield return Tuple.Create(id, file, recorded);
+            }
+        }
     }
 
     /// <summary>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {auditEntryLimit, auditEntryParts} from '../app/application/audit-entry.ts';
-import {sessionStartLineLength, startupCheckTimer, startupCheckTimes} from '../app/application/storage-verification.ts';
+import {startupCheckTimer, startupCheckTimes} from '../app/application/storage-verification.ts';
 import {decodeLeaseAcquireResponse, leaseAcquireStages} from '../app/infrastructure/portable-contracts.ts';
 import {readSource} from './support/read-source.ts';
 
@@ -29,15 +29,9 @@ const day = 24 * 60 * 60 * 1000,
   checkText =
     'system folder check 131.3 s (records 19.9 s; audit log 95.0 s, file sizes and times; backup 30.4 s; local copy 3.0 s)',
   source = (path: string) => readSource(new URL(path, import.meta.url), 'utf8'),
-  // The session-start line's own words, from the page itself.
-  sessionStart = (() => {
-    const found =
-      /`(FULL ACCESS SESSION START: startup health verified;[^`]*)\$\{times\.auditSuffix\(verification\)\}`/.exec(
-        source('../app/page.tsx')
-      );
-    assert.ok(found?.[1]);
-    return found[1].replace('${verification.manifestSha256}', hash);
-  })(),
+  // The words of the session-start line before its times, of a start that made the complete check.
+  opened = {deferred: false, manifestSha256: hash, auditEntries: 1_234},
+  sessionStart = `FULL ACCESS SESSION START: startup health verified; manifest SHA-256 ${hash}; selected saved folder mapping restored`,
   timed = async (fullAccessMs: number, checkMs: number, lease: object) => {
     let clock = 0;
     const timer = startupCheckTimer(() => clock),
@@ -144,9 +138,10 @@ test('the parts are worded in full, and left out when the launcher sent none', (
 });
 
 test('the audit line has the short words, stays one entry, and always names the longest stages', async () => {
-  assert.equal(sessionStart.length, sessionStartLineLength, 'the room is counted from the line the page writes');
+  assert.equal(startupCheckTimer().sessionStart(opened), sessionStart, 'without times: the line as before');
   const line = async (fullAccessMs: number, checkMs: number, lease: object) => {
-    const text = sessionStart + (await timed(fullAccessMs, checkMs, lease)).auditSuffix(check);
+    const text = (await timed(fullAccessMs, checkMs, lease)).sessionStart({...opened, ...check});
+    assert.ok(text.startsWith(sessionStart));
     assert.ok(text.length <= auditEntryLimit, `${text.length} characters`);
     assert.deepEqual(auditEntryParts(text), [text], 'a second entry would count as an action of the session');
     return text.slice(sessionStart.length);
@@ -180,6 +175,34 @@ test('the audit line has the short words, stays one entry, and always names the 
       new RegExp(`replace ${((9_800 * factor) / 1000).toFixed(1).replace('.', '\\.')}[,)]`)
     );
   }
+});
+
+test('a fast start says in the audit log what was checked and what still runs, in one entry', async () => {
+  const quick = {deferred: true, manifestSha256: hash, auditEntries: 1_234},
+    words = `FULL ACCESS SESSION START: lock held; records checksum ${hash} and audit entries to 1234 checked; records sections, backup and audit history checks running; selected saved folder mapping restored`;
+  assert.equal(startupCheckTimer().sessionStart(quick), words);
+  const result = {
+    auditVerification: 'new-lines' as const,
+    stageMilliseconds: {records: 900, audit: 1_200, backup: 0, localCopy: 100}
+  };
+  assert.equal(
+    (await timed(24_100, 2_300, {stageMilliseconds: stages})).sessionStart({...quick, ...result}),
+    `${words}; STARTUP CHECK TIMES: taking Full Access 24.1 s (open 3.0, read 2.1, write 1.6, replace 9.8, read back 2.0, tidy up 1.2, rest 1.6); system folder check 2.3 s (records 0.9 s; audit log 1.2 s, added entries; local copy 0.1 s)`,
+    'the longest stages of the lock are still named'
+  );
+  // The longest numbers both sides accept, and more entries than any audit log holds.
+  const longest = Object.fromEntries(leaseAcquireStages.map(key => [key, day])),
+    full = (
+      await timed(1_000 * day, 1_000 * day, {stageMilliseconds: longest, writeAttempt: 100, copyFallback: true})
+    ).sessionStart({
+      deferred: true,
+      manifestSha256: hash,
+      auditEntries: 999_999_999,
+      auditVerification: 'verified-checkpoint',
+      stageMilliseconds: {records: day, audit: day, backup: day, localCopy: day}
+    });
+  assert.ok(full.length <= auditEntryLimit, `${full.length} characters`);
+  assert.deepEqual(auditEntryParts(full), [full]);
 });
 
 test('the status line names every part in full', async () => {

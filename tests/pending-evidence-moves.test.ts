@@ -526,8 +526,9 @@ test('record changes queue their file moves, and every publish runs them before 
   assert.ok(
     page.indexOf('const recordQueuedMoves=(') >= 0 &&
       publish.indexOf('drainQueuedEvidenceMoves({') >= 0 &&
-      publish.indexOf('drainQueuedEvidenceMoves({') < publish.indexOf('const queued=await recordQueuedMoves(') &&
-      publish.indexOf('const queued=await recordQueuedMoves(') <
+      publish.indexOf('drainQueuedEvidenceMoves({') <
+        publish.indexOf('const queued=await afterStartChecks(h,sessionId,()=>recordQueuedMoves(') &&
+      publish.indexOf('const queued=await afterStartChecks(h,sessionId,()=>recordQueuedMoves(') <
         publish.indexOf('publishRecords(h,systemId,queued.systems,queued.users,signal,onPhase,background)'),
     'queued moves finish before the database is published'
   );
