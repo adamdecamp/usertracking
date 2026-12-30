@@ -257,14 +257,19 @@ export async function pollCommitJob(
   }
 }
 
-/** The PublishResponse the Commit summary reads, from a completed job's status (the job audits what it published). */
-export function completedCommitResponse(status: CommitJobStatus): PublishResponse {
+/**
+ * The PublishResponse the Commit summary reads, from a completed job's status (the job audits what it published).
+ * auditOnly: only audit lines waited before the job. It completes only once they are in the audit log (AuditCommitJob),
+ * so the answer says that they were written, as a foreground Commit's does.
+ */
+export function completedCommitResponse(status: CommitJobStatus, auditOnly = false): PublishResponse {
   if (status.outcome !== 'completed') throw new BackgroundCommitFailedError(status);
   return {
     ...status.summary,
     publishedFiles: status.publishedFiles,
     completedFiles: status.completedFiles,
     completionErrors: status.warnings,
-    manifestSha256: status.finalManifestSha256
+    manifestSha256: status.finalManifestSha256,
+    waitingAudit: auditOnly && status.summary.noChanges ? 'written' : undefined
   };
 }

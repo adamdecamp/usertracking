@@ -7,6 +7,7 @@ import type {SystemRecord, UserExtractionProvenance, UserRecord} from './domain/
 import type {SyncJobCheckpoint} from './application/sync-job-state.ts';
 import type {SyncSaarReturn} from './application/sync-saar-returns.ts';
 import type {CachedMappingContract} from './infrastructure/portable-contracts.ts';
+import type {WaitingAuditLine} from './infrastructure/launcher-response-decoders.ts';
 
 export type DirectoryWithEntries = FileSystemDirectoryHandle & {
   entries: () => AsyncIterableIterator<[string, FileSystemHandle]>;
@@ -207,6 +208,9 @@ export type AuditView = {
   lastTimestamp?: string | null | undefined;
   headHash: string;
   recent: AuditEntry[];
+  /** The lines that wait for Commit on this computer (AuditViewResponse); not set in browser mode. */
+  waitingCount?: number | undefined;
+  waiting?: WaitingAuditLine[] | undefined;
 };
 export type CachedMapping = CachedMappingContract;
 export type StorageHealth = {

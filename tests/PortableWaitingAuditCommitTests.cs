@@ -237,7 +237,11 @@ internal static partial class PortableStorageTests
                     && Equals(twice["sharedPublished"], true)
                     && Logged(fixture, "EDIT SYSTEM: two") == 0
                     && WaitingCount(fixture) == 1
-                    && Strings(twice["completionErrors"]).Any(error => error.Contains("The audit log is busy.")),
+                    && Strings(twice["completionErrors"])
+                        .Any(error =>
+                            error.Contains("Some audit lines were not confirmed")
+                            && error.Contains("The audit log is busy.")
+                        ),
                 "A log that stays busy leaves the lines waiting, and the Commit succeeds and says so."
             );
             fixture.Revision--;

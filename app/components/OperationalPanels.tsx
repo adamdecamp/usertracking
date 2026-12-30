@@ -1,4 +1,5 @@
-import type {AuditEntry} from '../audit-utils';
+import type {AuditView} from '../tracker-workflow-types';
+import {waitingAuditWords} from '../application/waiting-audit';
 import {
   recoveryAction,
   recoveryDetail,
@@ -13,18 +14,9 @@ import type {CatalogRecoveryStatus, RecoveryCenterController, RecoveryStatus} fr
 import {AccessibleModal} from './AccessibleModal';
 import {StatusLine} from './StatusLine';
 import {MoveReviewSection} from './RecoveryPanel';
+import {WaitingAuditLines} from './WaitingAuditLines';
 import type {MoveReviewItem} from '../application/move-review.ts';
 
-type AuditView = {
-  healthy: boolean;
-  entries: number;
-  files: number;
-  legacyFiles: number;
-  firstTimestamp?: string | null | undefined;
-  lastTimestamp?: string | null | undefined;
-  headHash: string;
-  recent: AuditEntry[];
-};
 export function RecoveryCenterModal({
   status,
   catalog,
@@ -305,6 +297,7 @@ export function AuditLogModal({
   error: string;
   onExportReceipt: () => void;
 }) {
+  const waiting = view ? waitingAuditWords(view) : undefined;
   return (
     <>
       <p className="eyebrow">Reports &amp; Oversight</p>
@@ -336,8 +329,14 @@ export function AuditLogModal({
           </button>
           <p className="hint">
             Keep the receipt outside the system folder. An auditor can later compare it with the audit log to confirm
-            that earlier entries were not changed or removed.
+            that earlier entries were not changed or removed.{waiting && ` ${waiting.receipt}`}
           </p>
+          {waiting && (
+            <>
+              <WaitingAuditLines words={waiting} lines={view.waiting ?? []} />
+              <h3>Verified Entries</h3>
+            </>
+          )}
           {view.recent.length ? (
             <div className="audit-list">
               {view.recent.map(entry => (

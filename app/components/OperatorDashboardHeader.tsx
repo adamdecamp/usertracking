@@ -69,7 +69,9 @@ export function OperatorDashboardHeader(props: Props) {
     commitReady = Boolean(
       props.sessionChanges.databaseChangePending ||
       props.sessionChanges.pendingEvidenceCount ||
-      props.sessionChanges.pendingFileCount
+      props.sessionChanges.pendingFileCount ||
+      // Also when only audit lines wait.
+      props.sessionChanges.state === 'pending'
     );
   const [openMenu, setOpenMenu] = useState<'users' | 'reports' | 'tools' | null>(null),
     menuGroup = useRef<HTMLDivElement>(null);
