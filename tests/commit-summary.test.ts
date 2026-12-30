@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {completedCommitResponse, decodeCommitJobStatus} from '../app/application/background-commit.ts';
 import {
   auditLinesWaitText,
+  backgroundPublishedMessage,
   committedChanges,
   commitWorkWords,
   nothingCommittedWords,
@@ -66,6 +68,59 @@ test('a Commit without record or document changes says what became of the audit 
     /AppendWaitingShareMoveAudit\(job\.SystemId\);[^]*?job\.AuditRecorded = true;/
   );
   assert.match(page, /nothingCommittedWords\(result,handOff\.started,warning\)/);
+});
+
+test('a background Commit with only audit lines to write says the same as a foreground one', () => {
+  const answer = (auditOnly: boolean | undefined, noChanges = true) =>
+      completedCommitResponse(
+        decodeCommitJobStatus({
+          enabled: true,
+          active: false,
+          jobId: 'job-1',
+          handedOff: true,
+          error: '',
+          nextRetryUtc: '',
+          progressPhase: '',
+          finalManifestSha256: '',
+          publishedFiles: 0,
+          completedFiles: 0,
+          warnings: [],
+          phase: 'done',
+          outcome: 'completed',
+          processed: 0,
+          total: 0,
+          summary: {saved, noChanges, evidenceFastPath: true}
+        }),
+        auditOnly
+      ),
+    written = answer(true),
+    other = answer(undefined);
+  assert.equal(written.waitingAudit, 'written');
+  assert.deepEqual(
+    nothingCommittedWords(written, true, ''),
+    nothingCommittedWords({waitingAudit: 'written'}, false, '')
+  );
+  assert.equal(
+    backgroundPublishedMessage(written),
+    'The waiting audit lines were written to the audit log. Records and evidence files were not changed.'
+  );
+  // More than audit lines waited: a job that took over from one that stopped may have found the records committed.
+  assert.equal(other.waitingAudit, undefined);
+  assert.equal(nothingCommittedWords(other, true, '').title, 'No Pending Changes');
+  assert.equal(backgroundPublishedMessage(other), 'No record or document changes were left to commit.');
+  // Records or documents were committed.
+  const committed = answer(true, false);
+  assert.equal(committed.waitingAudit, undefined);
+  assert.equal(backgroundPublishedMessage(committed), 'Session committed to the system folder in the background.');
+  assert.match(page, /message:backgroundPublishedMessage\(result\)/);
+});
+
+test('the page puts the words of a Commit in their places', () => {
+  assert.match(page, /onPhase\?\.\('Preparing Evidence',work\.preparing\)/);
+  assert.match(page, /onPhase\?\.\('Committing to System Folder',work\.committing\)/);
+  assert.match(page, /updateHealth\(systemId,\{status:'saving',message:work\.saving\}\)/);
+  assert.match(page, /message:publishedMessage\(result\)/);
+  assert.match(page, /finishProcessing\(words\.title,1,1,words\.detail,'checks'\)/);
 });
 
 test('the status line after a Commit', () => {
@@ -138,7 +193,8 @@ test('a Commit under way names only audit lines when nothing else waits', () => 
   assert.deepEqual(commitWorkWords(status, true), {
     preparing: 'Only audit lines wait for Commit; evidence files are not processed.',
     committing: 'Writing the waiting audit lines to the audit log.',
-    saving: 'Writing the waiting audit lines to the audit log…'
+    saving: 'Writing the waiting audit lines to the audit log…',
+    auditOnly: true
   });
   assert.deepEqual(commitWorkWords(status, false), records, 'the records on screen are not saved locally yet');
   assert.deepEqual(commitWorkWords({...status, dirty: true}, true), records);

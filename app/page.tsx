@@ -195,6 +195,7 @@ import {verifySyncProvenance} from './provenance-utils';
 import {saarEmailAdmission} from './saar-ingest-utils';
 import {
   auditLinesWaitText,
+  backgroundPublishedMessage,
   committedChanges,
   commitWorkWords,
   nothingCommittedWords,
@@ -2451,7 +2452,7 @@ export default function Home() {
         }
       });
       if (commit.mode === 'background')
-        return followBackgroundCommit(h, systemId, commit.jobId, commit.keepSession, signal, onPhase);
+        return followBackgroundCommit(h, systemId, commit.jobId, commit.keepSession, signal, onPhase, work.auditOnly);
       const response = commit.response;
       throwIfSyncCancelled(signal);
       onPhase?.('Verifying Commit', 'Confirming the system folder received the changes.');
@@ -2498,7 +2499,8 @@ export default function Home() {
     jobId: string,
     keepSession: boolean,
     signal?: AbortSignal,
-    onPhase?: (phase: string, detail?: string, processed?: number, total?: number, unit?: string) => void
+    onPhase?: (phase: string, detail?: string, processed?: number, total?: number, unit?: string) => void,
+    auditOnly?: boolean
   ): Promise<PublishResponse> {
     const final = await pollCommitJob(
       jobId,
@@ -2518,7 +2520,7 @@ export default function Home() {
       }
     ).finally(() => commitHandedOff.current.delete(systemId));
     // The outcome first: a completed Commit is reported as completed whatever happens to Full Access afterwards.
-    const result = completedCommitResponse(final);
+    const result = completedCommitResponse(final, auditOnly);
     if (!keepSession) return result;
     // The launcher handed the lease back on completion, so this confirms it. If another operator has Full Access by
     // now, the Commit still stands; this window only loses Full Access.
@@ -2536,7 +2538,7 @@ export default function Home() {
       status: 'healthy',
       lastSaved: result.saved,
       lastBackup: result.backup ?? result.saved,
-      message: 'Session committed to the system folder in the background.'
+      message: backgroundPublishedMessage(result)
     });
     return result;
   }

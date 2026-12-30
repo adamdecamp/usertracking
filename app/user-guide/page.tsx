@@ -1128,8 +1128,9 @@ export default function Guide() {
             Consequential actions are written to <code>System/Audit Logs</code>.
           </li>
           <li>
-            Some audit lines, such as those about file moves made at Commit, are first kept protected on this computer.
-            The next Commit from this computer writes them to the audit log. All other audit lines are written at once.
+            Audit lines about file moves made at Commit are first kept protected on this computer and are written to the
+            audit log at the end of that Commit. If they cannot be written then, they wait for the next Commit from this
+            computer. All other audit lines are written at once.
           </li>
           <li>
             Audit entries use ISO 8601 UTC time, the operator&apos;s full name and verified Windows ID, sequence,

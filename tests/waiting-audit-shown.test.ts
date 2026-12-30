@@ -93,11 +93,23 @@ test('the window shows the block above the verified entries and names lines with
   assert.ok(at > 0 && at < modal.indexOf('view.recent.map('));
   assert.match(modal, /waiting&&` \$\{waiting\.receipt\}`/);
   assert.match(block, /line\.actor\|\|'Operator Added at Commit'/);
+  // Every part of the block is drawn, and the list also for one line.
+  assert.match(block, /<h3>\{words\.title\}<\/h3>/);
+  assert.match(block, /<p className="hint">\{words\.note\}<\/p>/);
+  assert.match(block, /\{lines\.length>0&&\(?<div className="audit-list">\{lines\.map\(/);
+  assert.match(block, /Kept \{new Date\(line\.timestampUtc\)\.toLocaleString\(\)\}/);
+  assert.match(block, /<p>\{line\.action\}<\/p>/);
+  assert.match(block, /\{words\.more&&<p className="hint">\{words\.more\}<\/p>\}/);
 });
 
 test('the user guide says where the lines wait', () => {
-  const guide = read('../app/user-guide/page.tsx');
-  assert.match(guide, /The next Commit from this computer writes them to the audit log\./);
+  const guide = read('../app/user-guide/page.tsx').replace(/\s+/g, ' '),
+    readme = read('../README.md');
+  // The lines of a Commit's file moves are in the log when that Commit ends (PublishWorkspace, AuditCommitJob).
+  for (const text of [guide, readme]) {
+    assert.match(text, /written to the audit log at the end of that Commit/);
+    assert.match(text, /If they cannot be written then, they wait (?:there )?for the next Commit from this computer/i);
+  }
   assert.match(guide, /<b>Waiting for Commit<\/b>/);
   assert.match(guide, /The receipt does not cover lines that are waiting for Commit\./);
 });

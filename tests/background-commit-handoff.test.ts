@@ -219,7 +219,7 @@ test('the page hands off only when asked and offered, and reloads the local copy
   assert.match(publish, /offered:backgroundCommitOffered\.current,handedOff:commitHandedOff\.current,/);
   assert.match(
     publish,
-    /if\(commit\.mode==='background'\)return followBackgroundCommit\(h,systemId,commit\.jobId,commit\.keepSession,signal,onPhase\)/
+    /if\(commit\.mode==='background'\)return followBackgroundCommit\(h,systemId,commit\.jobId,commit\.keepSession,signal,onPhase,work\.auditOnly\)/
   );
   assert.match(startSource, /background\.keepSession\?'commit-start\?keep=1':'commit-start'/);
   assert.match(followBackground, /'commit-status'/);
@@ -228,7 +228,7 @@ test('the page hands off only when asked and offered, and reloads the local copy
   assert.doesNotMatch(followBackground, /applyVerifiedSystemManifest\(systemId,\s*body/);
   assert.match(followBackground, /\.finally\(\(\)\s*=>\s*commitHandedOff\.current\.delete\(systemId\)\)/);
   // The outcome comes before Full Access: a completed Commit losing the lease afterwards is not reported as failed.
-  const outcome = followBackground.indexOf('const result=completedCommitResponse(final)');
+  const outcome = followBackground.indexOf('const result=completedCommitResponse(final,auditOnly)');
   assert.ok(outcome > 0 && outcome < followBackground.indexOf('acquireLease'));
   assert.ok(followBackground.indexOf('if(!keepSession)return result') < followBackground.indexOf('acquireLease'));
   assert.ok(followBackground.indexOf('acquireLease') < followBackground.indexOf("'local-manifest'"));

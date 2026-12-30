@@ -8,9 +8,14 @@ import {waitingFilesText} from './commit-waiting.ts';
  */
 export const auditLinesWaitText = 'Audit lines wait for the next Commit.';
 
+const nothingLeftText = 'No record or document changes were left to commit.';
+
 const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
 
-/** What this Commit has to do, before it starts. recordsSaved: the launcher has these exact records in its local copy. */
+/**
+ * What this Commit has to do, before it starts. recordsSaved: the launcher has these exact records in its local copy.
+ * auditOnly: only audit lines wait.
+ */
 export function commitWorkWords(
   status: Pick<
     WorkspaceStatusResponse,
@@ -23,7 +28,7 @@ export function commitWorkWords(
     | 'moveAuditPending'
   >,
   recordsSaved: boolean
-): {preparing: string; committing: string; saving: string} {
+): {preparing: string; committing: string; saving: string; auditOnly?: true} {
   if (status.evidenceWorkPending)
     return {
       preparing: `${status.pendingEvidenceCount} indexed evidence file${plural(status.pendingEvidenceCount, ' is', 's are')} pending or recovery work is required.`,
@@ -40,7 +45,8 @@ export function commitWorkWords(
     return {
       preparing: 'Only audit lines wait for Commit; evidence files are not processed.',
       committing: 'Writing the waiting audit lines to the audit log.',
-      saving: 'Writing the waiting audit lines to the audit log…'
+      saving: 'Writing the waiting audit lines to the audit log…',
+      auditOnly: true
     };
   return {
     preparing: status.pendingFileCount
@@ -117,6 +123,13 @@ export function publishedMessage(result: PublishResponse): string {
     .join(' ');
 }
 
+/** The status line after a background Commit. */
+export function backgroundPublishedMessage(result: PublishResponse): string {
+  if (!result.noChanges) return 'Session committed to the system folder in the background.';
+  // A job that took over from one that stopped can find the records already committed, so no more is said.
+  return result.waitingAudit ? publishedMessage(result) : nothingLeftText;
+}
+
 /** The change indicator after a Commit Session that succeeded. */
 export function committedChanges(result: Pick<PublishResponse, 'saved' | 'waitingAudit'>) {
   const waiting = result.waitingAudit === 'waiting',
@@ -131,9 +144,9 @@ export function committedChanges(result: Pick<PublishResponse, 'saved' | 'waitin
 }
 
 /**
- * How a Commit Session that changed no records or documents ends. A background Commit (handedOff) says nothing about
- * audit lines, but it ends only once every waiting line is in the audit log. warning: the launcher's reason, for lines
- * that still wait.
+ * How a Commit Session that changed no records or documents ends. A background Commit (handedOff) ends only once every
+ * waiting line is in the audit log; it has waitingAudit only when nothing but audit lines waited before it
+ * (completedCommitResponse). warning: the launcher's reason, for lines that still wait.
  */
 export function nothingCommittedWords(
   result: Pick<PublishResponse, 'waitingAudit'>,
@@ -154,7 +167,7 @@ export function nothingCommittedWords(
   return {
     title: 'No Pending Changes',
     detail: handedOff
-      ? 'No record or document changes were left to commit. Any audit lines that waited are in the audit log.'
+      ? `${nothingLeftText} Any audit lines that waited are in the audit log.`
       : 'There were no changes to commit. The system folder was not opened.'
   };
 }
