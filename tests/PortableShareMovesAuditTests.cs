@@ -14,6 +14,7 @@ internal static partial class PortableStorageTests
         RunShareMoveAuditFailedAppend(parent);
         RunShareMoveAuditRetry(parent);
         RunShareMoveAuditDamaged(parent);
+        RunShareMoveAuditNoticeFails(parent);
         RunShareMoveJobResumedCounts(parent);
         RunShareMoveJobLinesOnce(parent);
     }
@@ -210,6 +211,63 @@ internal static partial class PortableStorageTests
         }
     }
 
+    // The notice cannot be written at first: the disk is full, or another program holds the damaged file. The file stays,
+    // with no copy next to it, so the next Commit still finds it, sets it aside and says so.
+    private static void RunShareMoveAuditNoticeFails(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-audit-notice-fails");
+        using (fixture.Storage)
+        {
+            string path = MoveAuditFile(fixture),
+                folder = Path.GetDirectoryName(path);
+            byte[] damaged = System.Text.Encoding.UTF8.GetBytes("{\"version\":1,\"pro");
+            Func<string[]> aside = () => Directory.GetFiles(folder, "workspace-move-audit.corrupt-*.json");
+            CommitDocument(fixture, "NoticeFails");
+            File.WriteAllBytes(path, damaged);
+            foreach (bool held in new[] { false, true })
+            {
+                string refusal;
+                if (!held)
+                    PortableStorage.BeforeShareMoveAuditNoticeForTests = file =>
+                    {
+                        throw new IOException("There is not enough space on the disk.");
+                    };
+                try
+                {
+                    using (held ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
+                        refusal = RefusalMessage(() =>
+                            InvokePrivate(
+                                fixture.Storage,
+                                "ReadShareMoveAudit",
+                                fixture.Storage.LocalWorkspacePath(fixture.SystemId)
+                            )
+                        );
+                }
+                finally
+                {
+                    PortableStorage.BeforeShareMoveAuditNoticeForTests = null;
+                }
+                Assert(
+                    refusal != null
+                        && refusal.StartsWith("IOException: ", StringComparison.Ordinal)
+                        && File.Exists(path)
+                        && File.ReadAllBytes(path).SequenceEqual(damaged)
+                        && aside().Length == 0,
+                    "A damaged file whose notice cannot be written stays where it is: " + refusal + " " + aside().Length
+                );
+            }
+            fixture.Revision--;
+            Publish(fixture);
+            Assert(
+                Logged(fixture, "COMMIT FILE MOVE LINES: earlier file move lines") == 1
+                    && !File.Exists(path)
+                    && aside().Length == 1
+                    && File.ReadAllBytes(aside()[0]).SequenceEqual(damaged),
+                "The next Commit sets it aside unchanged and says so: " + LoggedMoves(fixture)
+            );
+        }
+    }
+
     private static void HandToJob(MoveFixture fixture)
     {
         PortableStorage.CommitJob job = fixture.Storage.CreateCommitJob(fixture.SystemId, MoveRequest(fixture));
@@ -283,10 +341,7 @@ internal static partial class PortableStorageTests
                 PortableStorage.AfterShareMoveAuditAppendForTests = null;
             }
             bool waiting = File.Exists(MoveAuditFile(fixture));
-            second = fixture.Storage.RunCommitJobOnce(
-                fixture.SystemId,
-                CommitJobOptions(CommitJobClock.AddHours(1))
-            );
+            second = fixture.Storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock.AddHours(1)));
             Assert(
                 first.Outcome == PortableStorage.CommitJobRunOutcome.Paused
                     && waiting

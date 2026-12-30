@@ -178,11 +178,14 @@ internal sealed partial class PortableStorage
             AuditFileStamp covered = from > 0 ? FindAuditStamp(state, path) : null;
             if (from > 0 && covered == null)
                 throw new ArgumentException("The state does not cover the audit file to continue in.", "offset");
-            // Stat before reading: a line appended meanwhile leaves the remembered length short, so the next check
-            // reads on from that length and finds an entry it does not expect, which forces a complete check.
+            // Stat before reading: a line appended meanwhile leaves the remembered time old, so the next check sees
+            // that the file has changed since.
             AuditFileStamp stamp = index == first && firstStamp != null ? firstStamp : StampAuditFile(path);
             if (stamp.Length <= 0 || stamp.Length > AuditFileLimit)
                 throw new InvalidDataException(filename + " is empty or exceeds the audit-log size limit.");
+            // The length checked before may be newer than what Windows answers by name.
+            if (stamp.Length < from || stamp.Length < limit)
+                stamp.Length = OpenedAuditFileLength(path, stamp.Length);
             if (stamp.Length < from || stamp.Length < limit)
                 throw new InvalidDataException(filename + " is shorter than the part of it that was checked before.");
             if (limit >= 0)
@@ -292,6 +295,9 @@ internal sealed partial class PortableStorage
                         state.Recent.RemoveRange(0, state.Recent.Count - 500);
                     fileEntries++;
                 }
+                // What was read to the end of the file is what state covers. The length read before may be old.
+                if (limit < 0)
+                    stamp.Length = stream.Position;
             }
             if (covered != null)
             {

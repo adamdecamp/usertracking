@@ -252,6 +252,9 @@ internal sealed partial class PortableStorage : IDisposable
         public string HistoryDueSinceUtc;
         public string AnchorHash = AuditGenesisHash;
         public long AnchoredEntries;
+
+        // The length of the anchor log that EnsureAuditAnchor verified, with the anchors written since.
+        public long AnchorLength;
         public string LastLogonActor;
         public string LastLogonTimestamp;
         public string LastLogonAccessMode;
@@ -7485,42 +7488,6 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    private static void AppendAuditBytes(string path, byte[] bytes)
-    {
-        AppendAuditBytes(path, bytes, -1);
-    }
-
-    // knownLength is the file's length as read under the audit lock, or -1 to read it now. A retry always reads it again.
-    private static void AppendAuditBytes(string path, byte[] bytes, long knownLength)
-    {
-        for (int attempt = 0; ; attempt++)
-        {
-            try
-            {
-                long existingLength =
-                    attempt == 0 && knownLength >= 0 ? knownLength
-                    : File.Exists(path) ? new FileInfo(path).Length
-                    : 0L;
-                if (existingLength + bytes.Length > AuditFileLimit)
-                    throw new InvalidDataException(Path.GetFileName(path) + " exceeds the audit-log size limit.");
-                using (
-                    var stream = OpenCompatibleFileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read, 4096)
-                )
-                {
-                    stream.Write(bytes, 0, bytes.Length);
-                    FlushCompatible(stream);
-                }
-                return;
-            }
-            catch (IOException)
-            {
-                if (attempt >= 2)
-                    throw;
-                Thread.Sleep(75 * (attempt + 1));
-            }
-        }
-    }
-
     private static byte[] AuditSigningKeyEntropy()
     {
         return Encoding.UTF8.GetBytes("RAPTOR audit signing key v1");
@@ -7643,10 +7610,9 @@ internal sealed partial class PortableStorage : IDisposable
                 { "signature", signatureText },
                 { "anchorHash", anchorHash },
             };
-            AppendAuditBytes(
-                Path.Combine(directory, AuditAnchorFilename),
-                Encoding.UTF8.GetBytes(json.Serialize(entry) + "\n")
-            );
+            byte[] line = Encoding.UTF8.GetBytes(json.Serialize(entry) + "\n");
+            AppendAuditBytes(Path.Combine(directory, AuditAnchorFilename), line, state.AnchorLength);
+            state.AnchorLength += line.Length;
             state.AnchorHash = anchorHash;
             state.AnchoredEntries = state.Entries;
         }

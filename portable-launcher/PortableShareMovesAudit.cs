@@ -44,9 +44,11 @@ internal sealed partial class PortableStorage
         RegexOptions.CultureInvariant
     );
 
-    // Called with the system id just before the waiting lines are appended, and just after, before they are forgotten.
+    // Called with the system id just before the waiting lines are appended, and just after, before they are forgotten;
+    // the last one with the path of a damaged file, just before the notice takes its place.
     internal static Action<string> BeforeShareMoveAuditAppendForTests { get; set; }
     internal static Action<string> AfterShareMoveAuditAppendForTests { get; set; }
+    internal static Action<string> BeforeShareMoveAuditNoticeForTests { get; set; }
 
     private sealed class ShareMoveAuditLine
     {
@@ -83,7 +85,7 @@ internal sealed partial class PortableStorage
     }
 
     // The waiting lines. They only inform, so a file that is damaged, or that a later release wrote, never stops a
-    // Commit: it is set aside and a line that says so takes its place. A file that is only locked is an error as usual.
+    // Commit: it is copied aside and a line that says so takes its place. A file that is only locked is an error as usual.
     private List<ShareMoveAuditLine> ReadShareMoveAudit(string workspaceRoot)
     {
         string path = ShareMoveAuditPath(workspaceRoot);
@@ -102,14 +104,11 @@ internal sealed partial class PortableStorage
             throw;
         }
         catch (Exception) { }
-        File.Move(
-            path,
-            Path.Combine(
-                Path.GetDirectoryName(path),
-                "workspace-move-audit.corrupt-"
-                    + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture)
-                    + ".json"
-            )
+        string aside = Path.Combine(
+            Path.GetDirectoryName(path),
+            "workspace-move-audit.corrupt-"
+                + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture)
+                + ".json"
         );
         var lines = new List<ShareMoveAuditLine>
         {
@@ -118,7 +117,21 @@ internal sealed partial class PortableStorage
                 "COMMIT FILE MOVE LINES: earlier file move lines kept on this computer could not be read; the file was set aside"
             ),
         };
-        WriteShareMoveAudit(workspaceRoot, lines);
+        // Copied, not moved: until the notice is in its place, the damaged file is the only sign of the lost lines.
+        File.Copy(path, aside);
+        try
+        {
+            if (BeforeShareMoveAuditNoticeForTests != null)
+                BeforeShareMoveAuditNoticeForTests(path);
+            WriteShareMoveAudit(workspaceRoot, lines);
+        }
+        catch
+        {
+            // The next read copies the damaged file again. This copy goes only when that file is still the same.
+            if (IsSha256(TryFileHash(path)) && TryFileHash(path) == TryFileHash(aside))
+                TryDelete(aside);
+            throw;
+        }
         return lines;
     }
 

@@ -112,7 +112,7 @@ internal sealed partial class PortableStorage
         // is counted. So the rest of the file is read as well, and must hold the remembered entry in its place.
         if (history.Entries < known.Entries)
         {
-            long end = StampAuditFile(current[count - 1]).Length;
+            long end = OpenedAuditFileLength(current[count - 1], StampAuditFile(current[count - 1]).Length);
             if (end > length)
                 ContinueAuditChain(history, current, count - 1, length, count, end);
         }
@@ -152,6 +152,7 @@ internal sealed partial class PortableStorage
         int newest = history.FileStamps.Count - 1;
         AuditFileStamp covered = history.FileStamps[newest],
             found = StampAuditFile(current[newest]);
+        found.Length = OpenedAuditFileLength(current[newest], found.Length);
         if (found.Length < covered.Length)
             throw new InvalidDataException(found.Name + " is shorter than the part of it that was checked before.");
         bool same = found.Length == covered.Length && found.ModifiedUnixMs == covered.ModifiedUnixMs;

@@ -35,12 +35,16 @@ internal sealed partial class PortableStorage
                 );
             audit.AnchorHash = AuditGenesisHash;
             audit.AnchoredEntries = 0;
+            audit.AnchorLength = 0;
             if (repair)
                 AppendAuditAnchor(directory, audit);
             return;
         }
-        var info = new FileInfo(path);
-        if (info.Length <= 0 || info.Length > AuditFileLimit)
+        // An append writes at this length, so it comes from the opened file.
+        long length = OpenedAuditFileLength(path, -1);
+        if (length < 0)
+            length = new FileInfo(path).Length;
+        if (length <= 0 || length > AuditFileLimit)
             throw new InvalidDataException("The cryptographic audit-anchor log is empty or exceeds its size limit.");
         // Every audited action used to re-read the whole anchor log and verify every anchor's signature, and then read the
         // whole audit history to confirm the newest anchor, so each action took longer as the system was used. This run
@@ -49,13 +53,12 @@ internal sealed partial class PortableStorage
         AuditAnchorCheckpoint checkpoint;
         lock (anchorCheckpointGate)
             anchorCheckpoints.TryGetValue(path, out checkpoint);
-        bool resume =
-            checkpoint != null && info.Length >= checkpoint.Length && AuditAnchorLineUnchanged(path, checkpoint);
+        bool resume = checkpoint != null && length >= checkpoint.Length && AuditAnchorLineUnchanged(path, checkpoint);
         var anchors = resume ? checkpoint.State.Clone() : new AuditAnchorState();
         long start = resume ? checkpoint.Length : 0,
             lastLineStart = resume ? checkpoint.LastLineStart : -1;
         string lastLineHash = resume ? checkpoint.LastLineHash : null;
-        byte[] added = ReadAuditAnchorBytes(path, start, info.Length - start);
+        byte[] added = length == start ? new byte[0] : ReadAuditAnchorBytes(path, start, length - start);
         var strict = new UTF8Encoding(false, true);
         int lineStart = 0;
         for (int index = 0; index <= added.Length; index++)
@@ -116,6 +119,7 @@ internal sealed partial class PortableStorage
             throw new InvalidDataException("The cryptographic audit anchor is not a valid prefix of the audit chain.");
         audit.AnchorHash = anchors.Hash;
         audit.AnchoredEntries = anchors.Entries;
+        audit.AnchorLength = length;
         long confirmedEntries = anchors.Entries;
         string confirmedHead = anchors.HeadHash;
         if (repair && anchors.Entries < audit.Entries)
@@ -130,7 +134,7 @@ internal sealed partial class PortableStorage
             complete && lastLineStart >= 0
                 ? new AuditAnchorCheckpoint
                 {
-                    Length = info.Length,
+                    Length = length,
                     LastLineStart = lastLineStart,
                     LastLineHash = lastLineHash,
                     State = anchors.Clone(),
