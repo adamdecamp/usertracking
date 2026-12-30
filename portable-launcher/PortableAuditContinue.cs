@@ -183,6 +183,9 @@ internal sealed partial class PortableStorage
             AuditFileStamp stamp = index == first && firstStamp != null ? firstStamp : StampAuditFile(path);
             if (stamp.Length <= 0 || stamp.Length > AuditFileLimit)
                 throw new InvalidDataException(filename + " is empty or exceeds the audit-log size limit.");
+            // The length checked before may be newer than what Windows answers by name.
+            if (stamp.Length < from || stamp.Length < limit)
+                stamp.Length = OpenedAuditFileLength(path, stamp.Length);
             if (stamp.Length < from || stamp.Length < limit)
                 throw new InvalidDataException(filename + " is shorter than the part of it that was checked before.");
             if (limit >= 0)
