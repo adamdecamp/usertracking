@@ -164,7 +164,68 @@ export type FullAccessWatch = {
   lostAtUtc: string | null;
   reason: string | null;
 };
-export type LeaseRenewResponse = {renewed: boolean; fullAccess?: FullAccessWatch | undefined};
+/**
+ * The launcher's background start-up checks of the system folder, sent with each lease renewal
+ * (PortableStartChecksRun.cs, StartChecksHeartbeat).
+ * - none: nothing has run in this launcher run, or a run stopped before it ended.
+ * - running: a run is active; stage is empty until its first stage begins.
+ * - passed: every stage has passed, in a run, at Commit or in the complete check.
+ * - unread: no run is active, and the stage named could not be read. That is no finding.
+ * - failed: a confirmed problem, in failure. Only a complete check that passes clears it.
+ * backup, filename and backupRecoveryWarning are empty, and auditEntries is 0, until their stage has passed.
+ */
+export type StartChecks = {
+  state: (typeof startChecksStates)[number];
+  stage: '' | StartCheckStage;
+  backup: string;
+  filename: string;
+  auditEntries: number;
+  backupRecoveryWarning: string;
+  failure: {stage: StartCheckStage; message: string; atUtc: string} | null;
+};
+export type StartCheckStage = (typeof startCheckStages)[number];
+const startChecksStates = ['none', 'running', 'passed', 'unread', 'failed'] as const;
+const startCheckStages = ['records', 'audit', 'backup'] as const;
+/**
+ * Undefined when the launcher sent none (an earlier launcher, a refused renewal) or sent something else than the
+ * above: the checks are only reported here, so an answer that cannot be read must not fail the renewal.
+ */
+function decodeStartChecks(value: unknown): StartChecks | undefined {
+  const context = 'Start-up checks',
+    path = '$.startChecks';
+  try {
+    const record = objectValue(value, context, path),
+      state = startChecksStates.find(known => known === record.state),
+      stage = record.stage === '' ? '' : startCheckStages.find(known => known === record.stage),
+      failed = record.failure === null ? null : objectValue(record.failure, context, `${path}.failure`),
+      failedStage = startCheckStages.find(known => known === failed?.stage);
+    if (state === undefined || stage === undefined || (state === 'failed') !== (failedStage !== undefined))
+      return undefined;
+    return {
+      state,
+      stage,
+      backup: stringValue(record.backup, context, `${path}.backup`, 50),
+      filename: stringValue(record.filename, context, `${path}.filename`, 500),
+      auditEntries: numberValue(record.auditEntries, context, `${path}.auditEntries`),
+      backupRecoveryWarning: stringValue(record.backupRecoveryWarning, context, `${path}.backupRecoveryWarning`, 2000),
+      failure:
+        failed && failedStage
+          ? {
+              stage: failedStage,
+              message: stringValue(failed.message, context, `${path}.failure.message`, 2000),
+              atUtc: stringValue(failed.atUtc, context, `${path}.failure.atUtc`, 50)
+            }
+          : null
+    };
+  } catch {
+    return undefined;
+  }
+}
+export type LeaseRenewResponse = {
+  renewed: boolean;
+  fullAccess?: FullAccessWatch | undefined;
+  startChecks?: StartChecks | undefined;
+};
 const fullAccessStates = new Set(['current', 'lost', 'unknown']);
 const nullableTimestamp = (value: unknown, context: string, path: string) => {
   if (value === null) return null;
@@ -175,15 +236,17 @@ const nullableTimestamp = (value: unknown, context: string, path: string) => {
 export const decodeLeaseRenewResponse: RuntimeDecoder<LeaseRenewResponse> = value => {
   const context = 'Lease renewal',
     record = objectValue(value, context),
-    renewed = booleanValue(record.renewed, context, '$.renewed');
-  if (record.fullAccess === undefined || record.fullAccess === null) return {renewed};
+    renewed = booleanValue(record.renewed, context, '$.renewed'),
+    startChecks = decodeStartChecks(record.startChecks),
+    answer = {renewed, ...(startChecks && {startChecks})};
+  if (record.fullAccess === undefined || record.fullAccess === null) return answer;
   const watch = objectValue(record.fullAccess, context, '$.fullAccess'),
     state = stringValue(watch.state, context, '$.fullAccess.state', 20);
   if (!fullAccessStates.has(state)) throw new RuntimeDecodeError(context, '$.fullAccess.state', 'a Full Access state');
   const checkedAtUtc = nullableTimestamp(watch.checkedAtUtc, context, '$.fullAccess.checkedAtUtc');
   if (checkedAtUtc === null) throw new RuntimeDecodeError(context, '$.fullAccess.checkedAtUtc', 'a timestamp');
   return {
-    renewed,
+    ...answer,
     fullAccess: {
       state: state as FullAccessWatch['state'],
       checkedAtUtc,

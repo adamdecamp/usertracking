@@ -273,3 +273,4 @@ tests/rework-queue.test.ts
 tests/record-hashes.test.ts
 tests/scan-rejection.test.ts
 tests/start-checks-routes.test.ts
+tests/start-checks-page.test.ts
