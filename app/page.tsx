@@ -66,7 +66,7 @@ import {
   waitForEvidenceReceipt
 } from './application/publication-progress';
 import {
-  CommitJobUnreachableError,
+  commitFailureWords,
   commitPanelDetail,
   commitPanelPhase,
   completedCommitResponse,
@@ -185,6 +185,7 @@ import {defaultDirectoryPageSize, directoryPageSize, paginateItems} from './pagi
 import {
   PortableStorageBusyError,
   SessionLeaseLostError,
+  StartChecksRefusedError,
   portableFetch,
   startPortablePresenceHeartbeat
 } from './portable-request-utils';
@@ -305,6 +306,7 @@ import {
 } from './application/sync-review-guard';
 import {commitWarningsAuditSuffix, SystemCommitPayloadCache} from './application/system-commit-service';
 import {
+  checkNotes,
   openedHealth,
   startupCheckTimer,
   switchedToFullAccess,
@@ -503,6 +505,7 @@ import {
   portableNetworkWriteTimeoutMs,
   portableRequest,
   renewOrReacquireLease,
+  requireChecksForFullRescan,
   reportOperationalError,
   requireActiveLease,
   rootFor,
@@ -784,7 +787,7 @@ export default function Home() {
   } = useProcessingStatus();
   const [sessionChangeSummary, setSessionChangeSummary] = useState<SessionChangeSummary>({state: 'unavailable'});
   const fullAccessActive = accessMode === 'full' && sessionState === 'active',
-    {storageHealth, healthOf, setStorageHealth, updateHealth, startChecksOpened, startChecksReported} =
+    {storageHealth, healthOf, setStorageHealth, updateHealth, publishFailed, startChecksOpened, startChecksReported} =
       useStorageHealth(fullAccessActive);
   // The last lease renewal that timed out or found the launcher busy, and the confirmed lease its grace period runs from.
   const [leaseRenewFailure, setLeaseRenewFailure] = useState<{error: unknown; confirmedAt: number | undefined} | null>(
@@ -2507,6 +2510,9 @@ export default function Home() {
       // The launcher copies nothing before the start-up checks have passed, so none is open after this Commit.
       if (!result.noChanges) startChecksOpened(systemId);
       return result;
+    } catch (error) {
+      publishFailed(systemId, error);
+      throw error;
     } finally {
       if (publicationBySystem.current.get(systemId)?.promise === promise) publicationBySystem.current.delete(systemId);
     }
@@ -2982,7 +2988,7 @@ export default function Home() {
             status: 'healthy',
             lastSaved: verification.saved,
             lastBackup: verification.backup,
-            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked at start-up.${firstMapNote}${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
+            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked at start-up.${firstMapNote}${checkNotes(verification)}`
           });
         } catch (error) {
           if (
@@ -3565,6 +3571,7 @@ export default function Home() {
     );
     try {
       finishLauncherOperation = await startLauncherProtectedOperation();
+      if (forceFull) await requireChecksForFullRescan(h, sessionId);
       const uncleared = await rememberSyncReview(systemId, null);
       if (uncleared) throw syncReviewNotCleared(uncleared.error);
       const prior = pendingSyncBySystem.current.get(systemId);
@@ -5536,6 +5543,10 @@ export default function Home() {
         updateHealth(systemId, {status: 'error', message: reported.detail});
         setSyncText('Sync');
         failProcessing('Sync Paused — Reconnect Required', reported.message);
+      } else if (error instanceof StartChecksRefusedError) {
+        // Nothing failed, so the health line stays about the checks.
+        setSyncText('Sync');
+        failProcessing(ended.refusedPhase, (await showOperationalError(ended.refused, error, systemId)).message);
       } else {
         const reported = await showOperationalError(`${ended.failed}${stopNote}`, error, systemId);
         updateHealth(systemId, {status: 'error', message: reported.detail});
@@ -7339,16 +7350,12 @@ export default function Home() {
         result.evidenceFastPath ? 'changes' : 'files'
       );
     } catch (error) {
-      const reported = await showOperationalError(
-        error instanceof CommitJobUnreachableError ? 'The Commit Session result is unknown.' : 'Commit Session failed.',
-        error,
-        systemId,
-        {
-          fallback: 'Your changes are kept in the local copy. Select Commit Session again to retry.'
-        }
-      );
+      const {phase, context} = commitFailureWords(error);
+      const reported = await showOperationalError(context, error, systemId, {
+        fallback: 'Your changes are kept in the local copy. Select Commit Session again to retry.'
+      });
       setSessionChangeSummary({state: 'attention', message: reported.detail});
-      failProcessing('Commit Failed', reported.message);
+      failProcessing(phase, reported.message);
     } finally {
       finishLauncherOperation?.();
       syncInProgress.current = false;
@@ -7485,7 +7492,7 @@ export default function Home() {
             status: 'healthy',
             lastSaved: verification.saved,
             lastBackup: verification.backup,
-            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked on reconnect.${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
+            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked on reconnect.${checkNotes(verification)}`
           });
         } catch (error) {
           await releaseLease(root, sessionId);
@@ -7704,7 +7711,7 @@ export default function Home() {
     startProcessing('Storage Verification', 'Checking the Records, Backup and Audit Log', 3, 'checks');
     try {
       const result = await verifyMappedStorageHealth(root, systemId, true),
-        detail = `Records, backup ${result.filename} and ${result.auditEntries} audit-log entries checked.${result.checksumInitialized ? ' First check recorded for these older records.' : ''}${result.backupRecoveryWarning ? ` ${result.backupRecoveryWarning}` : ''}`;
+        detail = `Records, backup ${result.filename} and ${result.auditEntries} audit-log entries checked.${checkNotes(result)}`;
       recordVerificationRecovery(systemId, result);
       updateProcessing('Recording Verification Result', 2, 3, detail, 'checks');
       updateHealth(systemId, {

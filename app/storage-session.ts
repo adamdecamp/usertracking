@@ -16,6 +16,7 @@ import {
   PortableRequestTimeoutError,
   PortableStorageBusyError,
   SessionLeaseLostError,
+  StartChecksUnfinishedError,
   startChecksRefusal,
   type PortableRequestInit
 } from './portable-request-utils';
@@ -49,6 +50,7 @@ import {pendingPublicationRefusal, staleTakeOverNotice} from './application/pend
 import {notify} from './components/NotificationCenter';
 import {auditEntryParts} from './application/audit-entry';
 import {leaseRenewedRecently} from './application/lease-renewal';
+import {fullRescanRefusal} from './application/start-checks';
 import {
   isQuickLauncherStep,
   slowLauncherRequestNote,
@@ -387,6 +389,17 @@ export async function requireActiveLease(root: StorageRoot) {
     return;
   const result = await renewOrReacquireLease(root, sessionId);
   if (!result.acquired) throw new SessionLeaseLostError(leaseHolderMessage(result));
+}
+/**
+ * Asked before a Full Rescan with the launcher begins, while its saved review, the moves held for it and the queue are
+ * untouched. The lease is renewed first, because the last report can be a minute old or from an earlier Full Access.
+ */
+export async function requireChecksForFullRescan(root: StorageRoot, sessionId: string) {
+  if (!isPortableRoot(root)) return;
+  const lease = await renewOrReacquireLease(root, sessionId);
+  if (!lease.acquired) throw new SessionLeaseLostError(leaseHolderMessage(lease));
+  const refusal = fullRescanRefusal(lastStartChecks(root, sessionId));
+  if (refusal) throw new StartChecksUnfinishedError(refusal);
 }
 export async function verifyBrowserAudit(directory: FileSystemDirectoryHandle) {
   const names: string[] = [];

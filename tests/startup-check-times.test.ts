@@ -52,6 +52,15 @@ test('the times are worded with what the audit check did', () => {
 });
 
 test('a part that was not measured is left out, never guessed', () => {
+  // A fast start reads the entries added since the last check and checks no backup.
+  assert.equal(
+    startupCheckTimes(900, 4_250, {
+      deferred: true,
+      auditVerification: 'new-lines',
+      stageMilliseconds: {records: 2_000, audit: 849, backup: 0, localCopy: 0}
+    }),
+    'taking Full Access 0.9 s; system folder check 4.3 s (records 2.0 s; audit log 0.8 s, added entries; local copy 0.0 s)'
+  );
   assert.equal(startupCheckTimes(2_100, 171_000, {}), 'taking Full Access 2.1 s; system folder check 171.0 s');
   assert.equal(
     startupCheckTimes(undefined, undefined, {stageMilliseconds: stages}),

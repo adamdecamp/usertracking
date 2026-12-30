@@ -1,3 +1,5 @@
+import {errorDetail} from '../error-utils.ts';
+import {StartChecksUnfinishedError} from '../portable-request-utils.ts';
 import type {StorageHealth} from '../tracker-workflow-types.ts';
 import {
   startChecksFinding,
@@ -26,11 +28,14 @@ export const noHealthYet: HealthState = {health: {}, checks: null};
  * the standing line gives the status and comes first, and the action's own words follow. A failed action keeps its
  * words first. While an action is under way its line is shown alone.
  *
- * fullAccess: the session is active with Full Access. The checks are about that session only.
+ * fullAccess: the session is active with Full Access. After it ended, the line stands until a check passes, in words
+ * that hold without Full Access: a problem in the system folder is still there, and checks that did not finish are not
+ * told as passed.
  */
 export function shownHealth(state: HealthState, systemId: string, fullAccess: boolean): StorageHealth | undefined {
   const health = state.health[systemId],
-    standing = fullAccess && state.checks?.systemId === systemId ? state.checks.standing : null;
+    line = state.checks?.systemId === systemId ? state.checks.standing : null,
+    standing = line && !fullAccess ? {status: 'error' as const, message: line.afterFullAccess} : line;
   if (!health || !standing || (health.status !== 'healthy' && health.status !== 'error')) return health;
   const failed = health.status === 'error',
     words = failed ? [health.message, standing.message] : [standing.message, health.message];
@@ -78,6 +83,32 @@ export function storageHealthActions(
         ...state,
         health: {...state.health, [systemId]: {...(state.health[systemId] ?? {status: 'unmapped'}), ...update}}
       })),
+    /**
+     * A publish failed or was refused. It leaves the line at 'saving', which would hide a problem and switch the Verify
+     * Storage button off. Nothing failed when it was refused because the checks have not finished: the line about them
+     * shows again, and the pass is told after it. A line that another action wrote since stays.
+     */
+    publishFailed: (systemId: string, error: unknown) =>
+      change(state => {
+        const health = state.health[systemId];
+        if (health?.status !== 'saving') return state;
+        const waiting =
+          error instanceof StartChecksUnfinishedError &&
+          state.checks?.systemId === systemId &&
+          state.checks.standing !== null;
+        return {
+          ...state,
+          health: {
+            ...state.health,
+            [systemId]: {
+              ...health,
+              ...(waiting
+                ? {status: 'healthy', message: ''}
+                : {status: 'error', message: errorDetail(error, 'The Commit did not finish.')})
+            }
+          }
+        };
+      }),
     /**
      * A storage check has passed: a fast start (deferred), a complete check, or the checks a Commit makes before it
      * copies anything. The complete ones end what stood before, the notice included.

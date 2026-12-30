@@ -83,12 +83,15 @@ function lockStageTimes(times: LeaseAcquireTimes, room?: number) {
  *   transfer.
  * - The parts are the launcher's own stages. "complete history" means every audit file was read; "file sizes and
  *   times" means the audit files were compared with this Windows user's last complete check and not read. "added
- *   entries" means only the entries added since this computer's last check were read.
+ *   entries" means only the entries added since this computer's last check were read. After a fast start (deferred) the
+ *   backup is left out: the launcher checks it later, in the background.
  */
 export function startupCheckTimes(
   fullAccessMs: number | undefined,
   checkMs: number | undefined,
-  result: Pick<StorageVerificationResponse, 'auditVerification' | 'stageMilliseconds'>,
+  result: Pick<StorageVerificationResponse, 'auditVerification' | 'stageMilliseconds'> & {
+    deferred?: boolean | undefined;
+  },
   lock: LeaseAcquireTimes = {},
   limit?: number
 ) {
@@ -102,7 +105,7 @@ export function startupCheckTimes(
             ? ', added entries'
             : '',
     parts = stages
-      ? `records ${seconds(stages.records)}; audit log ${seconds(stages.audit)}${auditKind}; backup ${seconds(stages.backup)}; local copy ${seconds(stages.localCopy)}`
+      ? `records ${seconds(stages.records)}; audit log ${seconds(stages.audit)}${auditKind}${result.deferred ? '' : `; backup ${seconds(stages.backup)}`}; local copy ${seconds(stages.localCopy)}`
       : '',
     check =
       checkMs === undefined
@@ -129,6 +132,12 @@ const sessionStart = (result: OpenedCheck) =>
 export const switchedToFullAccess = (result: OpenedCheck) =>
   `ACCESS MODE SWITCH: Read-Only Access changed to Full Access${result.deferred ? `; ${fastStart(result)}` : ' after integrity verification and exclusive editor-lease acquisition'}`;
 
+/** What a complete check adds to its health line: the first check of older records, and what it recovered from. */
+export const checkNotes = (
+  result: Pick<StorageVerificationResponse, 'checksumInitialized' | 'backupRecoveryWarning'>
+) =>
+  `${result.checksumInitialized ? ' First check recorded for these older records.' : ''}${result.backupRecoveryWarning ? ` ${result.backupRecoveryWarning}` : ''}`;
+
 /**
  * The health line when Full Access opens. After a fast start the operator sees the line about the checks that are not
  * finished (storage-health.ts) in its place, and no backup has been checked yet. The times are then in the audit line.
@@ -145,7 +154,7 @@ export const openedHealth = (
   lastBackup: result.backup,
   message: result.deferred
     ? ''
-    : `Records, backup ${result.filename} and ${result.auditEntries} audit-log entries checked at start-up.${result.checksumInitialized ? ' First check recorded for these older records.' : ''}${result.backupRecoveryWarning ? ` ${result.backupRecoveryWarning}` : ''}${note}`
+    : `Records, backup ${result.filename} and ${result.auditEntries} audit-log entries checked at start-up.${checkNotes(result)}${note}`
 });
 
 export const quickOpenText = 'Checking the lock, the records checksum and new audit-log entries…',

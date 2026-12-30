@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {readSource} from './support/read-source.ts';
+import {checkNotes} from '../app/application/storage-verification.ts';
 import {syncModeDescription} from '../app/sync-mode-utils.ts';
 
 // UI batch 7d, the remaining words: plain names on screen, the same facts as before, and audit text left alone.
@@ -35,7 +36,13 @@ test('the status line names the records, backup and audit log, not checksums', (
   assert.doesNotMatch(page, /startup integrity verification/);
   assert.equal((page.match(/Full Access was not opened because the start-up check failed\./g) ?? []).length, 2);
   assert.match(page, /Full Access was not reopened because the reconnect check failed\./);
-  assert.match(page, /audit-log entries checked\.\$\{result\.checksumInitialized\?' First check recorded/);
+  assert.match(page, /audit-log entries checked\.\$\{checkNotes\(result\)\}/);
+  assert.equal(page.split('${checkNotes(').length - 1, 3, 'start-up by mapping, reconnect and Verify Storage');
+  assert.equal(
+    checkNotes({checksumInitialized: true, backupRecoveryWarning: 'Synthetic backup warning.'}),
+    ' First check recorded for these older records. Synthetic backup warning.'
+  );
+  assert.equal(checkNotes({}), '');
   assert.match(page, /'Saving records and backup…'/);
   assert.match(page, /'Records and backup are saved\.'/);
   assert.match(page, /'The records or backup could not be saved\.'/);

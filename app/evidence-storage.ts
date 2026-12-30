@@ -52,6 +52,7 @@ import {
   portableNormalizeAction,
   portableOrganizeAction,
   portableRelabelAction,
+  stopsQueuedMoves,
   portableReworkAction
 } from './portable-request-utils';
 import {readSaarFileCore, type SaarReadResult} from './application/saar-reader';
@@ -554,7 +555,10 @@ export async function relocateUserEvidenceFile(
   }
   return targetPath;
 }
-/** queued, when given, receives the new path of each file whose relabel the launcher left for the next Commit. */
+/**
+ * queued, which only Apply gives, receives the new path of each file whose relabel the launcher left for the next
+ * Commit. For Apply no error is thrown: a file that was refused stays in the Sync review.
+ */
 export async function relabelUserArtifacts(
   root: StorageRoot,
   previous: UserRecord,
@@ -566,7 +570,8 @@ export async function relabelUserArtifacts(
     next,
     artifact => artifactEvidenceReference(root, previous, artifact),
     (artifact, filename, located) =>
-      relocateUserEvidenceFile(root, located.path, located.ref, next, artifact.kind, filename, artifact.sha256, queued)
+      relocateUserEvidenceFile(root, located.path, located.ref, next, artifact.kind, filename, artifact.sha256, queued),
+    queued && (() => false)
   );
 }
 /**
@@ -851,7 +856,7 @@ export async function restoreDisabledSaarForReactivation(root: StorageRoot, user
       destination: path
     };
   } catch (error) {
-    if (error instanceof SessionLeaseLostError) throw error;
+    if (stopsQueuedMoves(error)) throw error;
     return {
       error: `${candidate.filename}: ${errorDetail(error, 'The disabled SAAR could not be restored to the active SAAR folder.')}`
     };
@@ -971,7 +976,7 @@ export async function archiveAllUserEvidence(
       );
       moved.push({source: item.path, destination});
     } catch (error) {
-      if (error instanceof SessionLeaseLostError) throw error;
+      if (stopsQueuedMoves(error)) throw error;
       recordArchiveError(item.filename, error, 'The associated evidence could not be archived.');
     } finally {
       processed++;
@@ -1061,6 +1066,8 @@ export async function restoreActiveArchivedEvidence(
       );
     } catch (error) {
       throwIfSyncCancelled(signal);
+      // Without this step a Full Rescan would look complete although no archived file was brought back.
+      if (stopsQueuedMoves(error)) throw error;
       result = {
         restored: [],
         errors: [

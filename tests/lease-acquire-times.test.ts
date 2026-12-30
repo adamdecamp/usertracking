@@ -187,7 +187,7 @@ test('a fast start says in the audit log what was checked and what still runs, i
   };
   assert.equal(
     (await timed(24_100, 2_300, {stageMilliseconds: stages})).sessionStart({...quick, ...result}),
-    `${words}; STARTUP CHECK TIMES: taking Full Access 24.1 s (open 3.0, read 2.1, write 1.6, replace 9.8, read back 2.0, rest 2.8); system folder check 2.3 s (records 0.9 s; audit log 1.2 s, added entries; backup 0.0 s; local copy 0.1 s)`,
+    `${words}; STARTUP CHECK TIMES: taking Full Access 24.1 s (open 3.0, read 2.1, write 1.6, replace 9.8, read back 2.0, tidy up 1.2, rest 1.6); system folder check 2.3 s (records 0.9 s; audit log 1.2 s, added entries; local copy 0.1 s)`,
     'the longest stages of the lock are still named'
   );
   // The longest numbers both sides accept, and more entries than any audit log holds.
