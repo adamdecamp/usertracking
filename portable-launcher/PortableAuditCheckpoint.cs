@@ -103,7 +103,8 @@ internal sealed partial class PortableStorage
             return;
         // The entries are already written, so a failed read of the new length and time must not fail the action; a
         // retry would write them twice. Forgetting the stamps skips saving the checkpoint, and the saved one no longer
-        // matches the newest file, so the next action verifies the whole chain.
+        // matches the newest file, so the next action reads the part added since it (and marks the history as due) or,
+        // when that part is refused, verifies the whole chain.
         AuditFileStamp after;
         try
         {
@@ -166,7 +167,7 @@ internal sealed partial class PortableStorage
         {
             string root = Path.GetDirectoryName(Path.GetDirectoryName(directory));
             // Without the files the state was verified against there is nothing safe to remember; the next action then
-            // verifies the whole chain.
+            // works from the checkpoint saved before: it reads the part added since, or verifies the whole chain.
             if (String.IsNullOrWhiteSpace(root) || state.FileStamps == null)
                 return;
             var files = new List<object>();

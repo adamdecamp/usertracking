@@ -96,7 +96,8 @@ internal sealed partial class PortableStorage
 
     // No checkpoint matched the audit files, at start-up and again under the audit lock, and the whole chain has just
     // passed its check. The saved lengths and times are the ones read before each file was read: an entry or a file
-    // added since then leaves them not matching, and the next check reads the whole chain again. The anchor log is not
+    // added since then leaves them not matching: the next start reads the whole chain again, and an append reads the
+    // added part and marks the history as due. The anchor log is not
     // read here, so the anchor this Windows user last verified stays as it was remembered; the first audited action
     // still verifies the anchor log against it (EnsureAuditAnchor).
     private void SaveStartupAuditCheckpoint(string directory, AuditState full)
