@@ -8732,6 +8732,7 @@ internal static partial class PortableStorageTests
         RunShareMoveRecovery(Path.GetDirectoryName(root));
         RunShareMoveSafety(Path.GetDirectoryName(root));
         RunShareMoveAuditLines(Path.GetDirectoryName(root));
+        RunWaitingAudit(Path.GetDirectoryName(root));
         RunShareMoveParity(Path.GetDirectoryName(root));
         RunShareMoveNames(Path.GetDirectoryName(root));
         RunShareMoveReviewNames(Path.GetDirectoryName(root));

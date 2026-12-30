@@ -200,7 +200,7 @@ internal static partial class PortableStorageTests
                 round++;
                 Assert(
                     Logged(fixture, "COMMIT FILE MOVE REVIEW: " + source) == 1
-                        && Logged(fixture, "COMMIT FILE MOVE LINES: earlier file move lines") == round
+                        && Logged(fixture, "WAITING AUDIT LINES: earlier audit lines") == round
                         && Directory.GetFiles(Path.GetDirectoryName(path), "workspace-move-audit.corrupt-*.json").Length
                             == round
                         && !File.Exists(path),
@@ -259,7 +259,7 @@ internal static partial class PortableStorageTests
             fixture.Revision--;
             Publish(fixture);
             Assert(
-                Logged(fixture, "COMMIT FILE MOVE LINES: earlier file move lines") == 1
+                Logged(fixture, "WAITING AUDIT LINES: earlier audit lines") == 1
                     && !File.Exists(path)
                     && aside().Length == 1
                     && File.ReadAllBytes(aside()[0]).SequenceEqual(damaged),
