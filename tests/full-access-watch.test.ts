@@ -77,7 +77,7 @@ test('each answered renewal sets the warning from its Full Access field, shown o
   );
   assert.match(
     page,
-    /setLeaseRenewFailure\(null\);setFullAccessLost\(fullAccessLostWarning\(lastFullAccessWatch\(root,sessionId\)\)\)\}/
+    /setLeaseRenewFailure\(null\);setFullAccessLost\(fullAccessLostWarning\(lastFullAccessWatch\(root,sessionId\)\)\);/
   );
   assert.match(page, /fullAccessWarning=\{fullAccessActive\?fullAccessLost:null\}/);
   assert.match(page, /if\(!fullAccessActive\)setFullAccessLost\(null\)\}/, 'leaving Full Access clears the warning');

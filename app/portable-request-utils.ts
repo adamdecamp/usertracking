@@ -61,6 +61,26 @@ export class CommitInProgressError extends Error {
 }
 
 /**
+ * The launcher refused a change to the system folder because the start-up checks have not finished (409,
+ * StartChecksRefusalText in PortableStartChecks.cs). Nothing failed and nothing was changed, so the operator gets the
+ * launcher's words as they are, without an error report or an audit entry. The name stays 'Error', which
+ * errorDetail does not put before the message.
+ */
+export class StartChecksUnfinishedError extends Error {}
+export const startChecksUnfinished = (message: string) =>
+  /^The start-up checks (?:are still running|of the system folder have not finished)\b/.test(message);
+/** What reportOperationalError answers for that refusal: the launcher's words first, then what they were about. */
+export const startChecksRefusal = (error: unknown, context: string) =>
+  error instanceof StartChecksUnfinishedError
+    ? {
+        detail: error.message,
+        audit: 'skipped' as const,
+        errorReport: '',
+        message: `${error.message}\n\n${context}`
+      }
+    : undefined;
+
+/**
  * The mark the launcher puts on a commit-start refusal answered before any job existed (409, LauncherPolicy's
  * CommitStartRefusedPrefix): background Commit switched off or not offered, Offline Files, a saved job it could not
  * read, or Full Access not handed over after the new job file was deleted.

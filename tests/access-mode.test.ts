@@ -81,9 +81,9 @@ test('the dashboard can switch between Read-Only and Full Access without restart
 });
 
 test('Full Access requires startup integrity verification and safely falls back to Read-Only', () => {
-  assert.match(page, /verifyMappedStorageHealth\(root,target,true,true\)/);
+  assert.match(page, /verifyMappedStorageHealth\(root,target,true,'quick'\)/);
   assert.match(page, /verifyMappedStorageHealth\(h,mappedSystemId,true,true\)/);
-  assert.match(page, /verifyMappedStorageHealth\(root,systemId,true,true\)/);
+  assert.match(page, /verifyMappedStorageHealth\(root,systemId,true,'quick'\)/);
   assert.match(
     page,
     /Full Access was not opened because the start-up check failed\. Read-Only Access remains available\./

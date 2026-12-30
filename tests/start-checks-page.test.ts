@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {startChecksFinding, startChecksRunning, type StartChecks} from '../app/application/start-checks.ts';
+import {noHealthYet, shownHealth, storageHealthActions, type HealthState} from '../app/application/storage-health.ts';
 import {
-  nothingShownYet,
-  startChecksFinding,
-  startChecksUpdate,
-  type StartChecks,
-  type StartChecksShown
-} from '../app/application/start-checks.ts';
-import {decodeLeaseRenewResponse} from '../app/infrastructure/portable-contracts.ts';
+  openedHealth,
+  quickOpenSlowText,
+  quickOpenText,
+  switchedToFullAccess,
+  verificationSessionNotice,
+  withQuickOpenText
+} from '../app/application/storage-verification.ts';
+import {decodeLeaseRenewResponse, decodeStorageVerificationResponse} from '../app/infrastructure/portable-contracts.ts';
 import {readSource} from './support/read-source.ts';
 
 // The page's half of the background start-up checks: the report on each lease renewal, and what it changes on the
@@ -38,7 +41,6 @@ const failed: StartChecks = {
   stage: 'records',
   failure: {stage: 'records', message: 'Synthetic records failure.', atUtc: '2026-12-30T10:05:00.0000000Z'}
 };
-const opened = {auditEntries: 400};
 const findingText =
   'A check that finished after Full Access opened found a problem in the system folder: Synthetic records failure. ' +
   'Your saves still go to the local copy on this computer. Commit Session and other changes to the records and ' +
@@ -107,26 +109,158 @@ test('each answered renewal keeps its report for its session, an absent one incl
   );
 });
 
-test('the health line in each state after a start that left checks to the background', () => {
-  const line = (checks: StartChecks) => startChecksUpdate(checks, nothingShownYet, opened).health;
-  assert.deepEqual(line(running), {
-    status: 'checking',
-    message:
-      'Full Access is open. The records checksum and 400 audit-log entries are in order. The checks of the records ' +
-      'sections, the backup and the audit history are not finished yet. Commit waits for these checks.'
+const hash = 'a'.repeat(64),
+  system = 'system-1';
+const answer = (extra: object = {}) =>
+  decodeStorageVerificationResponse({
+    saved: '2026-12-30T09:00:00Z',
+    backup: '2026-12-30T08:00:00Z',
+    filename: 'snapshot-example.json.gz',
+    auditEntries: 412,
+    auditHeadHash: hash,
+    manifestSha256: hash,
+    ...extra
   });
+const quickAnswer = answer({deferred: true, recordsRead: false, backup: '', filename: ''});
+
+/** The page's state and notices as useStorageHealth keeps them, with the changes applied at once. */
+function session() {
+  let state: HealthState = noHealthYet,
+    fullAccess = true;
+  const notices: string[] = [],
+    actions = storageHealthActions(
+      update => (state = update(state)),
+      message => notices.push(message)
+    );
+  return {
+    ...actions,
+    notices,
+    line: () => shownHealth(state, system, fullAccess),
+    raw: () => state.health[system],
+    leave: () => {
+      fullAccess = false;
+      actions.startChecksEnded();
+    },
+    /** What the page does when a check that opens Full Access has passed. */
+    open: (result = quickAnswer) => {
+      actions.startChecksOpened(system, result.deferred);
+      actions.setStorageHealth(current => ({...current, [system]: openedHealth(result)}));
+    }
+  };
+}
+const saved = {status: 'healthy', message: 'Changes are saved on this computer.'} as const;
+const runningText =
+  "Full Access is open. The records file matches its checksum, and the audit-log entries added since this computer's " +
+  'last check are in order. The checks of the records sections, the backup and the audit history are not finished ' +
+  'yet. Commit waits for these checks.';
+const notFinishedRest =
+  ' Commit will run the missing checks before it copies records or documents to the system folder. Select Verify ' +
+  'Storage to run the complete check now.';
+
+test('the check answer says whether checks were left open; anything but true is a complete answer', () => {
+  assert.equal(quickAnswer.deferred, true);
+  assert.equal(quickAnswer.recordsRead, false);
+  assert.equal(answer({deferred: true, recordsRead: true, backup: '', filename: ''}).recordsRead, true);
+  for (const extra of [
+    {},
+    {deferred: null, recordsRead: 1},
+    {deferred: 'true', recordsRead: 'yes'},
+    {deferred: false}
+  ]) {
+    const decoded = answer(extra);
+    assert.equal(decoded.deferred, false, JSON.stringify(extra));
+    assert.equal(decoded.recordsRead, false);
+  }
+  assert.equal(answer({auditVerification: 'new-lines'}).auditVerification, 'new-lines');
+});
+
+test('a fast start says at once what was checked and what is not finished, a complete start says what it says today', () => {
+  const fast = session();
+  fast.open();
+  assert.deepEqual(fast.line(), {
+    status: 'checking',
+    lastSaved: '2026-12-30T09:00:00Z',
+    lastBackup: '',
+    message: runningText
+  });
+  const complete = session();
+  complete.open(answer({checksumInitialized: true, backupRecoveryWarning: 'Synthetic backup warning.'}));
+  assert.deepEqual(complete.line(), {
+    status: 'healthy',
+    lastSaved: '2026-12-30T09:00:00Z',
+    lastBackup: '2026-12-30T08:00:00Z',
+    message:
+      'Records, backup snapshot-example.json.gz and 412 audit-log entries checked at start-up. First check recorded ' +
+      'for these older records. Synthetic backup warning.'
+  });
+  assert.equal(
+    openedHealth(answer(), ' Start-up times: x.').message?.endsWith('checked at start-up. Start-up times: x.'),
+    true
+  );
+  assert.equal(openedHealth(quickAnswer, ' Start-up times: x.').message, '', 'the times are in the audit line');
+});
+
+test('the audit line of Switch to Full Access names only the checks that were made', () => {
+  assert.equal(
+    switchedToFullAccess(answer()),
+    'ACCESS MODE SWITCH: Read-Only Access changed to Full Access after integrity verification and exclusive editor-lease acquisition'
+  );
+  assert.equal(
+    switchedToFullAccess(quickAnswer),
+    `ACCESS MODE SWITCH: Read-Only Access changed to Full Access; lock held; records checksum ${hash} and audit entries to 412 checked; records sections, backup and audit history checks running`
+  );
+});
+
+test('a resumed local copy is still announced on a fast start, without claiming the complete check', () => {
+  const resumed = answer({deferred: true, workspaceResumed: true, backup: '', filename: ''});
+  assert.equal(
+    verificationSessionNotice(resumed),
+    'The protected local copy from the last Full Access session was resumed.'
+  );
+  assert.equal(
+    verificationSessionNotice(answer({workspaceResumed: true})),
+    'The protected local copy from the last Full Access session was resumed after verification.'
+  );
+});
+
+test('the health line says what the quick check does, and after a while why it can take longer', async () => {
+  const shown: string[] = [];
+  let finish: (value: string) => void = () => undefined;
+  const check = new Promise<string>(resolve => (finish = resolve)),
+    opening = withQuickOpenText(message => shown.push(message), check, 5);
+  assert.deepEqual(shown, [quickOpenText]);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.deepEqual(shown, [quickOpenText, quickOpenSlowText]);
+  finish('answer');
+  assert.equal(await opening, 'answer');
+  // An answer, or a failure, in time stops the second text.
+  const quick: string[] = [];
+  await withQuickOpenText(message => quick.push(message), Promise.resolve(), 5);
+  await assert.rejects(
+    withQuickOpenText(message => quick.push(message), Promise.reject(new Error('offline')), 5),
+    /offline/
+  );
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.deepEqual(quick, [quickOpenText, quickOpenText]);
+});
+
+test('the health line in each state after a fast start', () => {
+  const line = (checks: StartChecks) => {
+    const page = session();
+    page.open();
+    page.startChecksReported(system, checks);
+    return {status: page.line()?.status, message: page.line()?.message};
+  };
+  assert.deepEqual(line(running), {status: 'checking', message: runningText});
   assert.deepEqual(line(passed), {
     status: 'healthy',
-    lastBackup: passed.backup,
     message: 'Records, backup snapshot-example.json.gz and 412 audit-log entries checked.'
   });
   assert.equal(
-    line({...passed, backupRecoveryWarning: 'Synthetic backup warning.'})?.message,
+    line({...passed, backupRecoveryWarning: 'Synthetic backup warning.'}).message,
     'Records, backup snapshot-example.json.gz and 412 audit-log entries checked. Synthetic backup warning.'
   );
-  const rest =
-    ' Commit will run the missing checks before it copies records or documents to the system folder. Select Verify ' +
-    'Storage to run the complete check now.';
+  assert.deepEqual(line({...passed, filename: ''}), {status: 'healthy', message: 'The start-up checks are finished.'});
   for (const [stage, words] of [
     ['records', 'the records'],
     ['audit', 'the audit log'],
@@ -134,67 +268,197 @@ test('the health line in each state after a start that left checks to the backgr
   ] as const)
     assert.deepEqual(line({...unread, stage}), {
       status: 'error',
-      message: `The start-up checks are not finished: ${words} could not be checked just now.${rest}`
+      message: `The start-up checks are not finished: ${words} could not be checked just now.${notFinishedRest}`
     });
-  assert.deepEqual(line(none), {status: 'error', message: `The start-up checks are not finished.${rest}`});
+  assert.deepEqual(line(none), {
+    status: 'error',
+    message: `The start-up checks are not finished.${notFinishedRest}`
+  });
   assert.deepEqual(line(failed), {status: 'error', message: findingText});
 });
 
 test('after a complete check only a finding is shown', () => {
-  for (const checks of [none, running, passed, unread])
-    assert.deepEqual(startChecksUpdate(checks, nothingShownYet, null), {
-      shown: {state: checks.state, finding: ''},
-      health: null,
-      notice: undefined
-    });
-  const found = startChecksUpdate(failed, nothingShownYet, null);
-  assert.deepEqual(found.health, {status: 'error', message: findingText});
-  assert.equal(found.notice, findingText);
-});
-
-test('a finding shows its notice once, stays on the health line, and a passed check closes the notice', () => {
-  let shown: StartChecksShown = nothingShownYet;
-  const renewal = (checks: StartChecks | undefined) => {
-    const update = startChecksUpdate(checks, shown, opened);
-    shown = update.shown;
-    return update;
-  };
-  assert.equal(renewal(running).notice, undefined);
-  assert.equal(renewal(failed).notice, findingText);
-  for (let repeat = 0; repeat < 3; repeat++) {
-    const again = renewal(failed);
-    assert.equal(again.notice, undefined);
-    assert.equal(again.health?.message, findingText);
+  const page = session();
+  page.open(answer());
+  const before = page.line();
+  for (const checks of [none, running, passed, unread, undefined]) {
+    page.startChecksReported(system, checks);
+    assert.deepEqual(page.line(), before);
   }
-  assert.deepEqual(renewal(undefined), {shown, health: null, notice: undefined}, 'no report changes nothing');
-  assert.equal(renewal(failed).notice, undefined, 'a renewal without a report does not repeat the notice');
-  const cleared = renewal(passed);
-  assert.equal(cleared.notice, '', 'the complete check passed: the notice is closed');
-  assert.equal(cleared.health, null, 'Verify Storage wrote the health line');
-  assert.equal(renewal(passed).notice, undefined);
-  assert.ok(failed.failure);
-  assert.equal(
-    renewal({...failed, failure: {...failed.failure, atUtc: '2026-12-30T11:00:00.0000000Z'}}).notice,
-    findingText,
-    'the same problem found again after a pass is a new finding'
+  assert.deepEqual(page.notices, []);
+  page.startChecksReported(system, failed);
+  assert.equal(page.line()?.status, 'error');
+  assert.ok(page.line()?.message?.startsWith(findingText));
+  assert.deepEqual(page.notices, [findingText]);
+});
+
+test('no save tells the operator that all is healthy while checks run, were not finished, or found a problem', () => {
+  for (const [checks, status, words] of [
+    [running, 'checking', runningText],
+    [
+      unread,
+      'error',
+      'The start-up checks are not finished: the audit log could not be checked just now.' + notFinishedRest
+    ],
+    [failed, 'error', findingText]
+  ] as const) {
+    const page = session();
+    page.open();
+    page.startChecksReported(system, checks);
+    page.updateHealth(system, {status: 'saving', message: 'Saving changes to the local copy…'});
+    assert.equal(
+      page.line()?.message,
+      'Saving changes to the local copy…',
+      'the save shows its own line while it runs'
+    );
+    page.updateHealth(system, {...saved, lastSaved: '2026-12-30T10:10:00Z'});
+    assert.equal(page.line()?.status, status);
+    assert.equal(page.line()?.message, `${words} ${saved.message}`);
+    assert.equal(page.line()?.lastSaved, '2026-12-30T10:10:00Z');
+  }
+  // Also before the first renewal.
+  const page = session();
+  page.open();
+  page.updateHealth(system, saved);
+  assert.equal(page.line()?.status, 'checking');
+});
+
+test('a failed action keeps its words first while checks run', () => {
+  const page = session();
+  page.open();
+  page.updateHealth(system, {status: 'error', message: 'Synthetic save failure.'});
+  page.startChecksReported(system, running);
+  assert.equal(page.line()?.status, 'error');
+  assert.equal(page.line()?.message, `Synthetic save failure. ${runningText}`);
+  page.startChecksReported(system, passed);
+  assert.equal(page.line()?.message, 'Synthetic save failure.', 'the pass does not hide it');
+  page.updateHealth(system, saved);
+  page.startChecksReported(system, passed);
+  assert.match(page.line()?.message ?? '', /^Records, backup snapshot-example/, 'and is told at a later renewal');
+});
+
+test('a pass is told once, and after a save in progress', () => {
+  const page = session();
+  page.open();
+  page.updateHealth(system, {status: 'saving', message: 'Saving…'});
+  page.startChecksReported(system, passed);
+  assert.equal(page.line()?.message, 'Saving…');
+  page.updateHealth(system, saved);
+  assert.deepEqual([page.line()?.status, page.line()?.message], ['healthy', saved.message], 'nothing is open any more');
+  page.startChecksReported(system, passed);
+  assert.match(page.line()?.message ?? '', /^Records, backup snapshot-example/);
+  assert.equal(page.line()?.lastBackup, passed.backup);
+  page.updateHealth(system, saved);
+  page.startChecksReported(system, passed);
+  assert.equal(page.line()?.message, saved.message);
+});
+
+test('a finding shows its notice once and keeps standing; Verify Storage that passes ends both at once', () => {
+  const page = session();
+  page.open();
+  page.startChecksReported(system, running);
+  assert.deepEqual(page.notices, []);
+  for (let renewal = 0; renewal < 3; renewal++) page.startChecksReported(system, failed);
+  page.startChecksReported(system, undefined);
+  assert.deepEqual(page.notices, [findingText]);
+  assert.equal(page.line()?.message, findingText);
+  // Verify Storage: its own line while it runs, then the finding again when it fails.
+  page.updateHealth(system, {status: 'checking', message: 'Checking the records, backup and audit log…'});
+  assert.equal(page.line()?.message, 'Checking the records, backup and audit log…');
+  page.updateHealth(system, {status: 'error', message: 'Synthetic verification failure.'});
+  assert.equal(page.line()?.message, `Synthetic verification failure. ${findingText}`);
+  assert.deepEqual(page.notices, [findingText]);
+  // It passes: recordVerificationRecovery, then its own line.
+  page.startChecksOpened(system, answer().deferred);
+  page.updateHealth(system, {status: 'healthy', message: 'Records, backup x and 412 audit-log entries checked.'});
+  assert.deepEqual(page.notices, [findingText, '']);
+  assert.deepEqual(
+    [page.line()?.status, page.line()?.message],
+    ['healthy', 'Records, backup x and 412 audit-log entries checked.']
   );
+  // A renewal answered just before the pass may arrive after it; the next one puts it right.
+  page.startChecksReported(system, failed);
+  page.startChecksReported(system, passed);
+  assert.equal(page.notices.at(-1), '');
+  assert.deepEqual(
+    [page.line()?.status, page.line()?.message],
+    ['healthy', 'Records, backup x and 412 audit-log entries checked.']
+  );
+  // The same problem found again after a pass is a new finding.
+  assert.ok(failed.failure);
+  page.startChecksReported(system, {...failed, failure: {...failed.failure, atUtc: '2026-12-30T11:00:00.0000000Z'}});
+  assert.equal(page.notices.at(-1), findingText);
 });
 
-test('a pass is told once, and never for a new system folder, which had no backup to check', () => {
-  const first = startChecksUpdate(passed, {state: 'running', finding: ''}, opened);
-  assert.equal(first.health?.status, 'healthy');
-  assert.equal(startChecksUpdate(passed, first.shown, opened).health, null);
-  assert.equal(startChecksUpdate({...passed, filename: ''}, {state: 'running', finding: ''}, opened).health, null);
+test('a Commit that copied something, and leaving Full Access, end what the page said about the checks', () => {
+  const page = session();
+  page.open();
+  page.updateHealth(system, {status: 'healthy', message: 'Record changes were committed.'});
+  page.startChecksOpened(system);
+  assert.deepEqual([page.line()?.status, page.line()?.message], ['healthy', 'Record changes were committed.']);
+  const left = session();
+  left.open();
+  left.startChecksReported(system, failed);
+  left.leave();
+  left.updateHealth(system, {status: 'healthy', message: 'Read-Only Access is active.'});
+  assert.deepEqual(left.notices, [findingText, '']);
+  assert.deepEqual(left.line(), left.raw(), 'Read-Only has its own line');
 });
 
-test('a save in progress keeps its health line; the result follows at the next renewal, the notice does not wait', () => {
-  const during = startChecksUpdate(passed, {state: 'running', finding: ''}, opened, 'saving');
-  assert.equal(during.health, null);
-  assert.equal(startChecksUpdate(passed, during.shown, opened, 'healthy').health?.status, 'healthy');
-  const found = startChecksUpdate(failed, {state: 'running', finding: ''}, opened, 'saving');
-  assert.equal(found.health, null);
-  assert.equal(found.notice, findingText);
-  assert.equal(startChecksUpdate(failed, found.shown, opened, 'healthy').health?.message, findingText);
+test('the page: only the launch and Switch to Full Access ask for the quick check, and the notice comes first', () => {
+  const page = read('app/page.tsx'),
+    between = (from: string, to: string) => {
+      const start = page.indexOf(from),
+        end = page.indexOf(to, start);
+      assert.ok(start >= 0 && end > start, from);
+      return page.slice(start, end);
+    },
+    quick = /verifyMappedStorageHealth\(root,[a-zA-Z]+,true,'quick'\)/;
+  const launch = between(
+      '// This effect intentionally runs once after hydration',
+      '// Persist only the actively leased system'
+    ),
+    change = between('async function switchAccessMode()', 'async function openOrganizationStatusFile(');
+  assert.match(launch, quick);
+  assert.match(change, quick);
+  for (const [from, to] of [
+    ['async function mapFolder(', 'async function scan('],
+    ['async function reconnect()', 'async function restoreBackup('],
+    ['async function restoreBackup(', 'async function verifyStorage()'],
+    ['async function verifyStorage()', 'async function openAuditLog()'],
+    ['async function completeLegacyWorkspaceRecovery(', 'function recordVerificationRecovery(']
+  ] as const)
+    assert.doesNotMatch(between(from, to), /'quick'/, from);
+  // The notice is presented from the quick answer itself, before the records are taken over.
+  assert.match(
+    launch,
+    /'quick'\)\)\);[^;]*presentLastLogon\(verification\.lastLogon,target,restored\.nextSystems\);if\(verification\.manifest\)await applyVerifiedSystemManifest/
+  );
+  // The page never waits for the background run: its report is read after a renewal and nowhere else.
+  assert.equal(page.split('lastStartChecks(').length - 1, 1);
+  assert.match(page, /startChecksReported\(systemId,lastStartChecks\(root,sessionId\)\)\}\}\)\.catch/);
+  // A finding changes the health line and the notice only; it never ends the session.
+  assert.doesNotMatch(
+    read('app/application/storage-health.ts') + read('app/components/useStorageHealth.ts'),
+    /setSessionState|setAccessMode|releaseLease|blocked/
+  );
+  // Every check that passes goes through one place, which opens or ends the state of the start-up checks.
+  assert.equal(page.split('recordVerificationRecovery(').length - 1, 8, 'seven checks and the declaration');
+  assert.match(page, /result:StorageVerificationResult\)\{[^{]*startChecksOpened\(systemId,result\.deferred\);/);
+  assert.match(
+    page,
+    /const health=healthOf\(effectiveSelected\)\?\?/,
+    'the operator sees the line with the checks in it'
+  );
+  assert.match(page, /if\(!result\.noChanges\)startChecksOpened\(systemId\);return result/);
+  assert.equal(startChecksRunning.message, runningText);
+});
+
+test('the status line shows a check under way and a problem in full', () => {
+  assert.match(
+    read('app/globals.css'),
+    /\.storage-health\.checking \.health-summary small,\.storage-health\.error \.health-summary small\{display:block\}/
+  );
 });
 
 test('a finding whose message has no end gets one', () => {

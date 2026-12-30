@@ -62,7 +62,7 @@ export default function Guide() {
             Choose <b>Map System Folder</b> to open the system folder, or use <b>User Administration → Set Up System</b>{' '}
             the first time.
           </li>
-          <li>For Full Access, wait until storage is verified and Full Access is granted.</li>
+          <li>For Full Access, wait until it opens. The checks made first are described under Access Modes below.</li>
           <li>
             Choose <b>Sync</b>, then select Daily Sync or Legacy Import and the required scope.
           </li>
@@ -82,7 +82,27 @@ export default function Guide() {
             Access.
           </li>
           <li>
-            <b>Full Access:</b> Requires verified storage. Only one operator can hold Full Access at a time.
+            <b>Full Access:</b> Opens after the first storage checks pass. Only one operator can hold Full Access at a
+            time.
+          </li>
+          <li>
+            When Full Access opens at start-up or with <b>Switch to Full Access</b>, R.A.P.T.O.R. first checks the lock,
+            the checksum of the records file, and the audit-log entries added since this computer&apos;s last check. The
+            records sections, the backup, and, when it is due, the audit history are checked in the background while you
+            work. The status line shows <b>Checking Storage…</b> until those checks finish. <b>Commit Session</b> waits
+            for them, and other changes to the system folder are refused until they pass, with a message to try again.
+            Your saves go to the local copy as usual. The first start on a computer, a start after another computer made
+            changes, and a start after a problem can take longer, because more is checked before Full Access opens.{' '}
+            <b>Map System Folder</b>, reconnecting, and restoring a backup check everything first.
+          </li>
+          <li>
+            If a background check finds a problem, a red <b>Start-up Check</b> notice says what was found, usually
+            within a minute after it is found; while Sync or Commit Session runs, it shows after they finish. The
+            session stays open and your saves keep going to the local copy, but <b>Commit Session</b> and other changes
+            to the records and documents in the system folder are refused, except a restore. Choose{' '}
+            <b>Verify Storage</b> to run the complete check again. If it passes, the notice closes and you can commit.
+            If it fails, choose <b>Log Off</b>; your changes stay in the local copy, and if the check also fails at the
+            next Full Access start, R.A.P.T.O.R. opens Read-Only and shows the recovery choices.
           </li>
           <li>
             Read-Only Access is identified by a persistent amber banner and frame. Choose <b>Switch to Full Access</b>{' '}
@@ -1124,8 +1144,8 @@ export default function Guide() {
         <h3>Backups and Recovery</h3>
         <ul>
           <li>
-            The app keeps a daily backup under <code>System/backup</code>. Backups are checked at start-up and before a
-            restore.
+            The app keeps a daily backup under <code>System/backup</code>. The newest usable backup is checked at every
+            Full Access start, usually in the background after it opens, and a backup is checked before it is restored.
           </li>
           <li>
             Use <b>Restore Backup</b> to verify and restore a selected backup.

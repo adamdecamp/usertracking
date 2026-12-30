@@ -97,6 +97,12 @@ test('the status panel shows the Part 3 phases', () => {
   assert.equal(phase('publish', 'prepared'), 'Preparing Evidence');
   assert.equal(phase('publish', 'moves-staging'), 'Preparing Evidence');
   assert.equal(phase('publish', 'move-copy'), 'Moving files on the system folder');
+  assert.equal(phase('publish', 'start-checks'), 'Finishing the start-up checks before Commit…');
+  assert.equal(phase('audit', 'start-checks'), 'Finishing', 'progress left from an earlier step is not repeated');
+  assert.match(
+    commitPanelDetail(decodeCommitJobStatus(status({phase: 'publish', progressPhase: 'start-checks', total: 0}))),
+    /^Records and documents are copied to the system folder after the checks pass\. You may close this window/
+  );
   assert.equal(phase('paused', 'move-copy'), 'Moving files on the system folder');
   assert.equal(phase('publish', 'move-retire'), 'Removing old copies');
   assert.equal(phase('publish', 'evidence-copy'), 'Committing');

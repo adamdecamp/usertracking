@@ -30,6 +30,7 @@ const hash = 'a'.repeat(64),
     auditHeadHash: hash,
     manifestSha256: hash
   },
+  complete = {deferred: false, manifestSha256: hash, auditEntries: 12},
   page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8'),
   startup = page.slice(
     page.indexOf('// This effect intentionally runs once after hydration'),
@@ -72,7 +73,7 @@ test('the timer measures each wait from the call until its answer', async () => 
           resolve(value);
         });
       });
-  assert.equal(timer.auditSuffix({}), '', 'nothing measured, nothing said');
+  assert.doesNotMatch(timer.sessionStart(complete), /TIMES/, 'nothing measured, nothing said');
   assert.equal(timer.statusNote({}), '');
   const lease = decodeLeaseAcquireResponse({acquired: true});
   assert.equal(await timer.fullAccess(later(2_100, lease)), lease, 'the answer is passed through');
@@ -82,7 +83,10 @@ test('the timer measures each wait from the call until its answer', async () => 
   );
   const times =
     'taking Full Access 2.1 s; system folder check 171.0 s (records 40.2 s; audit log 95.0 s, complete history; backup 30.4 s; local copy 3.0 s)';
-  assert.equal(timer.auditSuffix(result), `; STARTUP CHECK TIMES: ${times}`);
+  assert.equal(
+    timer.sessionStart({...complete, ...result}),
+    `${timer.sessionStart(complete).split(';').slice(0, 3).join(';')}; STARTUP CHECK TIMES: ${times}`
+  );
   assert.equal(timer.statusNote(result), ` Start-up times: ${times}.`);
 });
 
@@ -91,8 +95,8 @@ test('a wait that fails is not reported as a time', async () => {
     failure = new Error('The system folder did not answer.');
   await assert.rejects(timer.check(Promise.reject(failure)), error => error === failure);
   assert.equal(
-    timer.auditSuffix({stageMilliseconds: stages}),
-    '; STARTUP CHECK TIMES: system folder check: ' + 'records 40.2 s; audit log 95.0 s; backup 30.4 s; local copy 3.0 s'
+    timer.sessionStart({...complete, stageMilliseconds: stages}).split('; STARTUP CHECK TIMES: ')[1],
+    'system folder check: ' + 'records 40.2 s; audit log 95.0 s; backup 30.4 s; local copy 3.0 s'
   );
   assert.equal(startupCheckTimer(() => 0).statusNote({}), '');
 });
@@ -117,20 +121,14 @@ test('the session-start line stays one audit entry and one logon', () => {
     record = lastLogonFromAudit([entry(1, 'EDIT SYSTEM: name'), entry(2, line)]);
   assert.equal(record.accessMode, 'Full Access');
   assert.equal(record.actionCount, 0, 'the times are part of the logon line, not an action after it');
-  assert.match(
-    startup,
-    /await appendAudit\(`FULL ACCESS SESSION START: startup health verified; manifest SHA-256 \$\{verification\.manifestSha256\}; selected saved folder mapping restored\$\{times\.auditSuffix\(verification\)\}`,target\)/
-  );
+  assert.match(startup, /await appendAudit\(times\.sessionStart\(verification\),target\)/);
 });
 
 test('the page times taking Full Access and the check, and shows them on the status line', () => {
   assert.match(startup, /times=startupCheckTimer\(\)/);
   assert.match(startup, /const startupLease=await times\.fullAccess\(acquireLeaseOrTakeOver\(root,sessionId\)\);/);
-  assert.match(startup, /const verification=await times\.check\(verifyMappedStorageHealth\(root,target,true,true\)\);/);
-  assert.match(
-    startup,
-    /audit-log entries checked at start-up\.\$\{verification\.checksumInitialized\?' First check recorded for these older records\.':''\}\$\{verification\.backupRecoveryWarning\?` \$\{verification\.backupRecoveryWarning\}`:''\}\$\{times\.statusNote\(verification\)\}`/
-  );
+  assert.match(startup, /times\.check\(verifyMappedStorageHealth\(root,target,true,'quick'\)\)\);/);
+  assert.match(startup, /\[target\]:openedHealth\(verification,times\.statusNote\(verification\)\)/);
 });
 
 test('Full Access reads the organization list after the notice; a failure still ends the start in Read-Only', () => {
@@ -154,9 +152,14 @@ test('Full Access reads the organization list after the notice; a failure still 
   assert.ok(startup.startsWith(`${load}try{`, readOnly + "if(accessMode==='read-only'){".length));
   // Full Access refused: before the notice of that path, outside the check's try.
   assert.ok(startup.startsWith(load, refused + 'if(!startupLease.acquired){'.length));
-  // Full Access given: straight after the notice is presented, and before the session is made active.
+  // Full Access given: after the notice is presented and the checked records are taken over, and before the session is
+  // made active.
   assert.ok(
-    startup.startsWith(load, notice + 'presentLastLogon(verification.lastLogon,target,restored.nextSystems);'.length)
+    startup.startsWith(
+      'if(verification.manifest)await applyVerifiedSystemManifest(target,verification.manifest);' +
+        `recordVerificationRecovery(target,verification);${load}`,
+      notice + 'presentLastLogon(verification.lastLogon,target,restored.nextSystems);'.length
+    )
   );
   assert.ok(startup.indexOf(load, notice) < active);
   // Nothing waits for the list between taking Full Access and the notice.

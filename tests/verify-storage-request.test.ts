@@ -15,6 +15,6 @@ test('manual Verify Storage sends the audit value the launcher requires', () => 
   );
   assert.match(
     read('../app/system-storage.ts'),
-    /verify\?logical=\$\{encodeURIComponent\(systemId\)\}&audit=\$\{startup\?'startup':'manual'\}`\)/
+    /verify\?logical=\$\{encodeURIComponent\(systemId\)\}&audit=\$\{startup==='quick'\?'quick':startup\?'startup':'manual'\}`\)/
   );
 });

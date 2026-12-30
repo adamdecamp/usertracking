@@ -6,8 +6,10 @@ import {
   PortableRequestUnconfirmedError,
   PortableStorageBusyError,
   SessionLeaseLostError,
+  StartChecksUnfinishedError,
   portableErrorMessage,
   portableFetch,
+  startChecksUnfinished,
   type PortableRequestInit
 } from '../portable-request-utils.ts';
 import {decodeStorageOperationReceipt} from './portable-contracts.ts';
@@ -263,6 +265,8 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
       const message = portableErrorMessage((await response.text()).replace(/[\r\n\0]+/g, ' ').trim(), operationId);
       if (response.status === 503) throw new PortableStorageBusyError(message);
       if (response.status === 409 && /^Commit in progress/.test(message)) throw new CommitInProgressError(message);
+      if (response.status === 409 && startChecksUnfinished(message))
+        throw new StartChecksUnfinishedError(message.replace(/\s*Operation ID:.*$/i, ''));
       if (response.status === 403 && /exclusive Full Access lease/i.test(message))
         throw new SessionLeaseLostError(message);
       // Only commit-start's marked refusal: answered before any job existed (see BackgroundCommitRefusedError).
