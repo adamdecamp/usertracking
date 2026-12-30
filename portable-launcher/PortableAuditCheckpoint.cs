@@ -20,6 +20,10 @@ using System.Threading;
 // marked "history due". The mark is removed only by a complete verification. While it is set, a Full Access start
 // and a last-logon read make the complete verification first, exactly as they did before the mark existed.
 //
+// A newest file with the same length and only a new modification time is accepted the same way: nothing was added, so
+// it is not opened, its new time is remembered and the checkpoint is marked "history due". A change inside it that
+// kept its length is therefore found by the next complete verification, not by that append.
+//
 // Any other difference (a file removed, renamed or inserted, a newest file that became shorter, added entries that do
 // not continue the chain) means the whole chain is verified again at once. A change to an older file is caught by
 // complete verification, which runs on Verify, in the Audit Log viewer and Operators list, at startup when a file
@@ -297,7 +301,7 @@ internal sealed partial class PortableStorage
                 FullVerifiedAtUtc = envelope.ContainsKey("fullVerifiedAtUtc")
                     ? EmptyToNull(Convert.ToString(envelope["fullVerifiedAtUtc"], CultureInfo.InvariantCulture))
                     : null,
-                // A checkpoint saved by 1.9.15 or older has no such value: no history is due.
+                // A checkpoint saved before this value existed has none: no history is due.
                 HistoryDueSinceUtc = envelope.ContainsKey("historyDueSinceUtc")
                     ? EmptyToNull(Convert.ToString(envelope["historyDueSinceUtc"], CultureInfo.InvariantCulture))
                     : null,
