@@ -69,28 +69,19 @@ internal sealed partial class PortableStorage
         requireLease();
         if (!File.Exists(sharedManifest))
             return AbsentSharedManifestHash;
-        try
-        {
-            try
-            {
-                return ReadCheckedSharedRecords(sharedRoot, sharedManifest);
-            }
-            catch (InvalidDataException)
-            {
-                RequireSystemFolderAnswers(sharedManifest);
-            }
-            return ReadCheckedSharedRecords(sharedRoot, sharedManifest);
-        }
-        catch (InvalidDataException error)
-        {
-            RequireSystemFolderAnswers(sharedManifest);
+        string checkedSha256 = null;
+        Exception damage = ConfirmedStartCheckDamage(
+            sharedManifest,
+            () => checkedSha256 = ReadCheckedSharedRecords(sharedRoot, sharedManifest)
+        );
+        if (damage != null)
             throw CommitCheckRefusal(
-                error.Message.Replace(FullAccessBlockedSentence, ""),
+                StartCheckDamageText(damage),
                 StartCheckSubjects[StartCheckRecords],
                 false,
-                error
+                damage
             );
-        }
+        return checkedSha256;
     }
 
     // The refusal of a Commit that one of the gate's checks stopped. Nothing was copied to the system folder.
@@ -224,24 +215,12 @@ internal sealed partial class PortableStorage
             if (run.Active != null)
                 run.Active.Stage = stage;
         }
-        try
+        Exception damage = ConfirmedStartCheckDamage(manifest, check);
+        if (damage != null)
         {
-            try
-            {
-                check();
-            }
-            catch (InvalidDataException)
-            {
-                RequireSystemFolderAnswers(manifest);
-                check();
-            }
-        }
-        catch (InvalidDataException error)
-        {
-            RequireSystemFolderAnswers(manifest);
-            string found = error.Message.Replace(FullAccessBlockedSentence, "");
+            string found = StartCheckDamageText(damage);
             RecordStartCheckFailure(keyRoot, stage, found, null);
-            throw CommitCheckRefusal(found, StartCheckSubjects[stage], true, error);
+            throw CommitCheckRefusal(found, StartCheckSubjects[stage], true, damage);
         }
         lock (startChecksGate)
             run.Stages[stage] = StartCheckState.Passed;

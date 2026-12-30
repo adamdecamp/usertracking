@@ -268,6 +268,8 @@ internal sealed partial class PortableStorage
                         throw new InvalidDataException(filename + " failed its audit-entry integrity check.");
                     state.Entries = sequence;
                     state.HeadHash = entryHash.ToLowerInvariant();
+                    if (sequence == state.MarkedEntry)
+                        state.MarkedHash = state.HeadHash;
                     state.FirstTimestamp = state.FirstTimestamp ?? timestamp;
                     state.LastTimestamp = timestamp;
                     state.LastInstant = instant;

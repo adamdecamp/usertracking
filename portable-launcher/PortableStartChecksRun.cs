@@ -253,10 +253,16 @@ internal sealed partial class PortableStorage
 
     private bool StartChecksMayRun(string systemId, string root)
     {
+        lock (mapGate)
+            return heldLeases.ContainsKey(systemId) && StartChecksFolderMapped(systemId, root);
+    }
+
+    // False once the information system was mapped to another folder than the one the run began with.
+    private bool StartChecksFolderMapped(string systemId, string root)
+    {
         string mapped;
         lock (mapGate)
-            return heldLeases.ContainsKey(systemId)
-                && roots.TryGetValue(systemId, out mapped)
+            return roots.TryGetValue(systemId, out mapped)
                 && String.Equals(mapped, root, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -280,8 +286,8 @@ internal sealed partial class PortableStorage
             throw new StartChecksStoppedException();
     }
 
-    // For the parts of the run that write the system folder: a release of Full Access does not cut them off between
-    // two files.
+    // For the parts of the run that write the system folder or its record on this computer: a release of Full Access
+    // does not cut them off between two files, or between a write and the read that proves it.
     private void WithoutStopping(DeferredStartChecks checks, Action action)
     {
         Action<string> opening = startChecksFileOpening;

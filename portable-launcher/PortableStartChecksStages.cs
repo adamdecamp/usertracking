@@ -183,6 +183,39 @@ internal sealed partial class PortableStorage
             && !(error.InnerException is IOException || error.InnerException is UnauthorizedAccessException);
     }
 
+    private static string StartCheckDamageText(Exception damage)
+    {
+        return damage is DecoderFallbackException
+            ? "The audit log contains text that is not valid UTF-8."
+            : damage.Message.Replace(FullAccessBlockedSentence, "");
+    }
+
+    // For Commit, which makes its checks under the system's lock: runs a check, and a second time when it found damage
+    // and the system folder still lists its records file. Returns the damage the second one found while the folder
+    // still answers, or null when a check passed. Anything else is thrown as it is, but a transaction journal that
+    // could not be read is thrown as the file error it is, so the background Commit job pauses and tries again.
+    private static Exception ConfirmedStartCheckDamage(string manifest, Action check)
+    {
+        for (int attempt = 1; ; attempt++)
+            try
+            {
+                check();
+                return null;
+            }
+            catch (Exception error)
+            {
+                if (!IsStartCheckDamage(error))
+                {
+                    if (error is InvalidDataException)
+                        throw new IOException(error.Message, error);
+                    throw;
+                }
+                RequireSystemFolderAnswers(manifest);
+                if (attempt == 2)
+                    return error;
+            }
+    }
+
     private static bool StartCheckFolderAnswers(string manifest)
     {
         try
@@ -198,35 +231,52 @@ internal sealed partial class PortableStorage
 
     // A confirmed problem: remembered for this launcher run and the next, then written to the audit log, so it is on
     // record also when the page is closed. The audit entry is tried once; when it cannot be written (the audit log may
-    // be what is damaged) the local error log says so.
+    // be what is damaged), or when another system folder was mapped meanwhile, the local error log says so.
     private void ReportStartCheckFailure(DeferredStartChecks checks, int stage, Exception error)
     {
-        string found = error is DecoderFallbackException
-                ? "The audit log contains text that is not valid UTF-8."
-                : error.Message.Replace(FullAccessBlockedSentence, ""),
+        string found = StartCheckDamageText(error),
             catalogSha256;
         lock (startChecksGate)
             catalogSha256 = checks.Run.RecordsCatalogSha256;
-        RecordStartCheckFailure(checks.KeyRoot, stage, found, catalogSha256);
-        try
-        {
-            WithoutStopping(
-                checks,
-                () =>
-                    AppendAudit(
-                        checks.SystemId,
-                        "ERROR: START-UP CHECK FAILED: " + StartCheckStageNames[stage] + ": " + found
-                    )
-            );
-        }
-        catch (Exception audit)
-        {
-            WriteStartChecksError("Start-up check failure could not be written to the audit log", audit);
-        }
+        WithoutStopping(
+            checks,
+            () =>
+            {
+                RecordStartCheckFailure(checks.KeyRoot, stage, found, catalogSha256);
+                try
+                {
+                    if (!AuditStartCheckFailure(checks, StartCheckStageNames[stage] + ": " + found))
+                        WriteStartChecksError(
+                            "Start-up check failure not written to the audit log: another system folder was mapped",
+                            error
+                        );
+                }
+                catch (Exception audit)
+                {
+                    WriteStartChecksError("Start-up check failure could not be written to the audit log", audit);
+                }
+            }
+        );
     }
 
-    // Throws a file error unless the fence in the system folder names the Full Access this launcher holds now. Read
-    // without LeaseLock, as the background Full Access check reads it, because the caller holds RootLock.
+    // False when another folder is mapped: the entry would be in the other system's audit log for good. Mapping a folder
+    // in Read-Only does not wait for RootLock, so the folder the entry goes to is compared once more just before it is
+    // written. Full Access is not asked: a problem confirmed just before its release belongs in this folder's log.
+    private bool AuditStartCheckFailure(DeferredStartChecks checks, string problem)
+    {
+        string directory = SupportDirectoryPath(checks.Root, "Audit Logs");
+        lock (RootLock(checks.SystemId))
+            return StartChecksFolderMapped(checks.SystemId, checks.Root)
+                && AppendAuditBatch(
+                    checks.SystemId,
+                    new[] { "ERROR: START-UP CHECK FAILED: " + problem },
+                    target => !String.Equals(target, directory, StringComparison.OrdinalIgnoreCase)
+                );
+    }
+
+    // Throws a file error unless the fence in the system folder names the Full Access this launcher holds now, and stops
+    // the run when that Full Access is to another folder than the run's: the fence is looked up by information system.
+    // Read without LeaseLock, as the background Full Access check reads it, because the caller holds RootLock.
     private void RequireStartChecksFence(DeferredStartChecks checks)
     {
         HeldLease held;
@@ -237,6 +287,25 @@ internal sealed partial class PortableStorage
         string reason;
         if (ReadLeaseFence(checks.SystemId, held, true, out reason) != LeaseFenceState.Current)
             throw new IOException("Full Access could not be confirmed in the system folder (" + reason + ").");
+        RequireStartChecksRunning(checks);
+    }
+
+    // Runs a part of the run that reads the records under RootLock, once the fence was read. When it finds damage the
+    // fence is read again: without Full Access another computer may have changed the records during the read, and then
+    // the damage is not believed.
+    private void WithStartChecksFence(DeferredStartChecks checks, Action action)
+    {
+        RequireStartChecksFence(checks);
+        try
+        {
+            WithoutStopping(checks, action);
+        }
+        catch (Exception error)
+        {
+            if (IsStartCheckDamage(error))
+                RequireStartChecksFence(checks);
+            throw;
+        }
     }
 
     // Records: the catalog against its checksum file, and every records section against the catalog.
@@ -254,13 +323,10 @@ internal sealed partial class PortableStorage
     {
         string catalogSha256 = null;
         lock (RootLock(checks.SystemId))
-        {
-            RequireStartChecksFence(checks);
-            WithoutStopping(
+            WithStartChecksFence(
                 checks,
                 () => StartCheckOfRecords(checks.SystemId, checks.Root, checks.Manifest, out catalogSha256)
             );
-        }
         return DeferredRecordsPassed(checks, catalogSha256);
     }
 
@@ -292,8 +358,7 @@ internal sealed partial class PortableStorage
             if (ReadDeferredBackup(checks))
                 return true;
             RequireSystemFolderAnswers(checks.Manifest);
-            RequireStartChecksFence(checks);
-            WithoutStopping(
+            WithStartChecksFence(
                 checks,
                 () =>
                 {

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 
@@ -29,7 +30,7 @@ internal sealed partial class PortableStorage
         if (history.Entries != 0)
             lock (RootLock(checks.SystemId))
                 using (AcquireAuditFileLock(directory))
-                    FinishAuditHistory(directory, history);
+                    FinishAuditHistory(checks, directory, history);
         return DeferredAuditPassed(checks, history);
     }
 
@@ -47,7 +48,7 @@ internal sealed partial class PortableStorage
                 {
                     history = ReadAuditHistory(checks, directory, LoadAuditCheckpoint(directory));
                     if (history.Entries != 0)
-                        FinishAuditHistory(directory, history);
+                        FinishAuditHistory(checks, directory, history);
                 }
         }
         return DeferredAuditPassed(checks, history);
@@ -101,12 +102,21 @@ internal sealed partial class PortableStorage
         }
         RequireRememberedAuditFiles(current, known);
         history.LegacyFiles = known.LegacyFiles;
+        history.MarkedEntry = known.Entries;
         int count = known.FileStamps.Count;
-        ContinueAuditChain(history, current, 0, 0, count, known.FileStamps[count - 1].Length);
-        if (
-            history.Entries != known.Entries
-            || !String.Equals(history.HeadHash, known.HeadHash, StringComparison.OrdinalIgnoreCase)
-        )
+        long length = known.FileStamps[count - 1].Length;
+        ContinueAuditChain(history, current, 0, 0, count, length);
+        bool longer = history.Entries > known.Entries;
+        // A checkpoint saved by a read that held no audit lock (the Audit Log viewer, the last-logon read) remembers the
+        // length of the newest file as it was before the read. An entry added in between is then after that length, but
+        // is counted. So the rest of the file is read as well, and must hold the remembered entry in its place.
+        if (history.Entries < known.Entries)
+        {
+            long end = StampAuditFile(current[count - 1]).Length;
+            if (end > length)
+                ContinueAuditChain(history, current, count - 1, length, count, end);
+        }
+        if (longer || !String.Equals(history.MarkedHash, known.HeadHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The audit log does not end where this computer last checked it.");
         return history;
     }
@@ -132,7 +142,10 @@ internal sealed partial class PortableStorage
     // Call under RootLock and audit-chain.lock. history covers the files up to some entry; what follows it now is
     // checked as its continuation, and the checkpoint is saved as completely checked with no history due. As after every
     // complete check, the next audited action checks the whole anchor log again.
-    private void FinishAuditHistory(string directory, AuditState history)
+    //
+    // The history stays due when the newest file has a new time and the same length: nothing was added that explains
+    // the new time, and the file was read before it changed. The next start or run then reads it again.
+    private void FinishAuditHistory(DeferredStartChecks checks, string directory, AuditState history)
     {
         string[] current = ListAuditFiles(directory);
         RequireRememberedAuditFiles(current, history);
@@ -147,9 +160,12 @@ internal sealed partial class PortableStorage
             && TailAuditCheckpoint(history, current, same ? null : found) == null
         )
             throw new InvalidDataException("The newest audit entries do not continue the audit chain.");
-        history.Incremental = false;
-        history.HistoryDueSinceUtc = null;
+        history.Incremental = !same && found.Length == covered.Length;
+        if (history.Incremental)
+            history.FullVerifiedAtUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        else
+            history.HistoryDueSinceUtc = null;
         ForgetAuditAnchorCheckpoint(directory);
-        SaveStartupAuditCheckpoint(directory, history);
+        WithoutStopping(checks, () => SaveStartupAuditCheckpoint(directory, history));
     }
 }

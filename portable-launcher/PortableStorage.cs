@@ -231,6 +231,10 @@ internal sealed partial class PortableStorage : IDisposable
         public int Files;
         public int LegacyFiles;
         public string HeadHash = AuditGenesisHash;
+
+        // Set by ContinueAuditChain: the hash of the entry whose number the caller put in MarkedEntry.
+        public long MarkedEntry;
+        public string MarkedHash;
         public string FirstTimestamp;
         public string LastTimestamp;
         public DateTimeOffset? LastInstant;
