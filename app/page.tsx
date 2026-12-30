@@ -505,6 +505,7 @@ import {
   portableNetworkWriteTimeoutMs,
   portableRequest,
   renewOrReacquireLease,
+  afterStartChecks,
   requireChecksForFullRescan,
   reportOperationalError,
   requireActiveLease,
@@ -2343,8 +2344,15 @@ export default function Home() {
     onPhase?: (phase: string, detail?: string, processed?: number, total?: number, unit?: string) => void,
     background?: BackgroundCommitRequest
   ): Promise<PreparedPublishResponse> {
-    const queued = await recordQueuedMoves(h, systemId, nextSystems, nextUsers, (done, total, label) =>
-      onPhase?.(queuedMovesPhase, label, done, total, 'requests')
+    const queued = await afterStartChecks(
+      h,
+      sessionId,
+      () =>
+        recordQueuedMoves(h, systemId, nextSystems, nextUsers, (done, total, label) =>
+          onPhase?.(queuedMovesPhase, label, done, total, 'requests')
+        ),
+      () => onPhase?.(publicationPhaseLabel('start-checks')),
+      signal
     );
     return withMoveWarnings(
       await publishRecords(h, systemId, queued.systems, queued.users, signal, onPhase, background),

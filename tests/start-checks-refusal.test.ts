@@ -46,7 +46,7 @@ registerHooks({
 Object.assign(globalThis, {window: globalThis, __trackerSessionId: 'synthetic-session'});
 const evidence = await import('../app/evidence-storage.ts'),
   {withStorageMutationTimeout} = await import('../app/system-storage.ts'),
-  {requireChecksForFullRescan} = await import('../app/storage-session.ts');
+  {afterStartChecks, requireChecksForFullRescan} = await import('../app/storage-session.ts');
 
 const running = 'The start-up checks are still running. Try again when the health line shows they are finished.',
   notFinished =
@@ -284,8 +284,56 @@ test('a Full Rescan asks for the state of the checks first and starts only after
     const {error, requests} = await ask(state);
     assert.ok(error instanceof StartChecksUnfinishedError, 'told without an error report');
     assert.equal(error.message, words);
-    assert.deepEqual(requests, ['lease-renew'], 'nothing else is asked of the launcher');
+    assert.deepEqual(
+      requests,
+      state ? ['lease-renew'] : ['lease-renew', 'lease-renew'],
+      'nothing else is asked of the launcher'
+    );
   }
+  // After sleep the lease is taken again, and only the renewal after that names the checks.
+  let renewals = 0;
+  const woken = await withLauncher(
+    action =>
+      action === 'lease-renew'
+        ? Response.json(
+            ++renewals === 1
+              ? {renewed: false, fullAccess: null, startChecks: null}
+              : {renewed: true, fullAccess: null, startChecks: report('passed')}
+          )
+        : undefined,
+    () => requireChecksForFullRescan(root, 'synthetic-session')
+  );
+  assert.equal(woken.error, undefined);
+  assert.deepEqual(woken.requests, ['lease-renew', 'lease-acquire', 'lease-renew']);
+});
+
+test('a Commit whose queued file moves are refused waits for running checks and hands them over again', async () => {
+  const run = (states: object[], refusal: Error, refusals = 1) => {
+    let steps = 0,
+      waits = 0;
+    return withLauncher(
+      () => Response.json({renewed: true, fullAccess: null, startChecks: states.shift()}),
+      () =>
+        afterStartChecks(
+          root,
+          'synthetic-session',
+          () => (++steps <= refusals ? Promise.reject(refusal) : Promise.resolve('queued')),
+          () => waits++,
+          undefined,
+          1
+        )
+    ).then(result => ({...result, steps, waits}));
+  };
+  const refusal = new StartChecksUnfinishedError(running),
+    waited = await run([report('running'), report('running'), report('passed')], refusal);
+  assert.deepEqual([waited.value, waited.steps, waited.waits], ['queued', 2, 2]);
+  const unread = await run([report('running'), report('unread')], refusal);
+  assert.equal(unread.error, refusal, 'checks that did not finish keep the refusal');
+  assert.equal(unread.steps, 1);
+  const again = await run([report('passed')], refusal, 2);
+  assert.equal(again.error, refusal, 'refused twice: no endless loop');
+  const other = await run([], new Error('offline'));
+  assert.deepEqual([other.steps, other.requests], [1, []], 'any other failure is not tried again');
 });
 
 test('the page asks before it clears the saved review, the held moves or the queue, and only for a Full Rescan', () => {

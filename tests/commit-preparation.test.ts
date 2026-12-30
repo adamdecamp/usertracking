@@ -524,7 +524,7 @@ test('the drain runs first in publishSystemWorkspace, the only caller of the pub
   const drain = between('const recordQueuedMoves=(', 'async function publishSystemWorkspace(');
   assert.match(
     wrapper,
-    /\):Promise<PreparedPublishResponse>\{const queued=await recordQueuedMoves\(h,systemId,nextSystems,nextUsers,\(done,total,label\)=>onPhase\?\.\(queuedMovesPhase,label,done,total,'requests'\)\);/
+    /\):Promise<PreparedPublishResponse>\{const queued=await afterStartChecks\(h,sessionId,\(\)=>recordQueuedMoves\(h,systemId,nextSystems,nextUsers,\(done,total,label\)=>onPhase\?\.\(queuedMovesPhase,label,done,total,'requests'\)\),\(\)=>onPhase\?\.\(publicationPhaseLabel\('start-checks'\)\),signal\);/
   );
   assert.match(
     drain,

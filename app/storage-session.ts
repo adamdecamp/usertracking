@@ -396,10 +396,45 @@ export async function requireActiveLease(root: StorageRoot) {
  */
 export async function requireChecksForFullRescan(root: StorageRoot, sessionId: string) {
   if (!isPortableRoot(root)) return;
-  const lease = await renewOrReacquireLease(root, sessionId);
-  if (!lease.acquired) throw new SessionLeaseLostError(leaseHolderMessage(lease));
-  const refusal = fullRescanRefusal(lastStartChecks(root, sessionId));
+  const refusal = fullRescanRefusal(await currentStartChecks(root, sessionId));
   if (refusal) throw new StartChecksUnfinishedError(refusal);
+}
+/** The launcher's start-up checks now. A lease that had to be taken again names none, so it is renewed once more. */
+async function currentStartChecks(root: PortableRoot, sessionId: string) {
+  for (let attempt = 1; ; attempt++) {
+    const lease = await renewOrReacquireLease(root, sessionId);
+    if (!lease.acquired) throw new SessionLeaseLostError(leaseHolderMessage(lease));
+    const checks = lastStartChecks(root, sessionId);
+    if (checks || attempt === 2) return checks;
+  }
+}
+/**
+ * Does the first step of a Commit, which hands the queued file moves to the launcher. The launcher queues them at any
+ * time, except a file in an older folder layout, which it moves at once and so refuses while the start-up checks run.
+ * The Commit then waits for the checks and does the step again. Checks that did not pass keep the refusal.
+ */
+export async function afterStartChecks<T>(
+  root: StorageRoot,
+  sessionId: string,
+  step: () => Promise<T>,
+  onWait: () => void,
+  signal?: AbortSignal,
+  pollMs = 5000
+): Promise<T> {
+  try {
+    return await step();
+  } catch (error) {
+    if (!(error instanceof StartChecksUnfinishedError) || !isPortableRoot(root)) throw error;
+    let checks = await currentStartChecks(root, sessionId);
+    while (checks?.state === 'running') {
+      onWait();
+      await new Promise(resolve => setTimeout(resolve, pollMs));
+      throwIfSyncCancelled(signal);
+      checks = await currentStartChecks(root, sessionId);
+    }
+    if (checks?.state !== 'passed') throw error;
+  }
+  return step();
 }
 export async function verifyBrowserAudit(directory: FileSystemDirectoryHandle) {
   const names: string[] = [];
