@@ -101,6 +101,7 @@ test('architectural size budgets prevent silent monolith growth', () => {
     'PortableAuditContinue.cs',
     'PortableAuditAnchors.cs',
     'PortableAuditCheckpoint.cs',
+    'PortableStartChecksGate.cs',
     'PortableSaarForm.cs',
     'PortableSaarCopies.cs',
     'PortableSaarCopiesLocal.cs',

@@ -1468,35 +1468,28 @@ internal sealed partial class PortableStorage : IDisposable
             bool manifestFound = File.Exists(manifest);
             if (manifestFound)
             {
-                try
+                // Records that cannot be read are never written over: any error here stops the save.
+                bool cacheHit;
+                string existingText = ReadManifestOptimized(root, manifest, out cacheHit);
+                Dictionary<string, object> existing = ValidateDatabase(existingText);
+                if (String.Equals(StateHash(existing), requestedStateHash, StringComparison.OrdinalIgnoreCase))
                 {
-                    bool cacheHit;
-                    string existingText = ReadManifestOptimized(root, manifest, out cacheHit);
-                    Dictionary<string, object> existing = ValidateDatabase(existingText);
-                    if (String.Equals(StateHash(existing), requestedStateHash, StringComparison.OrdinalIgnoreCase))
-                    {
-                        EnsureCatalogRecoveryHeads(root, manifest);
-                        string existingSaved = existing.ContainsKey("updated")
-                            ? Convert.ToString(existing["updated"], CultureInfo.InvariantCulture)
-                            : now;
-                        return json.Serialize(
-                            new Dictionary<string, object>
-                            {
-                                { "saved", existingSaved },
-                                { "backup", existingSaved },
-                                { "snapshotCreated", false },
-                                { "unchanged", true },
-                                { "stateHash", requestedStateHash },
-                                { "cacheHit", cacheHit },
-                            }
-                        );
-                    }
+                    EnsureCatalogRecoveryHeads(root, manifest);
+                    string existingSaved = existing.ContainsKey("updated")
+                        ? Convert.ToString(existing["updated"], CultureInfo.InvariantCulture)
+                        : now;
+                    return json.Serialize(
+                        new Dictionary<string, object>
+                        {
+                            { "saved", existingSaved },
+                            { "backup", existingSaved },
+                            { "snapshotCreated", false },
+                            { "unchanged", true },
+                            { "stateHash", requestedStateHash },
+                            { "cacheHit", cacheHit },
+                        }
+                    );
                 }
-                catch (InvalidDataException)
-                {
-                    throw;
-                }
-                catch { }
             }
             database["updated"] = now;
             string canonical = json.Serialize(database);
@@ -1743,7 +1736,8 @@ internal sealed partial class PortableStorage : IDisposable
         return PublishWorkspace(systemId, bytes, null);
     }
 
-    // leaseHeld, when given, is asked before each evidence file is copied to the system folder, before the evidence
+    // leaseHeld, when given, is asked before the records in the system folder are checked (the Commit gate), before
+    // each evidence file is copied to the system folder, before the evidence
     // receipts, before the SAAR copies and before the records file is written. A false answer throws
     // PublicationLeaseLostException, so nothing more is written to the system folder and the records file is not
     // written. The HTTP route passes null: it checked the lease once after queueing.
@@ -1895,9 +1889,9 @@ internal sealed partial class PortableStorage : IDisposable
             LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
             if (state == null)
                 throw new InvalidDataException("The local copy state is missing.");
-            string currentSharedHash = File.Exists(sharedManifest)
-                ? ReadManifestChecksumHash(sharedManifest, false)
-                : AbsentSharedManifestHash;
+            // The Commit gate (PortableStartChecksGate.cs): the records in the system folder are read and checked before
+            // the first write to it, just below.
+            string currentSharedHash = CheckSharedRecordsBeforeCommit(sharedRoot, sharedManifest, requireLease);
             string localOrganizations = Path.Combine(workspaceRoot, "Organizations"),
                 sharedOrganizations = Path.Combine(sharedRoot, "Organizations");
             Directory.CreateDirectory(sharedOrganizations);
