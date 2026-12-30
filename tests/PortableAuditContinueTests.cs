@@ -8,9 +8,10 @@ using System.Reflection;
 using System.Text;
 
 // The loop that checks the audit chain moved from VerifyAuditChain into ContinueAuditChain (PortableAuditContinue.cs)
-// with no change in behaviour. These tests hold the behaviour still: on generated histories they compare everything the
-// check returns with values worked out here, by a second, separate statement of the rules that reads no launcher code
-// except the entry hash. The same comparisons passed against the loop before it moved. The audit entries are synthetic.
+// with no change in what the complete check does. These tests hold that still: on generated histories they compare
+// everything the check returns with values worked out here, by a second, separate statement of the rules that reads no
+// launcher code except the entry hash. The same comparisons passed against the loop before it moved. The audit entries
+// are synthetic.
 internal static partial class PortableStorageTests
 {
     private sealed class AuditLine
@@ -720,7 +721,7 @@ internal static partial class PortableStorageTests
     }
 
     // ContinueAuditChain itself: it carries a state on from any file boundary, reads only the files it is given, and
-    // refuses a start inside a file or a limit on the last file, which no caller uses yet.
+    // refuses a range outside the list. Starting and stopping inside a file is tested in PortableAuditTailTests.cs.
     private static void RunAuditChainContinued(PortableStorage storage, string parent)
     {
         string directory = Path.Combine(parent, "continued");
@@ -762,7 +763,7 @@ internal static partial class PortableStorageTests
             Path.GetFileName(files[1]) + " contains an invalid sequence or UTC timestamp."
         );
 
-        // What no caller uses yet is refused before any file is read.
+        // A range outside the list is refused before any file is read.
         object untouched = NewAuditState();
         var refused = new List<string>();
         Func<int, long, int, long, string> refusal = (first, offset, end, lastLimit) =>
@@ -780,16 +781,12 @@ internal static partial class PortableStorageTests
         Assert(
             new[]
             {
-                refusal(0, 1L, files.Length, -1L),
-                refusal(0, -1L, files.Length, -1L),
-                refusal(0, 0L, files.Length, 0L),
-                refusal(0, 0L, files.Length, 4096L),
                 refusal(-1, 0L, files.Length, -1L),
                 refusal(0, 0L, files.Length + 1, -1L),
                 refusal(3, 0L, 2, -1L),
             }.All(message => message.StartsWith("ArgumentOutOfRangeException: ", StringComparison.Ordinal))
                 && refused.Count == 0,
-            "A start inside a file, a limit on the last file and a range outside the list are refused before any read."
+            "A range of files outside the list is refused before any read."
         );
         AssertSameAuditState(
             ExpectedAuditState(directory, new List<AuditLine>(), 0),
