@@ -58,7 +58,7 @@ internal sealed partial class PortableStorage
         long start = resume ? checkpoint.Length : 0,
             lastLineStart = resume ? checkpoint.LastLineStart : -1;
         string lastLineHash = resume ? checkpoint.LastLineHash : null;
-        byte[] added = ReadAuditAnchorBytes(path, start, length - start);
+        byte[] added = length == start ? new byte[0] : ReadAuditAnchorBytes(path, start, length - start);
         var strict = new UTF8Encoding(false, true);
         int lineStart = 0;
         for (int index = 0; index <= added.Length; index++)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 
 // An audit append whose try fails after it wrote something. A retry must neither add a second copy nor write after half
 // a line, the last failed try must not leave half a line behind, and bytes that are not this append's own are never
@@ -482,6 +483,59 @@ internal static partial class PortableStorageTests
                 refusal = RefusalMessage(() => fixture.Storage.VerifyAuditLogs("audit-append"));
                 Assert(refusal == null, "The complete check after an old length (" + when + ") gave " + refusal);
                 AssertAuditAppendSound(fixture, "OLD LENGTH");
+            }
+        RunAuditReadOldStat(parent);
+    }
+
+    // The same old answer for the last-logon read, and for the background check of the history after a complete check
+    // that read the newer entry.
+    private static void RunAuditReadOldStat(string parent)
+    {
+        foreach (bool history in new[] { false, true })
+            using (AuditAppendFixture fixture = NewAuditAppendFixture(parent, "old-read-" + history, true))
+            {
+                fixture.Storage.VerifyAuditLogs("audit-append");
+                string path = fixture.Newest;
+                var old = new FileInfo(path);
+                old.Refresh();
+                // The other computer adds its anchor as well.
+                using (
+                    var other = new PortableStorage(
+                        "DOMAIN\\operator-two",
+                        Path.Combine(parent, "audit-append-old-read-other-" + history, "mappings.json")
+                    )
+                )
+                {
+                    other.Map("audit-append", fixture.Folder);
+                    other.AppendAudit("audit-append", "THEIR ENTRY");
+                }
+                if (history)
+                    fixture.Storage.VerifyAuditLogs("audit-append");
+                PortableStorage.AuditStatForTests = asked => asked == path ? old : null;
+                string refusal;
+                try
+                {
+                    refusal = RefusalMessage(() =>
+                    {
+                        if (history)
+                            InvokePrivate(
+                                fixture.Storage,
+                                "ReadAuditHistory",
+                                Activator.CreateInstance(
+                                    typeof(PortableStorage).GetNestedType("DeferredStartChecks", BindingFlags.NonPublic)
+                                ),
+                                fixture.Directory,
+                                InvokePrivate(fixture.Storage, "LoadAuditCheckpoint", fixture.Directory)
+                            );
+                        else
+                            fixture.Storage.ReadLastLogon("audit-append");
+                    });
+                }
+                finally
+                {
+                    PortableStorage.AuditStatForTests = null;
+                }
+                Assert(refusal == null, "An old length makes a healthy log look damaged (" + history + "): " + refusal);
             }
     }
 

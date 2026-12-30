@@ -373,8 +373,9 @@ internal sealed partial class PortableStorage
         for (int index = statAll ? 0 : Math.Max(0, known.Count - 1); index < known.Count; index++)
         {
             AuditFileStamp found = StampAuditFile(current[index]);
-            // An append writes at this length, so an old answer about it will not do.
-            if (tail && index == known.Count - 1)
+            // An append writes at this length, and the anchor log's length is asked in the same way: an old answer
+            // about only one of them would make a healthy log look damaged.
+            if (index == known.Count - 1)
                 found.Length = OpenedAuditFileLength(current[index], found.Length);
             if (found.Length == known[index].Length && found.ModifiedUnixMs == known[index].ModifiedUnixMs)
                 continue;
