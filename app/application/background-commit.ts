@@ -10,6 +10,7 @@ import {
   type RuntimeDecoder
 } from '../infrastructure/runtime-decoders.ts';
 import type {PublishResponse} from '../infrastructure/portable-contracts.ts';
+import {StartChecksRefusedError} from '../portable-request-utils.ts';
 import {movePhaseLabel, startChecksPhase, startChecksPhaseLabel} from './publication-progress.ts';
 
 /**
@@ -199,6 +200,24 @@ export class CommitJobUnreachableError extends Error {
     this.name = 'CommitJobUnreachableError';
   }
 }
+
+/**
+ * How Commit Session names an error: phase in the processing panel, context in the notice. A refusal because of the
+ * start-up checks met the queued file moves before anything was published, so the whole queue is kept.
+ */
+export const commitFailureWords = (error: unknown) =>
+  error instanceof StartChecksRefusedError
+    ? {
+        phase: 'Commit not started',
+        context: 'Commit Session has not started. Your changes and the queued file moves are kept in the local copy.'
+      }
+    : {
+        phase: 'Commit Failed',
+        context:
+          error instanceof CommitJobUnreachableError
+            ? 'The Commit Session result is unknown.'
+            : 'Commit Session failed.'
+      };
 
 /** Consecutive failed status reads after which polling gives up (about 30 seconds at the usual interval). */
 export const commitStatusReadLimit = 20;

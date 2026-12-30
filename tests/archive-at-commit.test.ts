@@ -96,7 +96,7 @@ test('a Full Rescan run is open for its scan and for its Clean Up and Apply, and
   // run (local-first PR 9f), and before its first read of the records.
   assert.match(
     page,
-    /try\{finishLauncherOperation=await startLauncherProtectedOperation\(\);const uncleared=await rememberSyncReview\(systemId,null\);/
+    /try\{finishLauncherOperation=await startLauncherProtectedOperation\(\);if\(forceFull\)await requireChecksForFullRescan\(h,sessionId\);const uncleared=await rememberSyncReview\(systemId,null\);/
   );
   assert.match(
     page,

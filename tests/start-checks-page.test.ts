@@ -11,6 +11,7 @@ import {
   withQuickOpenText
 } from '../app/application/storage-verification.ts';
 import {decodeLeaseRenewResponse, decodeStorageVerificationResponse} from '../app/infrastructure/portable-contracts.ts';
+import {StartChecksUnfinishedError} from '../app/portable-request-utils.ts';
 import {readSource} from './support/read-source.ts';
 
 // The page's half of the background start-up checks: the report on each lease renewal, and what it changes on the
@@ -43,10 +44,17 @@ const failed: StartChecks = {
 };
 const findingText =
   'A check that finished after Full Access opened found a problem in the system folder: Synthetic records failure. ' +
-  'Your saves still go to the local copy on this computer. Commit Session and other changes to the records and ' +
-  'documents in the system folder are refused, except a restore. Select Verify Storage to run the complete check ' +
-  'again. If it fails, Log Off; your changes stay in the local copy. If the check also fails at the next Full Access ' +
-  'start, R.A.P.T.O.R. opens Read-Only and shows the recovery choices.';
+  'Your saves still go to the local copy on this computer, and a normal Sync can still run. Commit Session, Full ' +
+  'Rescan and any other action that changes records or documents in the system folder at once are refused, except a ' +
+  'restore. Select Verify Storage to run the complete check again. If it fails, Log Off; your changes stay in the ' +
+  'local copy. If the check also fails at the next Full Access start, R.A.P.T.O.R. opens Read-Only and shows the ' +
+  'recovery choices.';
+const findingAfterFullAccess =
+    'The last check found a problem in the system folder: Synthetic records failure. The complete check runs again at ' +
+    'the next Full Access start. If it fails, R.A.P.T.O.R. stays in Read-Only Access and shows the recovery choices.',
+  unfinishedAfterFullAccess =
+    'Full Access ended before the start-up checks were reported as finished. The system folder is checked again at the ' +
+    'next Full Access start.';
 
 test('the renewal decodes the launcher report in every state', () => {
   for (const startChecks of [none, running, {...running, stage: ''}, passed, unread, failed])
@@ -152,10 +160,10 @@ const saved = {status: 'healthy', message: 'Changes are saved on this computer.'
 const runningText =
   "Full Access is open. The records file matches its checksum, and the audit-log entries added since this computer's " +
   'last check are in order. The checks of the records sections, the backup and the audit history are not finished ' +
-  'yet. Commit waits for these checks.';
+  'yet. Commit and Full Rescan wait for these checks.';
 const notFinishedRest =
-  ' Commit will run the missing checks before it copies records or documents to the system folder. Select Verify ' +
-  'Storage to run the complete check now.';
+  ' Commit will run the missing checks before it copies records or documents to the system folder. Full Rescan can ' +
+  'start only after the checks pass. Select Verify Storage to run the complete check now.';
 
 test('the check answer says whether checks were left open; anything but true is a complete answer', () => {
   assert.equal(quickAnswer.deferred, true);
@@ -390,19 +398,84 @@ test('a finding shows its notice once and keeps standing; Verify Storage that pa
   assert.equal(page.notices.at(-1), findingText);
 });
 
-test('a Commit that copied something, and leaving Full Access, end what the page said about the checks', () => {
+test('a Commit that copied something ends what the page said about the checks', () => {
   const page = session();
   page.open();
   page.updateHealth(system, {status: 'healthy', message: 'Record changes were committed.'});
   page.startChecksOpened(system);
   assert.deepEqual([page.line()?.status, page.line()?.message], ['healthy', 'Record changes were committed.']);
-  const left = session();
-  left.open();
-  left.startChecksReported(system, failed);
-  left.leave();
-  left.updateHealth(system, {status: 'healthy', message: 'Read-Only Access is active.'});
-  assert.deepEqual(left.notices, [findingText, '']);
-  assert.deepEqual(left.line(), left.raw(), 'Read-Only has its own line');
+});
+
+test('after Full Access ended the line keeps a problem, and does not tell unfinished checks as passed', () => {
+  const nothingWaits = 'No record or evidence changes are waiting in the local copy.';
+  for (const [checks, words] of [
+    [failed, findingAfterFullAccess],
+    [running, unfinishedAfterFullAccess],
+    [unread, unfinishedAfterFullAccess],
+    [none, unfinishedAfterFullAccess]
+  ] as const) {
+    const page = session();
+    page.open();
+    page.startChecksReported(system, checks);
+    // Switch to Read-Only with nothing to commit.
+    page.updateHealth(system, {status: 'healthy', message: nothingWaits});
+    page.leave();
+    assert.deepEqual([page.line()?.status, page.line()?.message], ['error', `${words} ${nothingWaits}`]);
+    page.updateHealth(system, {status: 'healthy', message: 'Read-Only Access is active.'});
+    assert.equal(page.line()?.status, 'error');
+    assert.doesNotMatch(page.line()?.message ?? '', /Verify Storage|Commit|Your saves|passed/);
+    assert.equal(page.notices.at(-1), checks === failed ? '' : undefined, 'the notice about saves closes');
+    // The next Full Access start that passes the complete check ends it.
+    page.startChecksOpened(system, false);
+    page.updateHealth(system, {status: 'healthy', message: 'Checked.'});
+    assert.deepEqual([page.line()?.status, page.line()?.message], ['healthy', 'Checked.']);
+  }
+  const page = session();
+  page.open();
+  page.startChecksReported(system, passed);
+  page.leave();
+  assert.equal(page.line()?.status, 'healthy', 'checks that passed leave nothing standing');
+});
+
+test('a Commit that fails leaves the saving line, so a problem shows and Verify Storage can be selected', () => {
+  const failure = new Error('A check of the system folder found a problem: Synthetic records failure.');
+  for (const [checks, words] of [
+    [failed, `${failure.message} ${findingText}`],
+    [running, `${failure.message} ${runningText}`],
+    [passed, failure.message]
+  ] as const) {
+    const page = session();
+    page.open();
+    page.startChecksReported(system, checks);
+    page.updateHealth(system, {status: 'saving', message: 'Committing record changes to the system folder…'});
+    page.publishFailed(system, failure);
+    assert.deepEqual([page.line()?.status, page.line()?.message], ['error', words]);
+  }
+  // Refused because the checks have not finished: nothing failed, and the pass is told afterwards.
+  const waiting = session();
+  waiting.open();
+  waiting.updateHealth(system, {status: 'saving', message: 'Checking…'});
+  waiting.publishFailed(system, new StartChecksUnfinishedError('The start-up checks are still running.'));
+  assert.deepEqual([waiting.line()?.status, waiting.line()?.message], ['checking', runningText]);
+  waiting.startChecksReported(system, passed);
+  assert.match(waiting.line()?.message ?? '', /^Records, backup snapshot-example/);
+  // Without an open check there is nothing to wait for, so it is not shown as healthy.
+  const complete = session();
+  complete.open(answer());
+  complete.updateHealth(system, {status: 'saving', message: 'Checking…'});
+  complete.publishFailed(system, new StartChecksUnfinishedError('The start-up checks are still running.'));
+  assert.equal(complete.line()?.status, 'error');
+  // Stopped before it wrote its line: what is shown stays.
+  const before = complete.raw();
+  complete.publishFailed(system, failure);
+  assert.deepEqual(complete.raw(), before);
+  // Every publish, foreground and background, goes through the one place that calls it.
+  const source = read('app/page.tsx');
+  assert.match(
+    source,
+    /const result=await promise;[^}]*return result\}catch\(error\)\{publishFailed\(systemId,error\);throw error\}finally\{if\(publicationBySystem\.current/
+  );
+  assert.equal(source.split('publishFailed(').length - 1, 1);
 });
 
 test('the page: only the launch and Switch to Full Access ask for the quick check, and the notice comes first', () => {

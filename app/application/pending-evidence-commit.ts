@@ -27,7 +27,7 @@ export type PendingEvidenceOperations = {
   ): Promise<{moved: {source: string; destination: string}[]; missingErrors: string[]; blockingErrors: string[]}>;
   isArchived(path: string): boolean;
   isMissing(error: unknown): boolean;
-  /** Errors that must stop the commit, such as a lost shared-folder lease. */
+  /** Errors that must stop the commit and use up no request, such as a lost shared-folder lease (stopsQueuedMoves). */
   isFatal(error: unknown): boolean;
   describe(error: unknown): string;
   actor: string;

@@ -6,7 +6,7 @@ import type {editedUserEvidenceReconciliation} from './sync-user-match-applicati
 import type {PublishResponse} from '../infrastructure/portable-contracts.ts';
 import {insideArchiveTree} from '../document-renamer-utils.ts';
 import {errorDetail, isMissingEvidenceError} from '../error-utils.ts';
-import {SessionLeaseLostError} from '../portable-request-utils.ts';
+import {stopsQueuedMoves} from '../portable-request-utils.ts';
 import {commitWarningsAuditSuffix} from './system-commit-service.ts';
 import {runPendingEvidenceMoves, type PendingEvidenceOperations} from './pending-evidence-commit.ts';
 
@@ -89,7 +89,7 @@ export function queuedMoveOperations(
       storage.archiveAllUserEvidence(root, user as UserRecord, systemUsers, storage.locateEvidenceForCheck),
     isArchived: insideArchiveTree,
     isMissing: isMissingEvidenceError,
-    isFatal: error => error instanceof SessionLeaseLostError,
+    isFatal: stopsQueuedMoves,
     describe: error => errorDetail(error, 'The file could not be moved.'),
     actor,
     onProgress
@@ -101,9 +101,9 @@ export type QueuedMovesResult = {systems: SystemRecord[]; users: UserRecord[]; w
 /**
  * Runs the queued moves of systemId, saves the result in the local copy (save), then writes one audit batch (audit),
  * and returns the records to publish. With nothing queued it returns the records as given and saves nothing. A fatal
- * error (a lost lease) stops before anything is saved; a file the route finds missing is reported and its request
- * dropped; any other problem keeps the request in the queue. fullRescan: a Full Rescan runs the queue, not a Commit
- * (runPendingEvidenceMoves).
+ * error (a lost lease, or a refusal because of the start-up checks) stops before anything is saved or published, so
+ * the whole queue is kept; a file the route finds missing is reported and its request dropped; any other problem keeps
+ * the request in the queue. fullRescan: a Full Rescan runs the queue, not a Commit (runPendingEvidenceMoves).
  */
 export async function drainQueuedEvidenceMoves(input: {
   systemId: string;

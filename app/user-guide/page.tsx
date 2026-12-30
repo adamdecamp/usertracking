@@ -90,19 +90,23 @@ export default function Guide() {
             the checksum of the records file, and the audit-log entries added since this computer&apos;s last check. The
             records sections, the backup, and, when it is due, the audit history are checked in the background while you
             work. The status line shows <b>Checking Storage…</b> until those checks finish. <b>Commit Session</b> waits
-            for them, and other changes to the system folder are refused until they pass, with a message to try again.
-            Your saves go to the local copy as usual. The first start on a computer, a start after another computer made
-            changes, and a start after a problem can take longer, because more is checked before Full Access opens.{' '}
-            <b>Map System Folder</b>, reconnecting, and restoring a backup check everything first.
+            for them, and a <b>Full Rescan</b> can start only after they pass. A Sync without Full Rescan can run at
+            once, and your saves go to the local copy as usual. Any other action that changes records or documents in
+            the system folder at once is refused until the checks pass, with a message that says what to do. The first
+            start on a computer, a start after another computer made changes, and a start after a problem can take
+            longer, because more is checked before Full Access opens. <b>Map System Folder</b>, reconnecting, and
+            restoring a backup check everything first.
           </li>
           <li>
             If a background check finds a problem, a red <b>Start-up Check</b> notice says what was found, usually
             within a minute after it is found; while Sync or Commit Session runs, it shows after they finish. The
-            session stays open and your saves keep going to the local copy, but <b>Commit Session</b> and other changes
-            to the records and documents in the system folder are refused, except a restore. Choose{' '}
-            <b>Verify Storage</b> to run the complete check again. If it passes, the notice closes and you can commit.
-            If it fails, choose <b>Log Off</b>; your changes stay in the local copy, and if the check also fails at the
-            next Full Access start, R.A.P.T.O.R. opens Read-Only and shows the recovery choices.
+            session stays open, your saves keep going to the local copy, and a Sync without Full Rescan can still run,
+            but <b>Commit Session</b>, <b>Full Rescan</b> and any other action that changes records or documents in the
+            system folder at once are refused, except a restore. Choose <b>Verify Storage</b> to run the complete check
+            again. If it passes, the notice closes and you can commit. If it fails, choose <b>Log Off</b>; your changes
+            stay in the local copy, and if the check also fails at the next Full Access start, R.A.P.T.O.R. opens
+            Read-Only and shows the recovery choices. After <b>Switch to Read-Only Access</b>, the status line keeps
+            saying what was found.
           </li>
           <li>
             Read-Only Access is identified by a persistent amber banner and frame. Choose <b>Switch to Full Access</b>{' '}
@@ -850,18 +854,19 @@ export default function Guide() {
             <b>Sync Scope — Entire Information System:</b> Processes every organization in the selected system.
           </li>
           <li>
-            <b>Full Rescan:</b> Checks every active file again, including network folders. Files it renames or puts into
-            document-type folders move on the system folder at the next Commit. When R.A.P.T.O.R. is opened from its
-            Windows launcher, a Full Rescan can start while file moves wait for Commit. A waiting move whose file the
-            saved records still name at its old place, and not at its new one, is cancelled first when the Full Rescan
-            covers the folder the move is from or to and no Commit that stopped has already moved the file; a Full
-            Rescan that covers the file&apos;s folder then finds that file where it is and decides again whether it
-            moves. A waiting move in an organization that a one-organization Full Rescan does not cover is left as it
-            is. The audit log gets one line for each cancelled move at the next Commit. A waiting move that the saved
-            records already follow is left as it is. A filename normalization or document-type filing that the Full
-            Rescan would make for such a file is not made, and the reason given is &quot;An earlier move of this file
-            still waits for Commit. Commit first, then run Sync again.&quot; That file is listed under Rejected Files in
-            the Sync review, and the review can propose its document as Missing although the file exists.
+            <b>Full Rescan:</b> Checks every active file again, including network folders. It starts only after the
+            start-up checks described under Access Modes have passed. Files it renames or puts into document-type
+            folders move on the system folder at the next Commit. When R.A.P.T.O.R. is opened from its Windows launcher,
+            a Full Rescan can start while file moves wait for Commit. A waiting move whose file the saved records still
+            name at its old place, and not at its new one, is cancelled first when the Full Rescan covers the folder the
+            move is from or to and no Commit that stopped has already moved the file; a Full Rescan that covers the
+            file&apos;s folder then finds that file where it is and decides again whether it moves. A waiting move in an
+            organization that a one-organization Full Rescan does not cover is left as it is. The audit log gets one
+            line for each cancelled move at the next Commit. A waiting move that the saved records already follow is
+            left as it is. A filename normalization or document-type filing that the Full Rescan would make for such a
+            file is not made, and the reason given is &quot;An earlier move of this file still waits for Commit. Commit
+            first, then run Sync again.&quot; That file is listed under Rejected Files in the Sync review, and the
+            review can propose its document as Missing although the file exists.
           </li>
           <li>Document-type subfolders cannot be selected as independent Sync scopes.</li>
         </ul>

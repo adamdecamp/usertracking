@@ -61,14 +61,30 @@ export class CommitInProgressError extends Error {
 }
 
 /**
- * The launcher refused a change to the system folder because the start-up checks have not finished (409,
- * StartChecksRefusalText in PortableStartChecks.cs). Nothing failed and nothing was changed, so the operator gets the
- * launcher's words as they are, without an error report or an audit entry. The name stays 'Error', which
- * errorDetail does not put before the message.
+ * The launcher refused a change to the system folder because of the start-up checks (409, StartChecksRefusalText in
+ * PortableStartChecks.cs): they have not passed, they found a problem, or their record on this computer could not be
+ * read. The same request can pass later, so work that waits in a queue stays there (stopsQueuedMoves). The name stays
+ * 'Error', which errorDetail does not put before the message.
  */
-export class StartChecksUnfinishedError extends Error {}
-export const startChecksUnfinished = (message: string) =>
-  /^The start-up checks (?:are still running|of the system folder have not finished)\b/.test(message);
+export class StartChecksRefusedError extends Error {}
+/**
+ * The refusal while the checks have not finished. Nothing failed and nothing was changed, so the operator gets the
+ * launcher's words as they are, without an error report or an audit entry.
+ */
+export class StartChecksUnfinishedError extends StartChecksRefusedError {}
+const startChecksUnfinished = /^The start-up checks (?:are still running|of the system folder have not finished)\b/,
+  startChecksRefused =
+    /^(?:A check of the system folder found a problem|The record of the start-up checks kept on this computer)\b.*\bthis change to the system folder was not made\b/i;
+/**
+ * The error of a refusal because of the start-up checks, or undefined for any other text. The text is that of a 409,
+ * or of one file in a batch, which has no status of its own.
+ */
+export const startChecksError = (message: string) =>
+  startChecksUnfinished.test(message)
+    ? new StartChecksUnfinishedError(message.replace(/\s*Operation ID:.*$/i, ''))
+    : startChecksRefused.test(message)
+      ? new StartChecksRefusedError(message)
+      : undefined;
 /** What reportOperationalError answers for that refusal: the launcher's words first, then what they were about. */
 export const startChecksRefusal = (error: unknown, context: string) =>
   error instanceof StartChecksUnfinishedError
@@ -105,6 +121,13 @@ export class SessionLeaseLostError extends Error {
     this.name = 'SessionLeaseLostError';
   }
 }
+
+/**
+ * The errors that must stop the file moves that record changes queued. They say nothing about one file, and the queued
+ * request that met one must stay in the queue for a later Commit.
+ */
+export const stopsQueuedMoves = (error: unknown) =>
+  error instanceof SessionLeaseLostError || error instanceof StartChecksRefusedError;
 
 export function portableActionLabel(action: string) {
   // The action up to its query string, as split('?')[0] gives it.
