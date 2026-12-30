@@ -166,6 +166,42 @@ internal static class LauncherPolicy
             && !String.Equals(action, "lease-renew", StringComparison.Ordinal);
     }
 
+    // The start-checks choke point. A request is refused (409, PortableStartChecksGate.cs) until the start-up checks of
+    // its system folder have passed in this launcher run when it holds Full Access, its lease check reads the fence
+    // (so it is not a local-copy-only action), it is a POST or DELETE, and it is not exempt below. That is the
+    // default for every action, so a new action that reaches the system folder is refused without being listed.
+    internal static bool StartChecksGated(string action, string method)
+    {
+        return (
+                String.Equals(method, "POST", StringComparison.Ordinal)
+                || String.Equals(method, "DELETE", StringComparison.Ordinal)
+            )
+            && StorageActionRequiresLease(action, method)
+            && LeaseCheckReadsFence(action, method)
+            && !StartChecksExempt(action);
+    }
+
+    // The actions the choke point lets through while the checks have not passed, each with its reason.
+    internal static bool StartChecksExempt(string action)
+    {
+        action = action ?? "";
+        // Commit runs the checks itself before its first copy and stops when one fails (EnsureStartChecks).
+        return String.Equals(action, "workspace-publish", StringComparison.Ordinal)
+            || String.Equals(action, "commit-start", StringComparison.Ordinal)
+            // The complete check, and the repair tools: each checks what it reads before it writes.
+            || String.Equals(action, "verify", StringComparison.Ordinal)
+            || String.Equals(action, "restore", StringComparison.Ordinal)
+            || String.Equals(action, "catalog-restore-previous", StringComparison.Ordinal)
+            || String.Equals(action, "restore-drill", StringComparison.Ordinal)
+            // Appends only: an audit entry follows a checked end of the chain and an error report is added to the
+            // day's file. Neither rewrites older data.
+            || String.Equals(action, "audit", StringComparison.Ordinal)
+            || String.Equals(action, "audit-batch", StringComparison.Ordinal)
+            || String.Equals(action, "error-report", StringComparison.Ordinal)
+            // The Full Access hold: lock files only.
+            || action.StartsWith("lease-", StringComparison.Ordinal);
+    }
+
     internal static int StorageQueueWaitMilliseconds(string action, string method)
     {
         if (!StorageActionRequiresSerialization(action))

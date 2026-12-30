@@ -951,6 +951,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                         );
                         return;
                     }
+                    if (await RefuseForStartChecks(stream, systemId, action, parts[0]))
+                        return;
                     string response;
                     if (
                         operationReceiptEnabled

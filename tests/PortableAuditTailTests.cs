@@ -1384,6 +1384,190 @@ internal static partial class PortableStorageTests
         );
     }
 
+    // Another computer's launcher, with its own local cache and its own signing key, adds an entry to the same audit
+    // folder and its own line to the anchor log. This computer's next append, in the same launcher run, reads the
+    // added entry only (a tail read) and goes on from an anchor log whose newest line another key signed. What it
+    // then remembers is what a complete check of the entries and of the anchor log gives.
+    private static void RunTailAfterAnotherLauncher(string parent)
+    {
+        string folder = Path.Combine(parent, "two-launchers"),
+            cache = Path.Combine(parent, "two-launchers-cache", "mappings.json"),
+            otherCache = Path.Combine(parent, "two-launchers-other-cache", "mappings.json"),
+            checkCache = Path.Combine(parent, "two-launchers-check-cache", "mappings.json"),
+            directory = TailAuditDirectory(parent, "two-launchers"),
+            anchorLog = Path.Combine(directory, "head-anchors.jsonl");
+        foreach (string path in new[] { cache, otherCache, checkCache })
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+        WriteTailHistory(directory, 4, 3);
+        string[] older = AuditHistoryFiles(directory);
+        byte[] ownKey = PortableStorage.AuditSigningKeyOverrideForTests,
+            otherKey;
+        using (var key = new RSACryptoServiceProvider(2048))
+        {
+            key.PersistKeyInCsp = false;
+            otherKey = key.ExportCspBlob(true);
+        }
+        Func<string, Dictionary<string, object>> anchorLine = line =>
+            (Dictionary<string, object>)Json.DeserializeObject(line);
+        using (var storage = new PortableStorage("DOMAIN\\audit-tester", cache))
+        using (var other = new PortableStorage("DOMAIN\\operator-two", otherCache))
+        {
+            storage.Map("audit-tail", folder);
+            other.Map("audit-tail", folder);
+            storage.AppendAudit("audit-tail", "FIRST HERE");
+            string[] own = File.ReadAllLines(anchorLog);
+            string ownKeyId = (string)anchorLine(own[own.Length - 1])["publicKeyId"];
+            Assert(
+                SavedHistoryDue(storage, directory) == ""
+                    && own.All(line => (string)anchorLine(line)["publicKeyId"] == ownKeyId)
+                    && Convert.ToInt64(anchorLine(own[own.Length - 1])["entries"]) == 13,
+                "This computer's first append checks the whole history and anchors all 13 entries with its own key."
+            );
+            PortableStorage.AuditSigningKeyOverrideForTests = otherKey;
+            try
+            {
+                other.AppendAudit("audit-tail", "FULL ACCESS SESSION START: on another computer");
+            }
+            finally
+            {
+                PortableStorage.AuditSigningKeyOverrideForTests = ownKey;
+            }
+            string[] anchors = File.ReadAllLines(anchorLog);
+            Dictionary<string, object> foreign = anchorLine(anchors[anchors.Length - 1]);
+            Assert(
+                anchors.Length > own.Length
+                    && (string)foreign["actor"] == "DOMAIN\\operator-two"
+                    && (string)foreign["publicKeyId"] != ownKeyId
+                    && Convert.ToInt64(foreign["entries"]) == 14,
+                "The other launcher added its entry and an anchor line signed with its own key."
+            );
+
+            CheckpointCheck tail = ProbedAuditCheck(
+                () =>
+                {
+                    storage.AppendAudit("audit-tail", "SECOND HERE");
+                    return null;
+                },
+                null
+            );
+            DateTimeOffset due;
+            Assert(
+                tail.Refusal == null
+                    && !older.Any(file => tail.Reads.Contains("stat:" + Path.GetFileName(file)))
+                    && DateTimeOffset.TryParse(SavedHistoryDue(storage, directory), out due),
+                "This computer's next append reads only what was added, after an anchor line from another key, and marks the history as due."
+                    + AuditReadsText(tail)
+            );
+            int foreignLines = anchors.Length;
+            anchors = File.ReadAllLines(anchorLog);
+            Dictionary<string, object> newest = anchorLine(anchors[anchors.Length - 1]);
+            Assert(
+                anchors.Length == foreignLines + 1
+                    && (string)newest["publicKeyId"] == ownKeyId
+                    && (string)newest["previousAnchorHash"] == (string)foreign["anchorHash"]
+                    && Convert.ToInt64(newest["entries"]) == 15,
+                "Its own anchor follows the other launcher's anchor line."
+            );
+
+            // A complete check of the entries and the anchor log, by a launcher that remembers nothing.
+            Dictionary<string, object> remembered = SavedAuditCheckpoint(storage, directory),
+                complete;
+            using (var check = new PortableStorage("DOMAIN\\audit-tester", checkCache))
+            {
+                object full = InvokePrivate(check, "VerifyAuditAndAnchor", directory, false);
+                Assert(
+                    !(bool)AuditStateField(full, "Incremental") && (long)AuditStateField(full, "Entries") == 15,
+                    "The complete check reads all 15 entries."
+                );
+                complete = SavedAuditCheckpoint(check, directory);
+            }
+            foreach (string key in complete.Keys)
+            {
+                if (key == "verifiedAtUtc" || key == "fullVerifiedAtUtc" || key == "historyDueSinceUtc")
+                    continue;
+                Assert(
+                    Json.Serialize(remembered[key]) == Json.Serialize(complete[key]),
+                    "After the tail read behind another launcher's anchor line, this computer remembers the same "
+                        + key
+                        + " as a complete check gives: "
+                        + Json.Serialize(remembered[key])
+                        + " / "
+                        + Json.Serialize(complete[key])
+                );
+            }
+            Assert(
+                Convert.ToInt64(remembered["entries"]) == 15
+                    && Convert.ToInt64(remembered["anchoredEntries"]) == 15
+                    && (string)remembered["anchorHash"] == (string)newest["anchorHash"],
+                "What is remembered covers every entry and the newest anchor. " + Json.Serialize(remembered)
+            );
+        }
+    }
+
+    // The newest audit file cannot be opened while an append has to read the entries another computer added to it. The
+    // append fails with a file error after its tries, nothing is appended, and the saved checkpoint is left exactly as
+    // it was. The append after that reads the added entry and goes on.
+    private static void RunTailNewestFileHeld(string parent)
+    {
+        string folder = Path.Combine(parent, "newest-held"),
+            cache = Path.Combine(parent, "newest-held-cache", "mappings.json"),
+            directory = TailAuditDirectory(parent, "newest-held");
+        Directory.CreateDirectory(Path.GetDirectoryName(cache));
+        WriteTailHistory(directory, 3, 3);
+        using (var storage = new PortableStorage("DOMAIN\\audit-tester", cache))
+        {
+            storage.Map("audit-tail", folder);
+            storage.AppendAudit("audit-tail", "FIRST HERE");
+            WriteAuditElsewhere(directory, "FULL ACCESS SESSION START");
+            string[] files = AuditHistoryFiles(directory);
+            string newest = files[files.Length - 1],
+                path = AuditCheckpointPath(storage, directory);
+            byte[] saved = File.ReadAllBytes(path),
+                log = File.ReadAllBytes(newest);
+            CheckpointCheck held;
+            using (new FileStream(newest, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                held = ProbedAuditCheck(
+                    () =>
+                    {
+                        storage.AppendAudit("audit-tail", "SECOND HERE");
+                        return null;
+                    },
+                    null
+                );
+            Assert(
+                held.Refusal != null
+                    && held.Refusal.StartsWith("IOException: ", StringComparison.Ordinal)
+                    && AuditReadCount(held, "list:") == 3
+                    && held.Reads.All(read =>
+                        read == "list:" + directory || read == "stat:" + Path.GetFileName(newest)
+                    ),
+                "An append that cannot open the newest audit file fails with a file error after three tries, and reads no older file."
+                    + AuditReadsText(held)
+            );
+            Assert(
+                File.ReadAllBytes(path).SequenceEqual(saved) && File.ReadAllBytes(newest).SequenceEqual(log),
+                "The saved checkpoint and the audit file are exactly as they were."
+            );
+            CheckpointCheck after = ProbedAuditCheck(
+                () =>
+                {
+                    storage.AppendAudit("audit-tail", "SECOND HERE");
+                    return null;
+                },
+                null
+            );
+            DateTimeOffset due;
+            Assert(
+                after.Refusal == null
+                    && !files.Take(files.Length - 1).Any(file => after.Reads.Contains("stat:" + Path.GetFileName(file)))
+                    && DateTimeOffset.TryParse(SavedHistoryDue(storage, directory), out due)
+                    && Convert.ToInt64(SavedAuditCheckpoint(storage, directory)["entries"]) == 12,
+                "Once the file can be opened, the next append reads the added entry only and goes on from the kept checkpoint."
+                    + AuditReadsText(after)
+            );
+        }
+    }
+
     private static void RunAuditTailRead(string parent)
     {
         string folder = Path.Combine(parent, "audit-tail"),
@@ -1402,5 +1586,7 @@ internal static partial class PortableStorageTests
         }
         RunTailMarkLifecycle(folder);
         RunTailChangeCaughtAtStart(folder);
+        RunTailAfterAnotherLauncher(folder);
+        RunTailNewestFileHeld(folder);
     }
 }
