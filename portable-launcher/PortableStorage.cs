@@ -7394,9 +7394,8 @@ internal sealed partial class PortableStorage : IDisposable
             actions[index] = values[index] as string;
             if (actions[index] == null)
                 throw new InvalidDataException("Every audit batch item must be text.");
-            actions[index] = WithWaitingAuditCount(systemId, actions[index]);
         }
-        AppendAuditBatch(systemId, actions);
+        AppendAuditBatch(systemId, WithWaitingAuditCount(systemId, actions));
     }
 
     public void AppendAuditBatch(string systemId, string[] actions)

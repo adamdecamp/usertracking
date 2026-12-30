@@ -12,6 +12,7 @@ internal static partial class PortableStorageTests
     internal static void RunWaitingAudit(string parent)
     {
         RunWaitingAuditKept(parent);
+        RunWaitingAuditKeptWithoutShare(parent);
         RunWaitingAuditRequest(parent);
         RunWaitingAuditTimeOfWork(parent);
         RunWaitingAuditClock(parent);
@@ -21,6 +22,7 @@ internal static partial class PortableStorageTests
         RunWaitingAuditShutdown(parent);
         RunWaitingAuditOtherLines(parent);
         RunWaitingAuditCommit(parent);
+        RunWaitingAuditCases(parent);
     }
 
     // A committed system whose audit log this computer has checked, so that lines can be kept.
@@ -118,6 +120,9 @@ internal static partial class PortableStorageTests
                 done = " (done " + at.Substring(0, 19) + "Z)",
                 person = "DOMAIN\\" + fixture.SystemId;
             string[] touches;
+            // The listing of the audit folder and the look at a daily file have a probe of their own.
+            var auditReads = new List<string>();
+            PortableStorage.AuditShareProbeForTests = auditReads.Add;
             ShareTouchProbe.Start();
             try
             {
@@ -129,13 +134,15 @@ internal static partial class PortableStorageTests
             finally
             {
                 touches = ShareTouchProbe.Stop(fixture.Shared);
+                PortableStorage.AuditShareProbeForTests = null;
             }
             Assert(
                 touches.Length == 0
+                    && auditReads.Count == 0
                     && SystemFolderSnapshot(fixture.Shared) == system
                     && !File.ReadAllText(MoveAuditFile(fixture)).Contains("EDIT SYSTEM"),
                 "Keeping lines reads and writes nothing in the system folder, and they are protected here. "
-                    + String.Join("; ", touches)
+                    + String.Join("; ", touches.Concat(auditReads))
             );
             RestartLauncher(fixture, parent);
             fixture.Storage.UpdateActor("DOMAIN\\renamed-operator");
@@ -172,6 +179,56 @@ internal static partial class PortableStorageTests
         {
             fixture.Storage.Dispose();
         }
+    }
+
+    // With the share gone a line is still kept, no attempt to reach the share fails on the way, and nothing makes the
+    // folder again.
+    private static void RunWaitingAuditKeptWithoutShare(string parent)
+    {
+        MoveFixture fixture = NewWaitingFixture(parent, "wait-no-share");
+        string away = fixture.Shared + "-away";
+        var held = (System.Collections.IDictionary)
+            typeof(PortableStorage)
+                .GetField(
+                    "heldLeases",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance
+                )
+                .GetValue(fixture.Storage);
+        // The open lease file would keep the folder from being renamed.
+        foreach (object lease in held.Values)
+            ((FileStream)lease.GetType().GetField("Stream").GetValue(lease)).Dispose();
+        Directory.Move(fixture.Shared, away);
+        var thrown = new List<string>();
+        int thread = System.Threading.Thread.CurrentThread.ManagedThreadId;
+        EventHandler<System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs> watch = (sender, caught) =>
+        {
+            if (System.Threading.Thread.CurrentThread.ManagedThreadId == thread)
+                thrown.Add(caught.Exception.Message);
+        };
+        bool made;
+        try
+        {
+            AppDomain.CurrentDomain.FirstChanceException += watch;
+            try
+            {
+                Keep(fixture, "EDIT SYSTEM: without the share");
+            }
+            finally
+            {
+                AppDomain.CurrentDomain.FirstChanceException -= watch;
+            }
+            made = Directory.Exists(fixture.Shared);
+        }
+        finally
+        {
+            if (!Directory.Exists(fixture.Shared))
+                Directory.Move(away, fixture.Shared);
+        }
+        Assert(
+            !made && thrown.Count == 0 && WaitingFileText(fixture).Contains("EDIT SYSTEM: without the share"),
+            "A line is kept without the share: " + made + " " + String.Join("; ", thrown)
+        );
+        fixture.Storage.Dispose();
     }
 
     // A line has at most 432 characters and is never cut. A request with one line that is refused keeps none.
@@ -400,20 +457,23 @@ internal static partial class PortableStorageTests
                 .Cast<Dictionary<string, object>>()
                 .ToList();
             string at = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
-            stored.Add(WaitingLine("applied:one", at, "internal", "one"));
+            foreach (string move in new[] { "one", "two", "three" })
+                stored.Add(WaitingLine("applied:" + move, at, "COMMIT FILE MOVE APPLIED", move));
             stored.Add(WaitingLine("old-copy:one", at, "COMMIT FILE MOVE OLD COPY: one", null));
             WriteWaitingFile(fixture, WaitingFile(stored));
             Dictionary<string, object>[] shown = WaitingShown(fixture);
             Assert(
-                WaitingCount(fixture) == 251
+                WaitingCount(fixture) == 252
                     && shown.Length == 200
-                    && (string)shown[0]["action"] == "COMMIT FILE MOVE OLD COPY: one"
-                    && (string)shown[0]["actor"] == ""
-                    && ((string)shown[1]["action"]).StartsWith("EDIT USER: 249. (done ")
-                    && !((string)shown[1]["action"]).Contains("; line ")
-                    && (string)shown[1]["actor"] == "DOMAIN\\" + fixture.SystemId
-                    && ((string)shown[199]["action"]).StartsWith("EDIT USER: 51. (done "),
-                "The window gets every line in the number, without internal ones, and the newest 200. "
+                    && (string)shown[0]["action"] == "COMMIT FILE MOVES APPLIED: 3 (0 restored from the local copy)"
+                    && (string)shown[0]["timestampUtc"] == at
+                    && (string)shown[1]["action"] == "COMMIT FILE MOVE OLD COPY: one"
+                    && (string)shown[1]["actor"] == ""
+                    && ((string)shown[2]["action"]).StartsWith("EDIT USER: 249. (done ")
+                    && !((string)shown[2]["action"]).Contains("; line ")
+                    && (string)shown[2]["actor"] == "DOMAIN\\" + fixture.SystemId
+                    && ((string)shown[199]["action"]).StartsWith("EDIT USER: 52. (done "),
+                "The window gets the lines as Commit would write them, the applied moves as one, and the newest 200. "
                     + Json.Serialize(shown[0])
             );
             using (new FileStream(MoveAuditFile(fixture), FileMode.Open, FileAccess.Read, FileShare.None))
@@ -444,7 +504,8 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // The shutdown line says how many lines wait, also when its reason is long. No other line does.
+    // The shutdown line says how many lines wait. In parts, as the page sends a long one, the last part says it, or an
+    // entry of its own: no text is lost. No other line says it.
     private static void RunWaitingAuditShutdown(string parent)
     {
         MoveFixture fixture = NewWaitingFixture(parent, "wait-shutdown");
@@ -462,11 +523,56 @@ internal static partial class PortableStorageTests
                 other = write("FULL ACCESS SESSION END: closed");
             Keep(fixture, "EDIT SYSTEM: two");
             string many = write(start + new string('r', 600));
+            string[] cut = AuditActions(fixture);
+            Func<string[], string[]> writeParts = parts =>
+            {
+                int before = AuditActions(fixture).Length;
+                fixture.Storage.AppendAuditBatchJson(fixture.SystemId, Json.Serialize(parts));
+                return AuditActions(fixture).Skip(before).ToArray();
+            };
+            string first = start + new string('a', 440),
+                note = "2 audit lines wait for Commit on this computer";
+            string[] roomy = writeParts(
+                    new[]
+                    {
+                        "EDIT USER: x",
+                        first,
+                        "(continued) b",
+                        "(continued) the end",
+                        "EDIT USER: y",
+                        "(continued) z",
+                    }
+                ),
+                full = writeParts(new[] { first, "(continued) " + new string('b', 468) });
+            Assert(
+                String.Join("|", roomy)
+                    == String.Join(
+                        "|",
+                        "EDIT USER: x",
+                        first,
+                        "(continued) b",
+                        "(continued) the end; " + note,
+                        "EDIT USER: y",
+                        "(continued) z"
+                    )
+                    && String.Join("|", full)
+                        == String.Join("|", first, "(continued) " + new string('b', 468), start + note),
+                "No part of a long shutdown line loses text: "
+                    + String.Join("|", roomy)
+                    + " / "
+                    + String.Join("|", full)
+            );
+            string room = start + new string('c', 500 - start.Length - 2 - note.Length);
+            Assert(
+                writeParts(new[] { room }).Single() == room + "; " + note
+                    && String.Join("|", writeParts(new[] { room + "c" })) == room + "c|" + start + note,
+                "The number is added while the entry holds it, up to 500 characters."
+            );
             Assert(
                 one == start + "closed; 1 audit line waits for Commit on this computer"
                     && other == "FULL ACCESS SESSION END: closed"
-                    && many.Length == 500
-                    && many.EndsWith("r; 2 audit lines wait for Commit on this computer", StringComparison.Ordinal),
+                    && many == start + "2 audit lines wait for Commit on this computer"
+                    && cut[cut.Length - 2] == start + new string('r', 500 - start.Length),
                 "The shutdown line gives the number: " + one + " | " + many
             );
             Assert(WaitingCount(fixture) == 2, "Lines sent as an array are never kept.");

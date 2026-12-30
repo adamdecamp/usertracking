@@ -17,6 +17,14 @@ test('keeps a short audit entry as one entry and removes line breaks', () => {
   assert.deepEqual(auditEntryParts('x'.repeat(auditEntryLimit)), ['x'.repeat(auditEntryLimit)]);
 });
 
+test('the launcher knows the continued parts of a long entry by the same start', () => {
+  assert.ok(
+    readSource('portable-launcher/PortableWaitingAuditShown.cs', 'utf8').includes(
+      `AuditContinuationPrefix = "${auditContinuationPrefix}";`
+    )
+  );
+});
+
 test('splits a long audit entry into continued entries without losing text', () => {
   const changes = Array.from(
     {length: 40},

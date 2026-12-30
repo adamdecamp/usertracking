@@ -117,7 +117,7 @@ internal sealed partial class PortableStorage
         var lines = new List<ShareMoveAuditLine>
         {
             NewShareMoveAuditLine(
-                "unreadable:" + Guid.NewGuid().ToString("N"),
+                UnreadableAuditKey + Guid.NewGuid().ToString("N"),
                 "WAITING AUDIT LINES: earlier audit lines kept on this computer could not be read; the file was set aside as "
                     + name
             ),
@@ -400,23 +400,33 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // Replaces them by one line with their number. It is kept before it is appended, so its identifier stays the same.
+    // The line with their number is kept before it is appended, so its identifier stays the same.
     private void CountAppliedShareMoves(string workspaceRoot, List<ShareMoveAuditLine> waiting)
     {
+        if (CombineAppliedShareMoves(waiting))
+            WriteShareMoveAudit(workspaceRoot, waiting);
+    }
+
+    // Replaces them by one line with their number and the newest time. False when there is none.
+    private static bool CombineAppliedShareMoves(List<ShareMoveAuditLine> waiting)
+    {
+        string newest = waiting
+            .Where(line => line.Key.StartsWith(ShareMoveAppliedKey, StringComparison.Ordinal))
+            .Max(line => line.AtUtc);
         int restored = waiting.Count(line => line.Line == ShareMoveRestoredLine),
             applied = waiting.RemoveAll(line => line.Key.StartsWith(ShareMoveAppliedKey, StringComparison.Ordinal));
         if (applied == 0)
-            return;
-        waiting.Add(
-            NewShareMoveAuditLine(
-                "moves-applied:" + Guid.NewGuid().ToString("N"),
-                "COMMIT FILE MOVES APPLIED: "
-                    + AuditCount(applied)
-                    + " ("
-                    + AuditCount(restored)
-                    + " restored from the local copy)"
-            )
+            return false;
+        ShareMoveAuditLine number = NewShareMoveAuditLine(
+            "moves-applied:" + Guid.NewGuid().ToString("N"),
+            "COMMIT FILE MOVES APPLIED: "
+                + AuditCount(applied)
+                + " ("
+                + AuditCount(restored)
+                + " restored from the local copy)"
         );
-        WriteShareMoveAudit(workspaceRoot, waiting);
+        number.AtUtc = newest;
+        waiting.Add(number);
+        return true;
     }
 }

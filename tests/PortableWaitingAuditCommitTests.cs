@@ -42,13 +42,18 @@ internal static partial class PortableStorageTests
     }
 
     // A line about a file move, which no Commit replaces or drops.
-    private static void AddMoveLine(MoveFixture fixture, string text)
+    private static void AddMoveLine(MoveFixture fixture, string text, string key = null)
     {
         List<Dictionary<string, object>> stored = File.Exists(MoveAuditFile(fixture))
             ? ((object[])Decode(WaitingFileText(fixture))["lines"]).Cast<Dictionary<string, object>>().ToList()
             : new List<Dictionary<string, object>>();
         stored.Add(
-            WaitingLine("old-copy:" + text, DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture), text, null)
+            WaitingLine(
+                key ?? "old-copy:" + text,
+                DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+                text,
+                null
+            )
         );
         WriteWaitingFile(fixture, WaitingFile(stored));
     }
@@ -290,9 +295,20 @@ internal static partial class PortableStorageTests
             Assert(Deferred(QuickStart(fixture)), "The start is still a fast one.");
             Assert(SystemFolderSnapshot(fixture.Shared) == system, "The fast start writes nothing for the lines.");
             Keep(fixture, "EDIT SYSTEM: since the start");
-            BeginChecks(fixture);
-            WaitForChecks(fixture);
-            WaitFor(() => Logged(fixture, "EDIT SYSTEM: left") == 1, "the line that was left");
+            bool? ended = null;
+            PortableStorage.BeforeShareMoveAuditAppendForTests = id =>
+                ended = StartChecksField(fixture, "Active") == null;
+            try
+            {
+                BeginChecks(fixture);
+                WaitForChecks(fixture);
+                WaitFor(() => Logged(fixture, "EDIT SYSTEM: left") == 1, "the line that was left");
+            }
+            finally
+            {
+                PortableStorage.BeforeShareMoveAuditAppendForTests = null;
+            }
+            Assert(ended == true, "The check run has ended before the lines are written, so no Commit waits for them.");
             Assert(
                 fixture.Storage.StartChecksPassed(fixture.SystemId)
                     && Logged(fixture, "EDIT SYSTEM: since") == 0
@@ -493,7 +509,35 @@ internal static partial class PortableStorageTests
     // number of the lines about file moves that go with the archive.
     private static void RunWaitingAuditReset(string parent)
     {
-        const string id = "wait-reset";
+        MoveFixture fixture = WaitingResetFixture(parent, "wait-reset");
+        using (fixture.Storage)
+        {
+            Keep(fixture, "EDIT SYSTEM: one");
+            AddMoveLine(fixture, "COMMIT FILE MOVE OLD COPY: one");
+            AddMoveLine(fixture, "COMMIT FILE MOVE APPLIED", "applied:one");
+            AddMoveLine(fixture, "COMMIT FILE MOVE APPLIED", "applied:two");
+            Assert(WaitingCount(fixture) == 3, "The window counts the applied moves as one line.");
+            ResetLocalCopy(fixture);
+            Assert(
+                StartedBatch(fixture, "LEGACY WORKSPACE RECOVERY STARTED: ")
+                    == "AUDIT LINES WAITING FOR COMMIT: the next line waited on this computer and was not confirmed as committed when a reset of the local copy started|EDIT SYSTEM: one"
+                    && AuditActions(fixture)
+                        .Single(action => action.StartsWith("LEGACY WORKSPACE RECOVERY STARTED: "))
+                        .EndsWith(
+                            "; audit lines about file moves that are not confirmed in the audit log and will stay in the archived copy: 2",
+                            StringComparison.Ordinal
+                        )
+                    && !File.Exists(MoveAuditFile(fixture)),
+                "A reset writes the waiting work first and gives the number of lines Commit would write for the others: "
+                    + StartedBatch(fixture, "LEGACY WORKSPACE RECOVERY STARTED: ")
+            );
+        }
+    }
+
+    // A local copy with uncommitted records whose start is lost, and newer records in the system folder: only a reset
+    // helps.
+    private static MoveFixture WaitingResetFixture(string parent, string id)
+    {
         string shared = Path.Combine(parent, id + "-share");
         Directory.CreateDirectory(shared);
         var fixture = new MoveFixture
@@ -502,49 +546,36 @@ internal static partial class PortableStorageTests
             Shared = shared,
             Storage = new PortableStorage("DOMAIN\\" + id, Path.Combine(parent, id, "mappings.json")),
         };
-        using (fixture.Storage)
-        {
-            Assert(fixture.Storage.MapForFullSession(id, shared, id + "-session"), "Full Access is taken.");
-            fixture.Storage.AppendAudit(id, "FULL ACCESS SESSION START: synthetic session");
-            fixture.Storage.SaveManifest(id, Database("shared-base@example.mil"));
-            fixture.Storage.FinalizeMappedBackups();
-            fixture.Storage.VerifyLatest(id, "system-1");
-            fixture.Storage.SaveSystemState(
-                id,
-                Encoding.UTF8.GetBytes(
-                    Json.Serialize(
-                        new Dictionary<string, object>
-                        {
-                            { "database", Json.DeserializeObject(Database("unsent-local@example.mil")) },
-                            { "csv", "local" },
-                        }
-                    )
+        Assert(fixture.Storage.MapForFullSession(id, shared, id + "-session"), "Full Access is taken.");
+        fixture.Storage.AppendAudit(id, "FULL ACCESS SESSION START: synthetic session");
+        fixture.Storage.SaveManifest(id, Database("shared-base@example.mil"));
+        fixture.Storage.FinalizeMappedBackups();
+        fixture.Storage.VerifyLatest(id, "system-1");
+        fixture.Storage.SaveSystemState(
+            id,
+            Encoding.UTF8.GetBytes(
+                Json.Serialize(
+                    new Dictionary<string, object>
+                    {
+                        { "database", Json.DeserializeObject(Database("unsent-local@example.mil")) },
+                        { "csv", "local" },
+                    }
                 )
-            );
-            string system = Path.Combine(fixture.Storage.LocalWorkspacePath(id), "System");
-            File.Delete(Path.Combine(system, "information-system-user-tracker.base.json"));
-            File.Delete(Path.Combine(system, "information-system-user-tracker.base.json.sha256"));
-            fixture.Storage.SaveManifest(id, Database("newer-shared@example.mil"));
-            fixture.Storage.FinalizeMappedBackups();
-            Keep(fixture, "EDIT SYSTEM: one");
-            AddMoveLine(fixture, "COMMIT FILE MOVE OLD COPY: one");
-            fixture.Storage.ResetLegacyWorkspaceRecovery(
-                id,
-                Encoding.UTF8.GetBytes("{\"logicalSystemId\":\"system-1\",\"confirmation\":\"BACK UP AND RESET\"}")
-            );
-            Assert(
-                StartedBatch(fixture, "LEGACY WORKSPACE RECOVERY STARTED: ")
-                    == "AUDIT LINES WAITING FOR COMMIT: the next line waited on this computer and was not confirmed as committed when a reset of the local copy started|EDIT SYSTEM: one"
-                    && AuditActions(fixture)
-                        .Single(action => action.StartsWith("LEGACY WORKSPACE RECOVERY STARTED: "))
-                        .EndsWith(
-                            "; audit lines about file moves that are not confirmed in the audit log and will stay in the archived copy: 1",
-                            StringComparison.Ordinal
-                        )
-                    && !File.Exists(MoveAuditFile(fixture)),
-                "A reset writes the waiting work first and gives the number of the other lines: "
-                    + StartedBatch(fixture, "LEGACY WORKSPACE RECOVERY STARTED: ")
-            );
-        }
+            )
+        );
+        string system = Path.Combine(fixture.Storage.LocalWorkspacePath(id), "System");
+        File.Delete(Path.Combine(system, "information-system-user-tracker.base.json"));
+        File.Delete(Path.Combine(system, "information-system-user-tracker.base.json.sha256"));
+        fixture.Storage.SaveManifest(id, Database("newer-shared@example.mil"));
+        fixture.Storage.FinalizeMappedBackups();
+        return fixture;
+    }
+
+    private static void ResetLocalCopy(MoveFixture fixture)
+    {
+        fixture.Storage.ResetLegacyWorkspaceRecovery(
+            fixture.SystemId,
+            Encoding.UTF8.GetBytes("{\"logicalSystemId\":\"system-1\",\"confirmation\":\"BACK UP AND RESET\"}")
+        );
     }
 }

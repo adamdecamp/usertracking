@@ -17,23 +17,33 @@ using System.Threading;
 // 3. Lines are forgotten only after the append, and an identifier the log already has is not written again. So a stop
 //    at any point leaves each line in the log once: written, or still waiting here.
 // 4. Lines left by a Commit that could not write them go out after the start-up checks of a later start have passed, on
-//    a thread of their own, when nothing else waits for Commit (AppendLeftWorkAudit). No start waits for them.
+//    a thread of their own, when no change, file move, Document or other file waits for Commit (AppendLeftWorkAudit).
+//    No start waits for them.
 // 5. A restore or reset that replaces the uncommitted work writes them first, under a heading.
+// What the operator is told about them is in PortableWaitingAuditShown.cs.
 //
 // Appending takes no lease, as for any other audit line.
 internal sealed partial class PortableStorage
 {
     private const string WaitingWorkKey = "work:";
 
+    // The line that takes the place of a file that could not be read (ReadShareMoveAudit).
+    private const string UnreadableAuditKey = "unreadable:";
+
     // What the page may send for one line. " (done <time>)" takes the other 28 of ShareMoveAuditTextLimit.
     private const int WaitingWorkTextLimit = 432;
     private const int WaitingAuditLineLimit = 20000;
-    private const int WaitingAuditShown = 200;
-    private const string ShutdownAuditPrefix = "FULL ACCESS APPLICATION SHUTDOWN: ";
+    private const string AnotherAuditFolderMapped =
+        "Another system folder was mapped before the audit lines were written.";
 
     private static bool IsWorkLine(ShareMoveAuditLine line)
     {
         return line.Key.StartsWith(WaitingWorkKey, StringComparison.Ordinal);
+    }
+
+    private static bool IsUnreadableNotice(ShareMoveAuditLine line)
+    {
+        return line.Key.StartsWith(UnreadableAuditKey, StringComparison.Ordinal);
     }
 
     private static string LoggedText(ShareMoveAuditLine line)
@@ -155,8 +165,19 @@ internal sealed partial class PortableStorage
         return marker < 0 ? "" : action.Substring(marker + ShareMoveAuditMarker.Length);
     }
 
+    // The audit folder of the system folder that workspaceRoot is the local copy of. Mapping a folder in Read-Only does
+    // not wait for RootLock: after another one was mapped, the lines of this local copy must not go to its log. A folder
+    // mapped after this is found by the compare in AppendLoggedLines.
+    private string WaitingAuditDirectory(string systemId, string workspaceRoot)
+    {
+        string root = Root(systemId);
+        if (!String.Equals(LocalWorkspaceRoot(systemId), workspaceRoot, StringComparison.OrdinalIgnoreCase))
+            throw new IOException(AnotherAuditFolderMapped);
+        return SupportDirectory(root, "Audit Logs");
+    }
+
     // Appends lines, each with its identifier and its operator, in one batch between before and after (null for none).
-    // Mapping a folder in Read-Only does not wait for RootLock, so the folder is compared once more at the append.
+    // directory is compared with the mapped folder at the append (WaitingAuditDirectory).
     private void AppendLoggedLines(
         string systemId,
         string directory,
@@ -178,7 +199,7 @@ internal sealed partial class PortableStorage
                 actions.Select(item => item.Value).ToArray()
             )
         )
-            throw new IOException("Another system folder was mapped before the audit lines were written.");
+            throw new IOException(AnotherAuditFolderMapped);
     }
 
     // Writes those of lines that the log does not have, then forgets them. stored is what the file holds. Throws when
@@ -192,7 +213,7 @@ internal sealed partial class PortableStorage
     {
         if (BeforeShareMoveAuditAppendForTests != null)
             BeforeShareMoveAuditAppendForTests(systemId);
-        string directory = SupportDirectory(Root(systemId), "Audit Logs");
+        string directory = WaitingAuditDirectory(systemId, workspaceRoot);
         List<ShareMoveAuditLine> missing = LinesNotInAuditLog(directory, lines);
         for (int start = 0; start < missing.Count; start += ShareMoveAuditBatch)
             AppendLoggedLines(systemId, directory, missing.Skip(start).Take(ShareMoveAuditBatch).ToList(), null, null);
@@ -276,9 +297,9 @@ internal sealed partial class PortableStorage
     }
 
     // Writes the "work:" lines kept before the start (asked) when their work is committed: this launcher holds Full
-    // Access to root, its start-up checks have passed, and no change, stopped Commit or background Commit waits. A
-    // line of this session waits for Commit, because the page may send it before it saves the record. A failure is
-    // ignored: the lines keep waiting.
+    // Access to root, its start-up checks have passed, and nothing waits for Commit (WorkWaitsForCommit). A line of
+    // this session waits for Commit, because the page may send it before it saves the record. A failure is ignored: the
+    // lines keep waiting.
     private void AppendLeftWorkAudit(string systemId, string root, DateTime asked)
     {
         try
@@ -289,14 +310,10 @@ internal sealed partial class PortableStorage
             {
                 string workspaceRoot = LocalWorkspaceRoot(systemId),
                     limit = asked.ToString("o", CultureInfo.InvariantCulture);
-                LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
                 if (
                     !StartChecksMayRun(systemId, root)
                     || !StartChecksPassed(systemId)
-                    || state == null
-                    || state.Dirty
-                    || File.Exists(LocalWorkspacePublicationPath(workspaceRoot))
-                    || LoadCommitJob(systemId).Status != CommitJobLoadStatus.None
+                    || WorkWaitsForCommit(systemId, workspaceRoot)
                 )
                     return;
                 List<ShareMoveAuditLine> stored = ReadShareMoveAudit(workspaceRoot),
@@ -310,9 +327,24 @@ internal sealed partial class PortableStorage
         catch (Exception) { }
     }
 
+    // Whether records, a file move, a Document, another file, a stopped Commit or a background Commit waits. A number
+    // that is not known counts as waiting. A move left for review does not: it waits for the operator, not for Commit.
+    private bool WorkWaitsForCommit(string systemId, string workspaceRoot)
+    {
+        LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
+        return state == null
+            || state.Dirty
+            || state.PendingEvidenceCount != 0
+            || state.PendingMoveCount != 0
+            || PendingCommitFileCount(workspaceRoot) > 0
+            || File.Exists(LocalWorkspacePublicationPath(workspaceRoot))
+            || LoadCommitJob(systemId).Status != CommitJobLoadStatus.None;
+    }
+
     // The entry a restore or reset writes before it replaces anything, with the "work:" lines the log does not have
-    // before it, under a heading that says only that they waited. started is given the number of the other lines, which
-    // are about file moves. Throws, and nothing is replaced, when the log cannot be written.
+    // before it, under a heading that says only that they waited. The notice of a file that could not be read goes before
+    // them, since a reset takes the file away. started is given the number of lines Commit would write for the others,
+    // which are about file moves. Throws, and nothing is replaced, when the log cannot be written.
     private void AppendStartedWithWaitingAudit(
         string systemId,
         string workspaceRoot,
@@ -322,10 +354,15 @@ internal sealed partial class PortableStorage
     {
         lock (RootLock(systemId))
         {
-            string directory = SupportDirectory(Root(systemId), "Audit Logs");
+            string directory = WaitingAuditDirectory(systemId, workspaceRoot);
             List<ShareMoveAuditLine> stored = ReadShareMoveAudit(workspaceRoot),
-                work = stored.Where(IsWorkLine).ToList(),
-                missing = LinesNotInAuditLog(directory, work);
+                told = stored.Where(line => IsWorkLine(line) || IsUnreadableNotice(line)).ToList(),
+                missing = LinesNotInAuditLog(directory, told),
+                notices = missing.Where(IsUnreadableNotice).ToList();
+            int others = LinesForCommit(stored.Except(told)).Count;
+            if (notices.Count > 0)
+                AppendLoggedLines(systemId, directory, notices, null, null);
+            missing = missing.Except(notices).ToList();
             int start = 0;
             do
             {
@@ -345,11 +382,11 @@ internal sealed partial class PortableStorage
                             )
                             + " not confirmed as committed when "
                             + what,
-                    start < missing.Count ? null : started(stored.Count - work.Count)
+                    start < missing.Count ? null : started(others)
                 );
             } while (start < missing.Count);
-            if (work.Count > 0)
-                ForgetWaitingLines(systemId, workspaceRoot, stored, work);
+            if (told.Count > 0)
+                ForgetWaitingLines(systemId, workspaceRoot, stored, told);
         }
     }
 
@@ -359,80 +396,5 @@ internal sealed partial class PortableStorage
             ? ""
             : "; audit lines about file moves that are not confirmed in the audit log and will stay in the archived copy: "
                 + AuditCount(lines);
-    }
-
-    // Reads only this computer and makes no folder: the Audit Log window also opens in Read-Only.
-    private bool WaitingAuditFileExists(string systemId)
-    {
-        return File.Exists(
-            Path.Combine(
-                LocalWorkspaceFolder(LocalWorkspaceKeyRoot(systemId)),
-                SystemDirectoryName,
-                ShareMoveAuditFilename
-            )
-        );
-    }
-
-    // The waiting lines as the operator is told about them, oldest first. An "applied:" line is internal: Commit writes
-    // the number of them.
-    private List<ShareMoveAuditLine> WaitingAuditLines(string systemId)
-    {
-        lock (RootLock(systemId))
-            return WaitingAuditFileExists(systemId)
-                ? ReadShareMoveAudit(LocalWorkspaceRoot(systemId))
-                    .Where(line => !line.Key.StartsWith(ShareMoveAppliedKey, StringComparison.Ordinal))
-                    .ToList()
-                : new List<ShareMoveAuditLine>();
-    }
-
-    // For the Audit Log window: waitingCount, or -1 when the file cannot be read now, and the newest lines, newest
-    // first. The time is when a line was kept; the time of the work is in its text. actor is "" for a line about a file
-    // move, which gets the operator who commits.
-    private void AddWaitingAudit(string systemId, Dictionary<string, object> view)
-    {
-        int count = -1;
-        object[] newest = new object[0];
-        try
-        {
-            List<ShareMoveAuditLine> lines = WaitingAuditLines(systemId);
-            count = lines.Count;
-            lines.Reverse();
-            newest = lines
-                .Take(WaitingAuditShown)
-                .Select(line =>
-                    (object)
-                        new Dictionary<string, object>
-                        {
-                            { "timestampUtc", line.AtUtc },
-                            { "actor", line.Actor ?? "" },
-                            { "action", line.Line },
-                        }
-                )
-                .ToArray();
-        }
-        catch (Exception) { }
-        view["waitingCount"] = count;
-        view["waiting"] = newest;
-    }
-
-    // The shutdown line with the number of lines that wait, the only sign of them in the system folder. The reason at
-    // its end is shortened when there is no room, never the number. Any other action as it is.
-    private string WithWaitingAuditCount(string systemId, string action)
-    {
-        if (!action.StartsWith(ShutdownAuditPrefix, StringComparison.Ordinal))
-            return action;
-        try
-        {
-            int count = WaitingAuditLines(systemId).Count;
-            string note =
-                count == 0 ? ""
-                : count == 1 ? "; 1 audit line waits for Commit on this computer"
-                : "; " + AuditCount(count) + " audit lines wait for Commit on this computer";
-            return CleanLine(action, 500 - note.Length) + note;
-        }
-        catch (Exception)
-        {
-            return action;
-        }
     }
 }
