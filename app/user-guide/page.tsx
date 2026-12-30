@@ -1130,7 +1130,20 @@ export default function Guide() {
           <li>
             Use <b>Restore Backup</b> to verify and restore a selected backup.
           </li>
-          <li>A restore backs up the current records first and never deletes evidence files.</li>
+          <li>
+            A restore backs up the current records first. If they are damaged, the damaged records file is kept under{' '}
+            <code>System/Database Catalogs</code> instead. Evidence files are never deleted.
+          </li>
+          <li>
+            When a restore replaces uncommitted changes on this computer, a copy is kept first, named{' '}
+            <code>before-restore</code> with the date and time. To find it, open the local copy folder, go up two
+            folders, open <code>Recovery Archives</code>, then open the folder there with the same name as the local
+            copy folder. The audit log gives its name.
+          </li>
+          <li>
+            <b>Restore Earlier Records</b> in the Recovery Center needs an open Full Access session. When damage keeps
+            Full Access closed, restore a backup from the recovery panel.
+          </li>
           <li>The Recovery Center offers reconnect, remap, verify, refresh, restore, retry, or safe logoff.</li>
           <li>
             If the records, backup, or audit log fail a check, editing may be limited, but recovery actions remain

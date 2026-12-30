@@ -148,7 +148,8 @@ internal sealed partial class PortableStorage
             }
         }
         catch { }
-        CommitCatalogRecoveryHeads(root, bytes, hash, null);
+        // The heads are behind: a save or a restore stopped before them. Records that are damaged are no earlier records.
+        CommitCatalogRecoveryHeads(root, bytes, hash, IntactEarlierHead(root, hash));
     }
 
     private static Dictionary<string, object> CatalogHeadObject(CatalogRecoveryHead head)
@@ -184,43 +185,44 @@ internal sealed partial class PortableStorage
         };
     }
 
+    // The section files the current and the earlier catalog name. Throws when the heads or a copy they name
+    // cannot be read, so that nothing is pruned that time.
     private HashSet<string> CatalogRecoveryShardFiles(string root)
     {
         var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string headsPath = CatalogHeadsPath(root);
         if (!File.Exists(headsPath))
             return result;
-        try
+        const string folder = ManifestShardDirectoryName + "/";
+        Dictionary<string, object> heads = ObjectDictionary(
+            json.DeserializeObject(ReadText(headsPath, CatalogHeadsLimit))
+        );
+        foreach (string key in new[] { "current", "previous" })
         {
-            Dictionary<string, object> heads = ObjectDictionary(
-                json.DeserializeObject(ReadText(headsPath, CatalogHeadsLimit))
+            if (!heads.ContainsKey(key) || heads[key] == null)
+                continue;
+            CatalogRecoveryHead head = ParseCatalogHead(ObjectDictionary(heads[key]));
+            string path = Path.Combine(CatalogRecoveryDirectory(root), head.File);
+            if (FileIsAbsent(path))
+                continue;
+            byte[] bytes = ReadAllBytesWithRetry(path, ManifestLimit);
+            if (!String.Equals(Sha256Bytes(bytes), head.Sha256, StringComparison.OrdinalIgnoreCase))
+                continue;
+            Dictionary<string, object> catalog = ObjectDictionary(
+                json.DeserializeObject(Encoding.UTF8.GetString(bytes))
             );
-            foreach (string key in new[] { "current", "previous" })
+            if (!catalog.ContainsKey("userShards"))
+                continue;
+            foreach (object shardValue in ObjectArray(catalog["userShards"]))
             {
-                if (!heads.ContainsKey(key) || heads[key] == null)
-                    continue;
-                CatalogRecoveryHead head = ParseCatalogHead(ObjectDictionary(heads[key]));
-                string path = Path.Combine(CatalogRecoveryDirectory(root), head.File);
-                if (
-                    !File.Exists(path)
-                    || !String.Equals(TryFileHash(path), head.Sha256, StringComparison.OrdinalIgnoreCase)
-                )
-                    continue;
-                Dictionary<string, object> catalog = ObjectDictionary(
-                    json.DeserializeObject(ReadText(path, ManifestLimit))
-                );
-                if (!catalog.ContainsKey("userShards"))
-                    continue;
-                foreach (object shardValue in ObjectArray(catalog["userShards"]))
-                {
-                    Dictionary<string, object> shard = ObjectDictionary(shardValue);
-                    string file = Convert.ToString(shard["file"], CultureInfo.InvariantCulture);
-                    if (Path.GetFileName(file) == file)
-                        result.Add(file);
-                }
+                Dictionary<string, object> shard = ObjectDictionary(shardValue);
+                string file = Convert.ToString(shard["file"], CultureInfo.InvariantCulture);
+                if (file.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+                    file = file.Substring(folder.Length);
+                if (Path.GetFileName(file) == file)
+                    result.Add(file);
             }
         }
-        catch { }
         return result;
     }
 
@@ -245,50 +247,178 @@ internal sealed partial class PortableStorage
             Dictionary<string, object> value = ObjectDictionary(json.DeserializeObject(Encoding.UTF8.GetString(bytes)));
             if (Convert.ToInt32(value["version"], CultureInfo.InvariantCulture) != CatalogHeadsVersion)
                 throw new InvalidDataException("The catalog recovery heads version is unsupported.");
+            CatalogRecoveryHead current = ParseCatalogHead(ObjectDictionary(value["current"]));
+            string manifest = SystemFilePath(root, ManifestFilename);
+            if (HeadsAreBehind(manifest, current))
+            {
+                string inUse = ReadManifestChecksumHash(manifest, true);
+                value["previous"] = value["current"];
+                value["current"] = CatalogHeadObject(
+                    new CatalogRecoveryHead
+                    {
+                        File = "catalog-" + inUse + ".json",
+                        Sha256 = inUse,
+                        SavedAtUtc = Convert.ToString(value["updatedAtUtc"], CultureInfo.InvariantCulture),
+                    }
+                );
+            }
             value["available"] = true;
             value["automaticRollback"] = false;
             return json.Serialize(value);
         }
     }
 
-    public string RestorePreviousCatalog(string systemId)
+    // expectedSha256: the earlier records the operator confirmed, or null. When a first try wrote them and then
+    // stopped, trying again finishes that restore; without this it would bring back the records it replaced.
+    public string RestorePreviousCatalog(string systemId, string expectedSha256 = null)
     {
         lock (RootLock(systemId))
         {
             string root = Root(systemId),
+                manifest = SystemFile(root, ManifestFilename),
                 headsPath = CatalogHeadsPath(root);
+            FinishRecordsJournals(root, manifest);
             if (!File.Exists(headsPath))
                 throw new InvalidDataException("No catalog recovery history is available.");
             Dictionary<string, object> heads = ObjectDictionary(
                 json.DeserializeObject(ReadText(headsPath, CatalogHeadsLimit))
             );
-            if (!heads.ContainsKey("previous") || heads["previous"] == null)
+            CatalogRecoveryHead current = ParseCatalogHead(ObjectDictionary(heads["current"]));
+            string storedMinimum;
+            byte[] inUse =
+                IsSha256(expectedSha256) && File.Exists(manifest)
+                    ? ReadAllBytesWithRetry(manifest, ManifestLimit)
+                    : null;
+            if (inUse != null && String.Equals(Sha256Bytes(inUse), expectedSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                // The bytes are the confirmed ones, so only the sections are checked; the checksum file may be an old one.
+                Dictionary<string, object> restored = ReadEarlierRecords(root, inUse, out storedMinimum);
+                WriteManifestChecksum(manifest, expectedSha256.ToLowerInvariant());
+                EnsureCatalogRecoveryHeads(root, manifest);
+                RemoveRecordsJournals(root);
+                SetLocalChangesAside(systemId);
+                RestartLocalCopy(systemId, restored, expectedSha256, "RESTORE EARLIER RECORDS");
+                return RestoredCatalogResult(expectedSha256.ToLowerInvariant());
+            }
+            bool behind = HeadsAreBehind(manifest, current);
+            if (!behind && (!heads.ContainsKey("previous") || heads["previous"] == null))
                 throw new InvalidDataException("No previous catalog is available to restore.");
-            CatalogRecoveryHead previous = ParseCatalogHead(ObjectDictionary(heads["previous"])),
-                current = ParseCatalogHead(ObjectDictionary(heads["current"]));
+            CatalogRecoveryHead previous = behind ? current : ParseCatalogHead(ObjectDictionary(heads["previous"]));
+            if (
+                IsSha256(expectedSha256)
+                && !String.Equals(expectedSha256, previous.Sha256, StringComparison.OrdinalIgnoreCase)
+            )
+                throw new InvalidDataException(
+                    "The earlier records are not the ones you confirmed any more. Nothing was changed. Open the Recovery Center again."
+                );
             string source = Path.Combine(CatalogRecoveryDirectory(root), previous.File);
             byte[] bytes = ReadAllBytesWithRetry(source, ManifestLimit);
             if (!String.Equals(Sha256Bytes(bytes), previous.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The previous catalog failed its SHA-256 integrity check.");
-            string storedMinimum;
-            Dictionary<string, object> logical = ReadDatabaseManifest(
+            Dictionary<string, object> logical = ReadEarlierRecords(root, bytes, out storedMinimum),
+                replaced = File.Exists(manifest) ? RecordsBeforeRestore(root, manifest) : null;
+            if (replaced != null)
+                CreateSnapshot(SupportDirectory(root, "backup"), replaced, true);
+            SetLocalChangesAside(systemId);
+            CatalogRecoveryHead kept =
+                replaced != null
+                    ? CaptureCatalogRecoveryHead(root, manifest)
+                    : IntactEarlierHead(root, previous.Sha256);
+            string transaction = BeginTransaction(
                 root,
-                Encoding.UTF8.GetString(bytes),
-                out storedMinimum
+                "manifest-write",
+                manifest,
+                manifest,
+                TryFileHash(manifest),
+                previous.Sha256
             );
-            string manifest = SystemFile(root, ManifestFilename);
+            FailAfter("restore-before-write");
             AtomicWrite(manifest, bytes);
+            FailAfter("manifest-write-before-checksum");
             WriteManifestChecksum(manifest, previous.Sha256);
-            CommitCatalogRecoveryHeads(root, bytes, previous.Sha256, current);
+            CommitCatalogRecoveryHeads(root, bytes, previous.Sha256, kept);
             SaveLocalManifestCache(root, json.Serialize(logical), previous.Sha256, storedMinimum);
-            return json.Serialize(
-                new Dictionary<string, object>
-                {
-                    { "restored", true },
-                    { "manifestSha256", previous.Sha256 },
-                    { "restoredAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
-                }
-            );
+            CompleteTransaction(transaction);
+            RemoveRecordsJournals(root);
+            RestartLocalCopy(systemId, logical, previous.Sha256, "RESTORE EARLIER RECORDS");
+            return RestoredCatalogResult(previous.Sha256);
+        }
+    }
+
+    private string RestoredCatalogResult(string sha256)
+    {
+        return json.Serialize(
+            new Dictionary<string, object>
+            {
+                { "restored", true },
+                { "manifestSha256", sha256 },
+                { "restoredAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
+            }
+        );
+    }
+
+    // The records Restore Earlier Records brings back. Normally the heads name the records in use as current. When
+    // they are one save behind (a save that stopped, or a restore by an older release), their current records are the
+    // earlier ones. The records in use are known by their checksum file, also when they are damaged.
+    private static bool HeadsAreBehind(string manifestPath, CatalogRecoveryHead current)
+    {
+        string inUse;
+        try
+        {
+            inUse = ReadManifestChecksumHash(manifestPath, true);
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+        return IsSha256(inUse) && !String.Equals(inUse, current.Sha256, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // The newest records the heads name, other than exceptSha256, that can still be read completely. Kept as the
+    // earlier records when a restore replaces damaged ones; null when there are none.
+    private CatalogRecoveryHead IntactEarlierHead(string root, string exceptSha256)
+    {
+        string headsPath = CatalogHeadsPath(root);
+        if (!File.Exists(headsPath))
+            return null;
+        byte[] bytes = ReadAllBytesWithRetry(headsPath, CatalogHeadsLimit);
+        foreach (string key in new[] { "current", "previous" })
+            try
+            {
+                object value;
+                Dictionary<string, object> heads = ObjectDictionary(
+                    json.DeserializeObject(Encoding.UTF8.GetString(bytes))
+                );
+                if (!heads.TryGetValue(key, out value) || value == null)
+                    continue;
+                CatalogRecoveryHead head = ParseCatalogHead(ObjectDictionary(value));
+                string path = Path.Combine(CatalogRecoveryDirectory(root), head.File),
+                    storedMinimum;
+                if (String.Equals(head.Sha256, exceptSha256, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+                    continue;
+                byte[] catalog = ReadAllBytesWithRetry(path, ManifestLimit);
+                if (!String.Equals(Sha256Bytes(catalog), head.Sha256, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                ReadDatabaseManifest(root, Encoding.UTF8.GetString(catalog), out storedMinimum);
+                return head;
+            }
+            catch (Exception error)
+            {
+                if (error is IOException || error is UnauthorizedAccessException || error is OutOfMemoryException)
+                    throw;
+            }
+        return null;
+    }
+
+    private Dictionary<string, object> ReadEarlierRecords(string root, byte[] bytes, out string storedMinimum)
+    {
+        try
+        {
+            return ReadDatabaseManifest(root, Encoding.UTF8.GetString(bytes), out storedMinimum);
+        }
+        catch (InvalidDataException error)
+        {
+            throw new InvalidDataException(EarlierRecordsDamaged + error.Message, error);
         }
     }
 }

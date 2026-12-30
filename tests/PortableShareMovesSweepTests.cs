@@ -41,6 +41,7 @@ internal static partial class PortableStorageTests
         "relabel-user-evidence-move",
         "rename-move",
         "restore-active-move",
+        "restore-before-write",
         "rework-move",
         "rework-retention-move",
         "scan-file-pending",
