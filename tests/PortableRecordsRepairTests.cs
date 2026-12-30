@@ -26,6 +26,8 @@ internal static partial class PortableStorageTests
         RunRepairKeepsIntactEarlier(parent);
         RunSaveRefusesDamagedSection(parent);
         RunRepairTriedAgain(parent);
+        RunRepairOldChecksum(parent);
+        RunRepairBackupFails(parent);
         RunRepairStoppedKeepsIntact(parent);
         RunRepairLocalState(parent);
         RunRepairAfterStoppedMove(parent);
@@ -616,6 +618,64 @@ internal static partial class PortableStorageTests
                     stop + ": records the operator did not confirm are not restored."
                 );
             }
+        }
+    }
+
+    // The records file was put back by hand but its checksum was not: the confirmed records are accepted.
+    private static void RunRepairOldChecksum(string parent)
+    {
+        const string id = "repair-old-checksum";
+        string shared;
+        using (PortableStorage storage = RepairStorage(parent, id, out shared))
+        {
+            var previous = (Dictionary<string, object>)Decode(storage.ReadCatalogRecoveryStatus(id))["previous"];
+            File.Copy(
+                Path.Combine(shared, "System", "Database Catalogs", (string)previous["file"]),
+                GateCatalog(shared),
+                true
+            );
+            Assert(RepairError(() => storage.VerifyLatest(id, "system-1")) != null, "The checksum does not match.");
+            storage.RestorePreviousCatalog(id, (string)previous["sha256"]);
+            Assert(storage.VerifyLatest(id, "system-1").Contains(RepairFirst), "The earlier records are in use.");
+        }
+    }
+
+    // The new backup after a restore fails: the message says what was restored, and the next check passes.
+    private static void RunRepairBackupFails(string parent)
+    {
+        const string id = "repair-no-backup";
+        string shared;
+        using (PortableStorage storage = RepairStorage(parent, id, out shared))
+        {
+            storage.VerifyLatest(id, "system-1");
+            RepairLocalChange(storage, id, RepairSecond, "uncommitted@example.mil");
+            string backups = Path.Combine(shared, "System", "backup"),
+                aside = backups + "-aside",
+                message = null;
+            PortableStorage.StageReachedForTests = stage =>
+            {
+                if (stage != "manifest-write-before-checksum")
+                    return;
+                Directory.Move(backups, aside);
+                File.WriteAllText(backups, "in the way");
+            };
+            try
+            {
+                message = RepairError(() => storage.Restore(id, "system-1", RepairBackups(storage, id).Last()));
+            }
+            finally
+            {
+                PortableStorage.StageReachedForTests = null;
+                File.Delete(backups);
+                Directory.Move(aside, backups);
+            }
+            Assert(
+                message != null
+                    && message.StartsWith("The records in the system folder were restored, but a new backup")
+                    && storage.VerifyLatest(id, "system-1").Contains(RepairFirst)
+                    && storage.ReadWorkingManifest(id).Contains(RepairFirst),
+                "The restore holds here and in the system folder. " + message
+            );
         }
     }
 

@@ -2758,9 +2758,9 @@ internal sealed partial class PortableStorage : IDisposable
                     CompleteTransaction(transaction);
                 throw;
             }
-            CreateSnapshot(directory, restored, true);
             if (!keepLocalChanges)
                 RestartLocalCopy(systemId, restored, destinationHash, "RESTORE BACKUP: " + Path.GetFileName(path));
+            BackUpRestoredRecords(directory, restored);
             return restoredText;
         }
     }

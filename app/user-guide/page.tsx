@@ -1137,7 +1137,8 @@ export default function Guide() {
           <li>
             When a restore replaces uncommitted changes on this computer, a copy is kept first, named{' '}
             <code>before-restore</code> with the date and time. To find it, open the local copy folder, go up two
-            folders and open <code>Recovery Archives</code>. The audit log gives its name.
+            folders, open <code>Recovery Archives</code>, then open the folder there with the same name as the local
+            copy folder. The audit log gives its name.
           </li>
           <li>
             <b>Restore Earlier Records</b> in the Recovery Center needs an open Full Access session. When damage keeps

@@ -285,24 +285,20 @@ internal sealed partial class PortableStorage
             );
             CatalogRecoveryHead current = ParseCatalogHead(ObjectDictionary(heads["current"]));
             string storedMinimum;
-            if (
-                IsSha256(expectedSha256)
-                && File.Exists(manifest)
-                && String.Equals(
-                    Sha256Bytes(ReadAllBytesWithRetry(manifest, ManifestLimit)),
-                    expectedSha256,
-                    StringComparison.OrdinalIgnoreCase
-                )
-            )
+            byte[] inUse =
+                IsSha256(expectedSha256) && File.Exists(manifest)
+                    ? ReadAllBytesWithRetry(manifest, ManifestLimit)
+                    : null;
+            if (inUse != null && String.Equals(Sha256Bytes(inUse), expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
-                string inUse;
-                Dictionary<string, object> restored = ReadManifestFullyVerified(root, manifest, true, out inUse);
-                WriteManifestChecksum(manifest, inUse);
+                // The bytes are the confirmed ones, so only the sections are checked; the checksum file may be an old one.
+                Dictionary<string, object> restored = ReadEarlierRecords(root, inUse, out storedMinimum);
+                WriteManifestChecksum(manifest, expectedSha256.ToLowerInvariant());
                 EnsureCatalogRecoveryHeads(root, manifest);
                 RemoveRecordsJournals(root);
                 SetLocalChangesAside(systemId);
-                RestartLocalCopy(systemId, restored, inUse, "RESTORE EARLIER RECORDS");
-                return RestoredCatalogResult(inUse);
+                RestartLocalCopy(systemId, restored, expectedSha256, "RESTORE EARLIER RECORDS");
+                return RestoredCatalogResult(expectedSha256.ToLowerInvariant());
             }
             bool behind = HeadsAreBehind(manifest, current);
             if (!behind && (!heads.ContainsKey("previous") || heads["previous"] == null))
@@ -359,5 +355,70 @@ internal sealed partial class PortableStorage
                 { "restoredAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
             }
         );
+    }
+
+    // The records Restore Earlier Records brings back. Normally the heads name the records in use as current. When
+    // they are one save behind (a save that stopped, or a restore by an older release), their current records are the
+    // earlier ones. The records in use are known by their checksum file, also when they are damaged.
+    private static bool HeadsAreBehind(string manifestPath, CatalogRecoveryHead current)
+    {
+        string inUse;
+        try
+        {
+            inUse = ReadManifestChecksumHash(manifestPath, true);
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+        return IsSha256(inUse) && !String.Equals(inUse, current.Sha256, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // The newest records the heads name, other than exceptSha256, that can still be read completely. Kept as the
+    // earlier records when a restore replaces damaged ones; null when there are none.
+    private CatalogRecoveryHead IntactEarlierHead(string root, string exceptSha256)
+    {
+        string headsPath = CatalogHeadsPath(root);
+        if (!File.Exists(headsPath))
+            return null;
+        byte[] bytes = ReadAllBytesWithRetry(headsPath, CatalogHeadsLimit);
+        foreach (string key in new[] { "current", "previous" })
+            try
+            {
+                object value;
+                Dictionary<string, object> heads = ObjectDictionary(
+                    json.DeserializeObject(Encoding.UTF8.GetString(bytes))
+                );
+                if (!heads.TryGetValue(key, out value) || value == null)
+                    continue;
+                CatalogRecoveryHead head = ParseCatalogHead(ObjectDictionary(value));
+                string path = Path.Combine(CatalogRecoveryDirectory(root), head.File),
+                    storedMinimum;
+                if (String.Equals(head.Sha256, exceptSha256, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+                    continue;
+                byte[] catalog = ReadAllBytesWithRetry(path, ManifestLimit);
+                if (!String.Equals(Sha256Bytes(catalog), head.Sha256, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                ReadDatabaseManifest(root, Encoding.UTF8.GetString(catalog), out storedMinimum);
+                return head;
+            }
+            catch (Exception error)
+            {
+                if (error is IOException || error is UnauthorizedAccessException || error is OutOfMemoryException)
+                    throw;
+            }
+        return null;
+    }
+
+    private Dictionary<string, object> ReadEarlierRecords(string root, byte[] bytes, out string storedMinimum)
+    {
+        try
+        {
+            return ReadDatabaseManifest(root, Encoding.UTF8.GetString(bytes), out storedMinimum);
+        }
+        catch (InvalidDataException error)
+        {
+            throw new InvalidDataException(EarlierRecordsDamaged + error.Message, error);
+        }
     }
 }
