@@ -25,8 +25,9 @@ using System.Threading.Tasks;
 //
 // That check is the second part of the gate and runs at every Commit. The first part (EnsureStartChecks) runs before
 // it, once the request is saved in the local copy: Commit copies nothing unless the start-up checks of the system
-// folder (PortableStartChecks.cs) have all passed in this launcher run. The stages that are still pending are run
-// there, on the Commit's own thread. A Commit in a session that opened Full Access finds them passed and reads
+// folder (PortableStartChecks.cs) have all passed in this launcher run. A background run of them that is active is
+// waited for (JoinStartChecks). The stages that are still pending or unread are then run there, on the Commit's own
+// thread. A Commit in a session that opened Full Access finds them passed and reads
 // nothing for this part. A background Commit that continues after R.A.P.T.O.R. was started again finds them
 // pending and runs them.
 internal sealed partial class PortableStorage
@@ -130,22 +131,45 @@ internal sealed partial class PortableStorage
         string root = Root(systemId),
             keyRoot = LocalWorkspaceKeyRoot(systemId);
         StartChecksRun run = StartChecksRunFor(keyRoot);
-        StartCheckFailure remembered;
-        bool passed;
-        lock (startChecksGate)
+        ActiveStartChecks own;
+        do
         {
-            remembered = run.Failure;
-            passed = run.Passed;
+            StartCheckFailure remembered;
+            bool passed;
+            lock (startChecksGate)
+            {
+                remembered = run.Failure;
+                passed = run.Passed;
+            }
+            if (remembered != null)
+                throw CommitCheckRefusal(
+                    RememberedStartCheckFailure(remembered) + SelectVerifySentence,
+                    "a problem that an earlier check found in the system folder",
+                    true,
+                    null
+                );
+            if (passed)
+                return;
+            own = JoinStartChecks(systemId, run, requireLease);
+        } while (own == null);
+        try
+        {
+            RunMissingStartChecks(systemId, root, keyRoot, run, requireLease);
         }
-        if (remembered != null)
-            throw CommitCheckRefusal(
-                RememberedStartCheckFailure(remembered) + SelectVerifySentence,
-                "a problem that an earlier check found in the system folder",
-                true,
-                null
-            );
-        if (passed)
-            return;
+        finally
+        {
+            EndStartChecks(systemId, keyRoot, run, own, false);
+        }
+    }
+
+    private void RunMissingStartChecks(
+        string systemId,
+        string root,
+        string keyRoot,
+        StartChecksRun run,
+        Action requireLease
+    )
+    {
         requireLease();
         string manifest = SystemFilePath(root, ManifestFilename);
         if (FileIsAbsent(manifest))
@@ -172,7 +196,12 @@ internal sealed partial class PortableStorage
             manifest,
             run,
             StartCheckBackup,
-            () => StartCheckOfBackup(systemId, root, manifest, records, requireLease)
+            () =>
+            {
+                StartCheckBackupResult backup = StartCheckOfBackup(systemId, root, manifest, records, requireLease);
+                lock (startChecksGate)
+                    run.Backup = backup;
+            }
         );
         lock (startChecksGate)
         {
@@ -189,8 +218,12 @@ internal sealed partial class PortableStorage
     private void RunStartCheck(string keyRoot, string manifest, StartChecksRun run, int stage, Action check)
     {
         lock (startChecksGate)
+        {
             if (run.Stages[stage] == StartCheckState.Passed)
                 return;
+            if (run.Active != null)
+                run.Active.Stage = stage;
+        }
         try
         {
             try
@@ -245,7 +278,7 @@ internal sealed partial class PortableStorage
     // made from the checked records in the system folder (never from the local copy) and must then pass its check.
     // records is null when the records stage passed earlier in this launcher run; they are then read as the second
     // part of the gate reads them.
-    private void StartCheckOfBackup(
+    private StartCheckBackupResult StartCheckOfBackup(
         string systemId,
         string root,
         string manifest,
@@ -267,14 +300,16 @@ internal sealed partial class PortableStorage
                 directory = SupportDirectoryPath(root, "backup"),
                 latest;
             Dictionary<string, object> envelope;
-            if (TryLatestVerifiedSnapshot(directory, logical, out latest, out envelope, null))
-                return;
+            var rejected = new List<string>();
+            if (TryLatestVerifiedSnapshot(directory, logical, out latest, out envelope, rejected))
+                return StartCheckBackupOf(latest, envelope, rejected.Count, false);
             requireLease();
             CreateSnapshot(directory, records, true);
             if (!TryLatestVerifiedSnapshot(directory, logical, out latest, out envelope, null))
                 throw new InvalidDataException(
                     "A replacement backup could not be verified after the records file and audit chain passed integrity checks."
                 );
+            return StartCheckBackupOf(latest, envelope, 0, true);
         }
     }
 

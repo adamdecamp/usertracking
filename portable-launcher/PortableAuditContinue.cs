@@ -85,9 +85,20 @@ internal sealed partial class PortableStorage
     // to its end, or to limit.
     private static Stream OpenAuditFileFrom(string path, long offset, long limit)
     {
-        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        // The background run of the start-up checks reads without the audit lock, so it must not keep an entry out.
+        Action<string> opening = startChecksFileOpening;
+        if (opening != null)
+            opening(path);
+        var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            opening == null ? FileShare.Read : StartChecksFileShare
+        );
         try
         {
+            if (opening != null)
+                TellStartChecksTest("open", path);
             if (offset > 0)
             {
                 stream.Seek(offset - 1, SeekOrigin.Begin);

@@ -255,7 +255,13 @@ internal sealed partial class PortableStorage
     public string RenewLeaseJson(string systemId, string sessionId)
     {
         bool renewed = RenewLease(systemId, sessionId);
-        var answer = new Dictionary<string, object> { { "renewed", renewed }, { "fullAccess", null } };
+        // startChecks is the state of the start-up checks as memory holds it (StartChecksHeartbeat).
+        var answer = new Dictionary<string, object>
+        {
+            { "renewed", renewed },
+            { "fullAccess", null },
+            { "startChecks", renewed ? StartChecksHeartbeat(systemId) : null },
+        };
         HeldLease held;
         lock (mapGate)
             if (
