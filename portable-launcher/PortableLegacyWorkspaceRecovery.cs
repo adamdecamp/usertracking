@@ -175,12 +175,13 @@ internal sealed partial class PortableStorage
     private Dictionary<string, object> CreateLegacyWorkspaceReviewPackage(
         string systemId,
         string logicalSystemId,
-        LegacyWorkspaceRecoveryState state
+        LegacyWorkspaceRecoveryState state,
+        string prefix = "legacy-workspace-review-"
     )
     {
         string directory = RecoveryArchiveRoot(state.WorkspaceRoot),
             timestamp = RecoveryTimestamp(),
-            filename = "legacy-workspace-review-" + timestamp + ".zip",
+            filename = prefix + timestamp + ".zip",
             destination = UniqueRecoveryPath(directory, filename);
         Directory.CreateDirectory(directory);
         HardenLocalWorkspaceAcl(directory);
@@ -287,7 +288,9 @@ internal sealed partial class PortableStorage
                 )
             )
         )
-            throw new InvalidDataException("Type BACK UP AND RESET to confirm recovery of the older protected local copy.");
+            throw new InvalidDataException(
+                "Type BACK UP AND RESET to confirm recovery of the older protected local copy."
+            );
         return request;
     }
 

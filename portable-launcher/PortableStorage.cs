@@ -2751,8 +2751,6 @@ internal sealed partial class PortableStorage : IDisposable
                 CompleteTransaction(transaction);
                 RemoveRecordsJournals(Root(systemId));
                 PruneManifestShardFiles(Root(systemId), activeShardFiles);
-                if (!keepLocalChanges)
-                    StartLocalCopyAtRestoredRecords(systemId, restored, destinationHash);
             }
             catch
             {
@@ -2761,6 +2759,8 @@ internal sealed partial class PortableStorage : IDisposable
                 throw;
             }
             CreateSnapshot(directory, restored, true);
+            if (!keepLocalChanges)
+                RestartLocalCopy(systemId, restored, destinationHash, "RESTORE BACKUP: " + Path.GetFileName(path));
             return restoredText;
         }
     }

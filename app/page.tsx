@@ -300,7 +300,13 @@ import {
 } from './application/sync-review-guard';
 import {commitWarningsAuditSuffix, SystemCommitPayloadCache} from './application/system-commit-service';
 import {startupCheckTimer, verificationSessionNotice} from './application/storage-verification';
-import {requestRestore, restoreAudit, restoreFailure} from './application/guided-restore';
+import {
+  requestRestore,
+  RestoreCancelledError,
+  restoreAudit,
+  restoredAnyway,
+  restoreFailure
+} from './application/guided-restore';
 import {validateOperatorFullName} from './operator-identity';
 import type {
   ArchiveCandidate,
@@ -7679,6 +7685,8 @@ export default function Home() {
         setAccessMode('read-only');
         setSessionState('active');
       }
+      if (error instanceof RestoreCancelledError) return failProcessing('Restore Cancelled', error.message);
+      restored ||= restoredAnyway(error);
       const reported = await showOperationalError(restoreFailure(restored), error, systemId);
       updateHealth(systemId, {status: 'error', message: reported.detail});
       failProcessing(restored ? 'Backup Restored, Not Yet Checked' : 'Restore Failed', reported.message);

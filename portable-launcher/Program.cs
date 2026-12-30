@@ -1149,7 +1149,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                     else if (action == "catalog-recovery" && parts[0] == "GET")
                         response = storage.ReadCatalogRecoveryStatus(systemId);
                     else if (action == "catalog-restore-previous" && parts[0] == "POST")
-                        response = storage.RestorePreviousCatalog(systemId);
+                        response = RestoreEarlierRecords(systemId, target);
                     else if (action == "workspace-publish" && parts[0] == "POST")
                         response = storage.PublishWorkspace(systemId, requestBody);
                     else if (action == "commit-start" && parts[0] == "POST")

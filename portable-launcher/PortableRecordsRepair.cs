@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 // What the two repair tools, Restore Backup and Restore Earlier Records, need when the records in the system folder are
 // damaged. Commit and every other save still refuse damaged records and never write over them.
@@ -97,8 +98,8 @@ internal sealed partial class PortableStorage
     private void RequireLocalChangesFitBackup(string systemId, Dictionary<string, object> restored)
     {
         string workspaceRoot = LocalWorkspaceRoot(systemId);
-        LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
-        if (state == null || !state.Dirty)
+        LocalWorkspaceState state;
+        if (!LocalCopyMayHoldChanges(workspaceRoot, out state))
             return;
         string reason;
         try
@@ -107,7 +108,8 @@ internal sealed partial class PortableStorage
                 baseDatabase;
             string baseSharedHash;
             if (
-                TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out baseDatabase, out baseSharedHash)
+                state != null
+                && TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out baseDatabase, out baseSharedHash)
                 && String.Equals(baseSharedHash, state.BaseSharedSha256, StringComparison.OrdinalIgnoreCase)
             )
             {
@@ -119,7 +121,7 @@ internal sealed partial class PortableStorage
                 );
                 return;
             }
-            reason = "The records they started from are missing or damaged on this computer.";
+            reason = "What is needed to combine them is missing or cannot be read on this computer.";
         }
         catch (InvalidDataException error)
         {
@@ -135,31 +137,36 @@ internal sealed partial class PortableStorage
         );
     }
 
+    // Whether this computer may hold uncommitted changes. A state file that is there but cannot be read, also after
+    // waiting a moment for another program that holds it, counts as one that says so; state is null then.
+    private bool LocalCopyMayHoldChanges(string workspaceRoot, out LocalWorkspaceState state)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            state = ReadLocalWorkspaceState(workspaceRoot);
+            if (state != null)
+                return state.Dirty;
+            if (!File.Exists(LocalWorkspaceStatePath(workspaceRoot)))
+                return false;
+            if (attempt == 4)
+                return true;
+            Thread.Sleep(150 * attempt);
+        }
+    }
+
     private Dictionary<string, object> CopyOfRecords(Dictionary<string, object> records)
     {
         return ObjectDictionary(json.DeserializeObject(json.Serialize(records)));
     }
 
     // A restore outside guided recovery replaces the uncommitted changes of this computer as well. They are copied to
-    // the local Recovery Archives first: the protected files as they are, and a review ZIP when they can be read.
+    // the local Recovery Archives first: a review ZIP when they can be read, else the protected files as they are.
     private void SetLocalChangesAside(string systemId)
     {
         string workspaceRoot = LocalWorkspaceRoot(systemId);
-        LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
-        if (state == null || !state.Dirty)
+        LocalWorkspaceState state;
+        if (!LocalCopyMayHoldChanges(workspaceRoot, out state))
             return;
-        string archive = UniqueRecoveryPath(
-            RecoveryArchiveRoot(workspaceRoot),
-            "before-restore-" + RecoveryTimestamp()
-        );
-        Directory.CreateDirectory(archive);
-        HardenLocalWorkspaceAcl(archive);
-        foreach (
-            string path in new[] { LocalWorkspaceManifestPath(workspaceRoot), LocalWorkspaceBasePath(workspaceRoot) }
-        )
-        foreach (string file in new[] { path, path + ".sha256" })
-            if (File.Exists(file))
-                File.Copy(file, Path.Combine(archive, Path.GetFileName(file)));
         Dictionary<string, object> local = null;
         try
         {
@@ -167,28 +174,59 @@ internal sealed partial class PortableStorage
         }
         catch (InvalidDataException) { }
         catch (FileNotFoundException) { }
+        string kept;
         if (local != null)
-            CreateLegacyWorkspaceReviewPackage(
-                systemId,
-                systemId,
-                new LegacyWorkspaceRecoveryState
-                {
-                    WorkspaceRoot = workspaceRoot,
-                    WorkspaceState = state,
-                    LocalDatabase = local,
-                }
+            kept = Convert.ToString(
+                CreateLegacyWorkspaceReviewPackage(
+                    systemId,
+                    systemId,
+                    new LegacyWorkspaceRecoveryState
+                    {
+                        WorkspaceRoot = workspaceRoot,
+                        WorkspaceState = state ?? new LocalWorkspaceState { BaseSharedSha256 = "", SavedAtUtc = "" },
+                        LocalDatabase = local,
+                    },
+                    "before-restore-"
+                )["filename"],
+                CultureInfo.InvariantCulture
             );
+        else
+        {
+            string archive = UniqueRecoveryPath(
+                RecoveryArchiveRoot(workspaceRoot),
+                "before-restore-" + RecoveryTimestamp()
+            );
+            Directory.CreateDirectory(archive);
+            HardenLocalWorkspaceAcl(archive);
+            string records = LocalWorkspaceManifestPath(workspaceRoot),
+                start = LocalWorkspaceBasePath(workspaceRoot);
+            foreach (
+                string file in new[]
+                {
+                    records,
+                    records + ".sha256",
+                    start,
+                    start + ".sha256",
+                    LocalWorkspaceStatePath(workspaceRoot),
+                }
+            )
+                if (File.Exists(file))
+                    File.Copy(file, Path.Combine(archive, Path.GetFileName(file)));
+            kept = Path.GetFileName(archive);
+        }
         AppendAudit(
             systemId,
-            "RESTORE STARTED: the uncommitted changes on this computer were copied to "
-                + Path.GetFileName(archive)
-                + " in its local Recovery Archives before the records are replaced"
+            "RESTORE STARTED: the uncommitted changes to records on this computer were copied to "
+                + kept
+                + " in its Recovery Archives folder before the records are replaced"
         );
     }
 
     // The restored records are the local copy's records and its starting point, as the page shows them. Without this
     // the next Commit is refused, and an edit to a record that the restore changed can no longer be combined. New
-    // Documents and file moves that wait stay waiting; a move the restored records overtook goes to review.
+    // Documents and file moves that wait stay waiting. A move a stopped Commit already made is settled first, as the
+    // complete check does; one that the restored records overtook goes to review. While the start-up checks have not
+    // passed neither is decided here: the next complete check or Commit does it.
     private void StartLocalCopyAtRestoredRecords(
         string systemId,
         Dictionary<string, object> written,
@@ -196,21 +234,52 @@ internal sealed partial class PortableStorage
     )
     {
         string workspaceRoot = LocalWorkspaceRoot(systemId);
-        LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
-        if (state == null)
+        LocalWorkspaceState state;
+        bool changed = LocalCopyMayHoldChanges(workspaceRoot, out state);
+        if (state == null && !changed)
             return;
         Dictionary<string, object> local = CopyOfRecords(written),
             before;
         string beforeHash;
-        if (state.PendingMoveCount != 0 && TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out before, out beforeHash))
+        if (MovesMaySettle(systemId, state))
+        {
+            SettleCommittedMoves(systemId, state, written);
+            if (TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out before, out beforeHash))
+                try
+                {
+                    ReviewShareMovesAfterRebase(systemId, before, written, local);
+                }
+                // A damaged map of local files stops the next Commit, which says so.
+                catch (InvalidDataException) { }
+        }
+        WriteLocalWorkspaceDatabase(workspaceRoot, local, sharedSha256, changed);
+        WriteLocalWorkspaceBaseDatabase(workspaceRoot, CopyOfRecords(written), sharedSha256);
+    }
+
+    // The last step of a restore: the system folder already holds the restored records, so a failure here is said as
+    // that (app/application/guided-restore.ts knows the first sentence) and recorded.
+    private void RestartLocalCopy(string systemId, Dictionary<string, object> written, string sharedSha256, string what)
+    {
+        try
+        {
+            StartLocalCopyAtRestoredRecords(systemId, written, sharedSha256);
+        }
+        catch (Exception error)
+        {
             try
             {
-                ReviewShareMovesAfterRebase(systemId, before, written, local);
+                AppendAudit(
+                    systemId,
+                    what + "; restored in the system folder, but the local copy on this computer could not be updated"
+                );
             }
-            // A damaged map of local files stops the next Commit, which says so.
-            catch (InvalidDataException) { }
-        WriteLocalWorkspaceDatabase(workspaceRoot, local, sharedSha256, state.Dirty);
-        WriteLocalWorkspaceBaseDatabase(workspaceRoot, CopyOfRecords(written), sharedSha256);
+            catch { }
+            throw new InvalidDataException(
+                "The records in the system folder were restored, but the local copy on this computer could not be updated. Close R.A.P.T.O.R. and start it again in Full Access. "
+                    + CleanLine(error.Message, 200),
+                error
+            );
+        }
     }
 
     // The journals in the system folder, each with what it holds, or null when it is no journal that can be read. A
@@ -355,6 +424,11 @@ internal sealed partial class PortableStorage
 
 internal sealed partial class TrackerContext
 {
+    private string RestoreEarlierRecords(string systemId, string target)
+    {
+        return storage.RestorePreviousCatalog(systemId, OptionalQueryValue(target, "expected"));
+    }
+
     private string RestoreRecords(string systemId, string target)
     {
         return storage.Restore(

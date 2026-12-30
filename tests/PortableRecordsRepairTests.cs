@@ -25,6 +25,10 @@ internal static partial class PortableStorageTests
         RunRepairJournals(parent);
         RunRepairKeepsIntactEarlier(parent);
         RunSaveRefusesDamagedSection(parent);
+        RunRepairTriedAgain(parent);
+        RunRepairStoppedKeepsIntact(parent);
+        RunRepairLocalState(parent);
+        RunRepairAfterStoppedMove(parent);
     }
 
     // A system folder saved twice, with a backup of each. The second save changed one organization only.
@@ -565,6 +569,179 @@ internal static partial class PortableStorageTests
                 storage.VerifyLatest(id, "system-1").Contains(RepairSecond),
                 "The sections of the held copy were not pruned."
             );
+        }
+    }
+
+    // The first try wrote the records and then failed: trying again with the records the operator confirmed finishes it.
+    private static void RunRepairTriedAgain(string parent)
+    {
+        foreach (string stop in new[] { "manifest-write-before-checksum", "local-workspace-database-before-state" })
+        {
+            string id = "repair-again-" + stop.Split('-')[0],
+                shared;
+            using (PortableStorage storage = RepairStorage(parent, id, out shared))
+            {
+                storage.VerifyLatest(id, "system-1");
+                string expected = (string)
+                    ((Dictionary<string, object>)Decode(storage.ReadCatalogRecoveryStatus(id))["previous"])["sha256"];
+                string failure = null;
+                PortableStorage.FailAfterStageForTests = stop;
+                try
+                {
+                    storage.RestorePreviousCatalog(id, expected);
+                }
+                catch (Exception error)
+                {
+                    failure = error.Message;
+                }
+                finally
+                {
+                    PortableStorage.FailAfterStageForTests = null;
+                }
+                Assert(
+                    failure != null
+                        && failure.StartsWith("The records in the system folder were restored, but the local copy")
+                            == stop.StartsWith("local"),
+                    stop + ": the failure says whether the system folder was restored. " + failure
+                );
+                storage.RestorePreviousCatalog(id, expected);
+                Assert(
+                    storage.VerifyLatest(id, "system-1").Contains(RepairFirst)
+                        && storage.ReadWorkingManifest(id).Contains(RepairFirst),
+                    stop + ": the second try leaves the earlier records in use."
+                );
+                Assert(
+                    RepairError(() => storage.RestorePreviousCatalog(id, new string('a', 64))).Contains("confirmed")
+                        && storage.VerifyLatest(id, "system-1").Contains(RepairFirst),
+                    stop + ": records the operator did not confirm are not restored."
+                );
+            }
+        }
+    }
+
+    // A restore over damaged records stops before the heads: the start that finishes it keeps the intact earlier ones.
+    private static void RunRepairStoppedKeepsIntact(string parent)
+    {
+        const string id = "repair-stop-intact";
+        string shared;
+        using (PortableStorage storage = RepairStorage(parent, id, out shared))
+        {
+            storage.SaveManifest(id, MultiOrganizationDatabase("third@example.mil"));
+            File.WriteAllText(RepairSection(shared, "LM"), "damaged");
+            PortableStorage.FailAfterStageForTests = "manifest-write-before-checksum";
+            try
+            {
+                storage.Restore(id, "system-1", RepairBackups(storage, id).Last());
+                Assert(false, "The restore is interrupted.");
+            }
+            catch (IOException) { }
+            finally
+            {
+                PortableStorage.FailAfterStageForTests = null;
+            }
+            storage.Map(id, shared);
+            Assert(storage.VerifyLatest(id, "system-1").Contains(RepairFirst), "The start finishes the restore.");
+            storage.RestorePreviousCatalog(id);
+            Assert(
+                storage.VerifyLatest(id, "system-1").Contains(RepairSecond),
+                "The intact earlier records are still available."
+            );
+        }
+    }
+
+    private static string RepairLocalPath(PortableStorage storage, string id, string method)
+    {
+        return (string)InvokePrivate(storage, method, (string)InvokePrivate(storage, "LocalWorkspaceRoot", id));
+    }
+
+    // A state file that cannot be read does not mean there is nothing to keep.
+    private static void RunRepairLocalState(string parent)
+    {
+        const string local = "local-change@example.mil";
+        foreach (string state in new[] { "held", "damaged", "guided" })
+        {
+            string id = "repair-state-" + state,
+                shared;
+            using (PortableStorage storage = RepairStorage(parent, id, out shared))
+            {
+                storage.VerifyLatest(id, "system-1");
+                RepairLocalChange(storage, id, RepairSecond, local);
+                string path = RepairLocalPath(storage, id, "LocalWorkspaceStatePath"),
+                    backup = RepairBackups(storage, id).Last();
+                if (state == "held")
+                {
+                    var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+                    PortableStorage.StageReachedForTests = stage =>
+                    {
+                        if (stage == "restore-before-write")
+                            held.Dispose();
+                    };
+                    try
+                    {
+                        storage.Restore(id, "system-1", backup);
+                    }
+                    finally
+                    {
+                        PortableStorage.StageReachedForTests = null;
+                        held.Dispose();
+                    }
+                }
+                else
+                {
+                    File.WriteAllText(path, "damaged");
+                    if (state == "guided")
+                        Assert(
+                            RepairError(() => storage.Restore(id, "system-1", RepairBackups(storage, id)[0], true))
+                                .StartsWith(RepairCannotCombine),
+                            "Guided recovery asks first."
+                        );
+                    storage.Restore(id, "system-1", backup);
+                }
+                Assert(
+                    RepairArchives(parent, id).Any(file => file.Contains("before-restore-") && file.EndsWith(".zip")),
+                    state + ": the uncommitted changes are kept."
+                );
+                RepairLocalChange(storage, id, RepairFirst, "after@example.mil");
+                RepairCommit(storage, id);
+                Assert(
+                    storage.VerifyLatest(id, "system-1").Contains("after@example.mil"),
+                    state + ": the next Commit works."
+                );
+            }
+        }
+    }
+
+    // A Commit moved a file, wrote its records and stopped. The restored records name the new place, and so does the
+    // local copy afterwards; no line says that the file was not moved.
+    private static void RunRepairAfterStoppedMove(string parent)
+    {
+        foreach (string stop in new[] { "publication-manifest-committed", "move-retire" })
+        {
+            string id = "repair-move-" + stop.Split('-').Last();
+            MoveFixture fixture = NewMoveFixture(parent, id);
+            using (fixture.Storage)
+            {
+                fixture.Storage.AppendAudit(id, "FULL ACCESS SESSION START: synthetic session");
+                Dictionary<string, object> artifact = CommitDocument(fixture, "Doc");
+                string source = (string)artifact["path"],
+                    moved = ArchivePath(fixture, artifact);
+                Queue(fixture, source, moved, "archive", null);
+                PointArtifact(artifact, moved);
+                PublishStoppedAt(fixture, stop);
+                fixture.Storage.Restore(id, "system-1", RepairBackups(fixture.Storage, id)[0]);
+                Assert(
+                    fixture.Storage.ReadWorkingManifest(id).Contains(moved)
+                        && !fixture.Storage.ReadWorkingManifest(id).Contains(source),
+                    stop + ": the local copy names the file where it is."
+                );
+                RepairCommit(fixture.Storage, id);
+                Assert(
+                    File.Exists(SharePath(fixture, moved))
+                        && !File.Exists(SharePath(fixture, source))
+                        && !LoggedMoves(fixture).Contains("changed by another Commit"),
+                    stop + ": the move is finished and the audit log is right. " + LoggedMoves(fixture)
+                );
+            }
         }
     }
 

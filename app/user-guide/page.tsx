@@ -1135,6 +1135,11 @@ export default function Guide() {
             <code>System/Database Catalogs</code> instead. Evidence files are never deleted.
           </li>
           <li>
+            When a restore replaces uncommitted changes on this computer, a copy is kept first, named{' '}
+            <code>before-restore</code> with the date and time. To find it, open the local copy folder, go up two
+            folders and open <code>Recovery Archives</code>. The audit log gives its name.
+          </li>
+          <li>
             <b>Restore Earlier Records</b> in the Recovery Center needs an open Full Access session. When damage keeps
             Full Access closed, restore a backup from the recovery panel.
           </li>

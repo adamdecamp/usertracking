@@ -1,5 +1,6 @@
 'use client';
 
+import {restoredAnyway} from '../application/guided-restore.ts';
 import {useState} from 'react';
 import {decodeJsonResponse} from '../infrastructure/runtime-decoders.ts';
 import {
@@ -234,7 +235,7 @@ export function useRecoveryCenter(options: Options) {
       return;
     setLoading(true);
     try {
-      await options.request('catalog-restore-previous', {method: 'POST'});
+      await options.request(`catalog-restore-previous?expected=${catalog?.previous?.sha256 ?? ''}`, {method: 'POST'});
       const response = await options.request('manifest');
       await options.onManifestRestored(await response.json());
       await options.onAudit(
@@ -243,7 +244,9 @@ export function useRecoveryCenter(options: Options) {
       await refresh();
     } catch (cause) {
       setError(
-        await options.onError('Previous catalog restoration failed.', cause, 'The earlier records were not restored.')
+        await (restoredAnyway(cause)
+          ? options.onError('The earlier records were restored, but a step after it failed.', cause, '')
+          : options.onError('Previous catalog restoration failed.', cause, 'The earlier records were not restored.'))
       );
     } finally {
       setLoading(false);

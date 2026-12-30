@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
-import {requestRestore} from '../app/application/guided-restore.ts';
+import {requestRestore, RestoreCancelledError, restoredAnyway} from '../app/application/guided-restore.ts';
 import {readOnlyRecoveryFor} from '../app/application/read-only-recovery.ts';
 
 const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8');
@@ -160,12 +160,19 @@ test('guided recovery restores without the uncommitted changes only when the ope
     plain = 'restore?logical=system-1&file=a%20b.json.gz';
   assert.deepEqual(await run(null, false), [`${plain}&keep=local`]);
   assert.deepEqual(await run(refusal, true), [`${plain}&keep=local`, plain]);
-  await assert.rejects(run(refusal, false), /Nothing was restored/);
+  await assert.rejects(run(refusal, false), RestoreCancelledError);
   await assert.rejects(run(new Error('The system folder is unavailable.'), true), /unavailable/);
   assert.ok(
     readFileSync(new URL('../portable-launcher/PortableRecordsRepair.cs', import.meta.url), 'utf8').includes(
       refusal.message.split(' Nothing')[0]!
     ),
     'The launcher sends the sentence the page looks for.'
+  );
+  const behind =
+    'The records in the system folder were restored, but the local copy on this computer could not be updated.';
+  assert.equal(restoredAnyway(new Error(behind)), true);
+  assert.equal(restoredAnyway(refusal), false);
+  assert.ok(
+    readFileSync(new URL('../portable-launcher/PortableRecordsRepair.cs', import.meta.url), 'utf8').includes(behind)
   );
 });

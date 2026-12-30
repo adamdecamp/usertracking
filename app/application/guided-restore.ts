@@ -1,6 +1,12 @@
 /** The launcher's refusal when a backup cannot be combined with this computer's uncommitted changes (PortableRecordsRepair.cs). */
 const cannotCombine = 'This backup cannot be combined with the changes on this computer that were not committed.';
 
+/** The launcher restored the system folder and only this computer's local copy is behind (PortableRecordsRepair.cs). */
+const localCopyBehind = 'The records in the system folder were restored, but the local copy on this computer could not';
+
+/** The operator chose not to restore: no failure, so nothing is reported or logged. */
+export class RestoreCancelledError extends Error {}
+
 type Confirm = (request: {
   title: string;
   summary: string;
@@ -41,13 +47,15 @@ export async function requestRestore(
         danger: true
       }))
     )
-      throw new Error('You cancelled the restore. Nothing was restored.');
+      throw new RestoreCancelledError('Nothing was restored.');
     return request(action, init);
   }
 }
 
 export const restoreAudit = (filename: string, created: string, users: number, guided: boolean) =>
   `RESTORE BACKUP: ${filename}; snapshot ${created}; restored ${users} users${guided ? '; guided Read-Only recovery' : ''}`;
+
+export const restoredAnyway = (error: unknown) => error instanceof Error && error.message.includes(localCopyBehind);
 
 export const restoreFailure = (restored: boolean) =>
   restored ? 'The backup was restored, but a step after it failed.' : 'Backup restoration failed.';

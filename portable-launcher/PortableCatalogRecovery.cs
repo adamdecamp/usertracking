@@ -148,7 +148,8 @@ internal sealed partial class PortableStorage
             }
         }
         catch { }
-        CommitCatalogRecoveryHeads(root, bytes, hash, null);
+        // The heads are behind: a save or a restore stopped before them. Records that are damaged are no earlier records.
+        CommitCatalogRecoveryHeads(root, bytes, hash, IntactEarlierHead(root, hash));
     }
 
     private static Dictionary<string, object> CatalogHeadObject(CatalogRecoveryHead head)
@@ -267,7 +268,9 @@ internal sealed partial class PortableStorage
         }
     }
 
-    public string RestorePreviousCatalog(string systemId)
+    // expectedSha256: the earlier records the operator confirmed, or null. When a first try wrote them and then
+    // stopped, trying again finishes that restore; without this it would bring back the records it replaced.
+    public string RestorePreviousCatalog(string systemId, string expectedSha256 = null)
     {
         lock (RootLock(systemId))
         {
@@ -281,15 +284,41 @@ internal sealed partial class PortableStorage
                 json.DeserializeObject(ReadText(headsPath, CatalogHeadsLimit))
             );
             CatalogRecoveryHead current = ParseCatalogHead(ObjectDictionary(heads["current"]));
+            string storedMinimum;
+            if (
+                IsSha256(expectedSha256)
+                && File.Exists(manifest)
+                && String.Equals(
+                    Sha256Bytes(ReadAllBytesWithRetry(manifest, ManifestLimit)),
+                    expectedSha256,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            {
+                string inUse;
+                Dictionary<string, object> restored = ReadManifestFullyVerified(root, manifest, true, out inUse);
+                WriteManifestChecksum(manifest, inUse);
+                EnsureCatalogRecoveryHeads(root, manifest);
+                RemoveRecordsJournals(root);
+                SetLocalChangesAside(systemId);
+                RestartLocalCopy(systemId, restored, inUse, "RESTORE EARLIER RECORDS");
+                return RestoredCatalogResult(inUse);
+            }
             bool behind = HeadsAreBehind(manifest, current);
             if (!behind && (!heads.ContainsKey("previous") || heads["previous"] == null))
                 throw new InvalidDataException("No previous catalog is available to restore.");
             CatalogRecoveryHead previous = behind ? current : ParseCatalogHead(ObjectDictionary(heads["previous"]));
+            if (
+                IsSha256(expectedSha256)
+                && !String.Equals(expectedSha256, previous.Sha256, StringComparison.OrdinalIgnoreCase)
+            )
+                throw new InvalidDataException(
+                    "The earlier records are not the ones you confirmed any more. Nothing was changed. Open the Recovery Center again."
+                );
             string source = Path.Combine(CatalogRecoveryDirectory(root), previous.File);
             byte[] bytes = ReadAllBytesWithRetry(source, ManifestLimit);
             if (!String.Equals(Sha256Bytes(bytes), previous.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The previous catalog failed its SHA-256 integrity check.");
-            string storedMinimum;
             Dictionary<string, object> logical = ReadEarlierRecords(root, bytes, out storedMinimum),
                 replaced = File.Exists(manifest) ? RecordsBeforeRestore(root, manifest) : null;
             if (replaced != null)
@@ -315,15 +344,20 @@ internal sealed partial class PortableStorage
             SaveLocalManifestCache(root, json.Serialize(logical), previous.Sha256, storedMinimum);
             CompleteTransaction(transaction);
             RemoveRecordsJournals(root);
-            StartLocalCopyAtRestoredRecords(systemId, logical, previous.Sha256);
-            return json.Serialize(
-                new Dictionary<string, object>
-                {
-                    { "restored", true },
-                    { "manifestSha256", previous.Sha256 },
-                    { "restoredAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
-                }
-            );
+            RestartLocalCopy(systemId, logical, previous.Sha256, "RESTORE EARLIER RECORDS");
+            return RestoredCatalogResult(previous.Sha256);
         }
+    }
+
+    private string RestoredCatalogResult(string sha256)
+    {
+        return json.Serialize(
+            new Dictionary<string, object>
+            {
+                { "restored", true },
+                { "manifestSha256", sha256 },
+                { "restoredAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
+            }
+        );
     }
 }
