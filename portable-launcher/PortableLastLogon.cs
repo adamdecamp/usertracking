@@ -118,17 +118,27 @@ internal sealed partial class PortableStorage
         internal const long StageLimitMilliseconds = 24L * 60 * 60 * 1000;
 
         private readonly System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-        internal readonly Dictionary<string, object> Stages = new Dictionary<string, object>
+        internal readonly Dictionary<string, object> Stages = new Dictionary<string, object>();
+
+        internal StageClock()
+            : this("records", "audit", "backup", "localCopy") { }
+
+        // Another operation's stages, in the order they are answered (PortableLeaseTimes.cs).
+        internal StageClock(params string[] stages)
         {
-            { "records", 0L },
-            { "audit", 0L },
-            { "backup", 0L },
-            { "localCopy", 0L },
-        };
+            foreach (string stage in stages)
+                Stages.Add(stage, 0L);
+        }
 
         internal void End(string stage)
         {
             Add(stage, watch.ElapsedMilliseconds);
+            watch.Restart();
+        }
+
+        // The time since the last stage ended belongs to no stage.
+        internal void Skip()
+        {
             watch.Restart();
         }
 

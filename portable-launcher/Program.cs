@@ -901,6 +901,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                 }
                 if (serializedStorage)
                     SetActiveStorageOperation(systemId, StorageActionDisplayName(action));
+                long requestStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 BeginStorageRequest();
                 string storageAction = action,
                     requestSha256 = OperationRequestSha256(parts[0], target, requestBody),
@@ -1394,7 +1395,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                             systemId,
                             QueryValue(target, "session"),
                             OptionalQueryValue(target, "override"),
-                            requestBody
+                            requestBody,
+                            requestStart
                         );
                     else if (action == "pending-publication" && parts[0] == "GET")
                         response = storage.PendingPublicationJson(systemId);

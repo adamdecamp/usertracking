@@ -124,12 +124,20 @@ internal sealed partial class PortableStorage
         return text;
     }
 
-    // POST lease-acquire: {acquired, holder, pendingPublication, takenOver}. override names the job the operator
-    // confirmed taking over, and the body holds {"reason": "..."}. pendingPublication is the marker that refused the
-    // lease. takenOver is a stale marker this session's acquire cleared without asking (no activity for 7 days), here
+    // POST lease-acquire: {acquired, holder, pendingPublication, takenOver}, and when this request took the lock its
+    // stage times (PortableLeaseTimes.cs); requestStart is when the launcher began the request. override names the job
+    // the operator confirmed taking over, and the body holds {"reason": "..."}. pendingPublication is the marker that
+    // refused the lease. takenOver is a stale marker this session's acquire cleared without asking (no activity for 7 days), here
     // or when the folder was chosen; it is reported once, so the page can tell the operator whose Commit they took over.
-    internal string LeaseAcquireJson(string systemId, string sessionId, string overrideJobId, byte[] body)
+    internal string LeaseAcquireJson(
+        string systemId,
+        string sessionId,
+        string overrideJobId,
+        byte[] body,
+        long requestStart = 0
+    )
     {
+        var times = new LeaseTimes(requestStart);
         PendingPublicationTakeover takeover = null;
         if (!String.IsNullOrEmpty(overrideJobId))
         {
@@ -147,7 +155,7 @@ internal sealed partial class PortableStorage
             takeover = new PendingPublicationTakeover { JobId = overrideJobId, Reason = reason };
         }
         PendingPublicationMarker marker;
-        LeaseAcquireOutcome outcome = TryAcquireLease(systemId, sessionId, takeover, out marker);
+        LeaseAcquireOutcome outcome = TryAcquireLeaseTimed(systemId, sessionId, takeover, times, out marker);
         bool acquired = outcome == LeaseAcquireOutcome.Acquired;
         Tuple<string, DateTime, PendingPublicationMarker> stale = null;
         if (acquired)
@@ -171,6 +179,7 @@ internal sealed partial class PortableStorage
             )
             + ",\"takenOver\":"
             + (stale == null ? "null" : json.Serialize(PendingPublicationView(stale.Item3, stale.Item2)))
+            + (acquired ? LeaseTimesFields(times) : "")
             + "}";
     }
 

@@ -363,6 +363,7 @@ internal static partial class PortableStorageTests
                 .Contains("\"acquired\":true"),
             "The E2E session should reacquire its lease after the root-lock lease test."
         );
+        RunLeaseTimesOverHttp(context, rootGate);
     }
 
     // The background Full Access check finds a synthetic takeover within one short interval, reports a failed read or a
@@ -8808,6 +8809,7 @@ internal static partial class PortableStorageTests
         RunPendingPublicationStaleAtFolderChoice(Path.GetDirectoryName(root));
         RunAuditNewestFileCheckpoint(Path.GetDirectoryName(root));
         RunStartupAuditCheckpoint(Path.GetDirectoryName(root));
+        RunLeaseTimes(Path.GetDirectoryName(root));
         RunAuditChainContinue(Path.GetDirectoryName(root));
         RunAuditTailRead(Path.GetDirectoryName(root));
         RunCommitRecordsGate(Path.GetDirectoryName(root));
