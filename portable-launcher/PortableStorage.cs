@@ -7451,42 +7451,6 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    private static void AppendAuditBytes(string path, byte[] bytes)
-    {
-        AppendAuditBytes(path, bytes, -1);
-    }
-
-    // knownLength is the file's length as read under the audit lock, or -1 to read it now. A retry always reads it again.
-    private static void AppendAuditBytes(string path, byte[] bytes, long knownLength)
-    {
-        for (int attempt = 0; ; attempt++)
-        {
-            try
-            {
-                long existingLength =
-                    attempt == 0 && knownLength >= 0 ? knownLength
-                    : File.Exists(path) ? new FileInfo(path).Length
-                    : 0L;
-                if (existingLength + bytes.Length > AuditFileLimit)
-                    throw new InvalidDataException(Path.GetFileName(path) + " exceeds the audit-log size limit.");
-                using (
-                    var stream = OpenCompatibleFileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read, 4096)
-                )
-                {
-                    stream.Write(bytes, 0, bytes.Length);
-                    FlushCompatible(stream);
-                }
-                return;
-            }
-            catch (IOException)
-            {
-                if (attempt >= 2)
-                    throw;
-                Thread.Sleep(75 * (attempt + 1));
-            }
-        }
-    }
-
     private static byte[] AuditSigningKeyEntropy()
     {
         return Encoding.UTF8.GetBytes("RAPTOR audit signing key v1");
