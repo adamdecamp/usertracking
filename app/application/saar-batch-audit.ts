@@ -3,8 +3,9 @@ import type {SaarUserPatch} from './saar-in-progress-lifecycle.ts';
 
 /**
  * How a SAAR batch saves. Each row is still saved locally on its own, so a later failure never loses an earlier row,
- * but its audit line is gathered instead of written: the audit log lives in the system folder, and one write per row
- * made a batch of 50 files wait on 50 network writes.
+ * but its audit line is gathered instead of written: in browser mode the audit log is extended in the system folder,
+ * and one write per row made a batch of 50 files wait on 50 network writes. With the launcher each row's line is kept in
+ * the local copy at once (chunk 1), so it has the time of its row.
  */
 export type SaarBatchSaves = {
   /**
@@ -14,6 +15,8 @@ export type SaarBatchSaves = {
   save: (requests: SaarRequest[], audit: string, deferred: string[], patch?: SaarUserPatch) => Promise<void>;
   /** Writes the gathered audit lines to the audit log in one batch. */
   auditBatch: (lines: string[]) => Promise<void>;
+  /** Saved rows per audit write, else saarAuditChunk. With the launcher 1: its lines wait in the local copy. */
+  chunk?: number | undefined;
 };
 
 /**
@@ -23,10 +26,9 @@ export type SaarBatchSaves = {
 export const saarAuditChunk = 10;
 
 /**
- * Runs one batch with `apply` as its per-row save. The gathered audit lines are written every `saarAuditChunk` saved
- * rows and once more when the run finishes or stops on an error. If the window closes mid-batch, the rows saved since
- * the last write (at most `saarAuditChunk`) have no audit line; each entry carries the time it was written, not the
- * time its row was saved.
+ * Runs one batch with `apply` as its per-row save. The gathered audit lines are written every `chunk` (else
+ * `saarAuditChunk`) saved rows and once more when the run finishes or stops on an error. If the window closes mid-batch,
+ * the rows saved since the last write (at most one chunk) have no audit line.
  */
 export async function withSaarAuditBatch<T>(
   saves: SaarBatchSaves,
@@ -40,7 +42,7 @@ export async function withSaarAuditBatch<T>(
   try {
     return await run(async (requests, audit, patch) => {
       await saves.save(requests, audit, lines, patch);
-      if (lines.length >= saarAuditChunk) await flush();
+      if (lines.length >= (saves.chunk ?? saarAuditChunk)) await flush();
     });
   } finally {
     await flush();

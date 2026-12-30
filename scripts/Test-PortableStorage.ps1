@@ -157,6 +157,7 @@ try {
         (Join-Path $projectRoot "tests\PortableWaitingAuditTests.cs")
         (Join-Path $projectRoot "tests\PortableWaitingAuditCommitTests.cs")
         (Join-Path $projectRoot "tests\PortableWaitingAuditCasesTests.cs")
+        (Join-Path $projectRoot "tests\PortableWaitingAuditEditTests.cs")
         (Join-Path $projectRoot "tests\PortableShareMovesNamesTests.cs")
         (Join-Path $projectRoot "tests\PortableShareMovesReviewNamesTests.cs")
         (Join-Path $projectRoot "tests\PortableShareMovesSweepTests.cs")

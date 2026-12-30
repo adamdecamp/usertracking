@@ -323,6 +323,7 @@ import {
 } from './application/storage-verification';
 import {verifyBrowserAudit} from './browser-audit';
 import {useStorageHealth} from './components/useStorageHealth';
+import {useWaitingAuditCheck} from './components/useWaitingAuditCheck';
 import {
   requestRestore,
   RestoreCancelledError,
@@ -499,6 +500,7 @@ import {
   activePortableStorageRequests,
   appendAudit,
   appendAudits,
+  auditLinesSettled,
   backgroundSaveDebounceMs,
   browserOperationalDirectory,
   browserSupportDirectory,
@@ -794,7 +796,8 @@ export default function Home() {
     operationHistory,
     clearOperationHistory
   } = useProcessingStatus();
-  const [sessionChangeSummary, setSessionChangeSummary] = useState<SessionChangeSummary>({state: 'unavailable'});
+  const [sessionChangeSummary, setSessionChangeSummary] = useState<SessionChangeSummary>({state: 'unavailable'}),
+    waitingAuditCheck = useWaitingAuditCheck(sessionChangeSummary.message === auditLinesWaitText);
   const fullAccessActive = accessMode === 'full' && sessionState === 'active',
     {storageHealth, healthOf, setStorageHealth, updateHealth, publishFailed, startChecksOpened, startChecksReported} =
       useStorageHealth(fullAccessActive);
@@ -1970,7 +1973,9 @@ export default function Home() {
         () =>
           void (async () => {
             try {
-              setSessionChangeSummary({state: 'checking'});
+              setSessionChangeSummary(current =>
+                current.message === auditLinesWaitText ? current : {state: 'checking'}
+              );
               // Serializing the whole system can take tens of milliseconds, so it waits for an idle moment.
               if (!(await waitForIdle(controller.signal))) return;
               const {stateHash} = await systemCommitState(systems, users, effectiveSelected);
@@ -2042,7 +2047,8 @@ export default function Home() {
     sessionState,
     accessMode,
     storageHealth,
-    systemCommitState
+    systemCommitState,
+    waitingAuditCheck
   ]);
   useEffect(() => {
     trackerWindow().__activeSystemId = effectiveSelected;
@@ -2340,7 +2346,7 @@ export default function Home() {
         setSystems(saved);
         setUsers(savedUsers);
       },
-      audit: async lines => warnAuditFailure(await appendAudits(lines, systemId)),
+      audit: async (lines, movedAtOnce) => warnAuditFailure(await appendAudits(lines, systemId, movedAtOnce)),
       fullRescan
     });
   async function publishSystemWorkspace(
@@ -2387,6 +2393,7 @@ export default function Home() {
     for (let inFlight; (inFlight = publicationBySystem.current.get(systemId)); await inFlight.promise)
       if (inFlight.stateHash === stateHash) return inFlight.promise;
     const promise = (async (): Promise<PublishResponse> => {
+      await auditLinesSettled(systemId);
       throwIfSyncCancelled(signal);
       updateHealth(systemId, {status: 'saving', message: 'Checking for uncommitted changes in the local copy…'});
       const statusResponse = await portableRequest(h, 'workspace-status', {
@@ -8293,7 +8300,10 @@ export default function Home() {
                 system={system}
                 organizations={orgs}
                 existingUsers={users.filter(item => item.systemId === system.id)}
-                onAdd={u => {
+                onAdd={async u => {
+                  const root = rootFor(u.systemId);
+                  if (!root) throw new Error('The system folder is not mapped.');
+                  await writeSystemManifest(root, u.systemId, systems, [...latestUsers.current, u]);
                   setUsers(x => [...x, u]);
                   setCloseAfterFiling(saarReturn);
                   setModal(saarReturn ? 'saar-requests' : null);

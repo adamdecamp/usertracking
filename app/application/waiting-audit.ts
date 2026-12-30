@@ -16,6 +16,9 @@ export type WaitingAuditWords = {
 
 // The end that the launcher gives a line of the operator's own work. A line about a file move has none.
 const workTime = / \(done \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\)$/;
+// AppendLeftWorkAudit (after a start) and AppendStartedWithWaitingAudit (a restore or reset) write only those lines.
+const ownWorkNote =
+  ' The time after “done” is when the work was done, in UTC. Lines with that time can be written sooner: after the next start with Full Access, when nothing else waits for Commit, or just before a restore or reset replaces uncommitted changes.';
 const receipt = 'The receipt does not cover lines that are waiting for Commit.';
 
 export function waitingAuditWords(
@@ -36,7 +39,7 @@ export function waitingAuditWords(
       count === 1
         ? 'This line is kept protected on this computer and may not be in the audit log yet. The next Commit from this computer writes it there.'
         : 'These lines are kept protected on this computer and may not be in the audit log yet. The next Commit from this computer writes them there.'
-    }${waiting.some(line => workTime.test(line.action)) ? ' The time after “done” is when the work was done, in UTC.' : ''}`,
+    }${waiting.some(line => workTime.test(line.action)) ? ownWorkNote : ''}`,
     receipt,
     ...(count > waiting.length ? {more: `Showing the newest ${waiting.length} of ${number} waiting lines.`} : {})
   };

@@ -68,7 +68,9 @@ test('the words fit one line, several, and more than the launcher sends', () => 
 });
 
 test('the time of the work is explained only when a line has one', () => {
-  const told = / The time after “done” is when the work was done, in UTC\.$/;
+  // AppendLeftWorkAudit after a start, AppendStartedWithWaitingAudit before a restore or reset.
+  const told =
+    / The time after “done” is when the work was done, in UTC\. Lines with that time can be written sooner: after the next start with Full Access, when nothing else waits for Commit, or just before a restore or reset replaces uncommitted changes\.$/;
   assert.match(waitingAuditWords({waitingCount: 2, waiting: [move, work]})?.note ?? '', told);
   assert.doesNotMatch(waitingAuditWords({waitingCount: 1, waiting: [move]})?.note ?? '', /done/);
   // The form the launcher gives it.

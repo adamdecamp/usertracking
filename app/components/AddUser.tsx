@@ -57,7 +57,8 @@ export function AddUser({
   /** The user records already in this system, Active and Disabled. */
   existingUsers?:
     readonly Pick<UserRecord, 'email' | 'last' | 'first' | 'organization' | 'disabled' | 'accountStatus'>[] | undefined;
-  onAdd: (u: UserRecord) => void;
+  /** Saves the new user in the records and closes this window; throws when it could not be saved. */
+  onAdd: (u: UserRecord) => Promise<void>;
   /** A completed SAAR handed over from SAAR Requests > File on User Record / Add User and File SAAR. */ initialSaar?:
     File | undefined;
   onInitialSaarUsed?: (() => void) | undefined;
@@ -352,13 +353,14 @@ export function AddUser({
             }
           ]
         };
+      // The record first: a user that could not be saved leaves no line.
+      await onAdd(record);
       warnAuditFailure(
         await appendAudit(
           `ADD USER${decision.overrideApplied ? ' WITH MISSING EVIDENCE OVERRIDE' : ''}: ${u.last}, ${u.first}; roles ${u.roles.join(', ')}; privileged usernames ${u.privilegedUsernames.join(', ') || 'none'}; Official Email ${emailSource}; stored ${artifacts.length} validated PDF evidence files${overrideDetail}; ${system.name}`,
           system.id
         )
       );
-      onAdd(record);
     } catch (error) {
       if (error instanceof InputError) {
         notify(error.message, 'warning', 'Check the New User');

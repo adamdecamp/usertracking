@@ -111,7 +111,8 @@ export async function drainQueuedEvidenceMoves(input: {
   users: UserRecord[];
   operations: () => PendingEvidenceOperations;
   save: (systems: SystemRecord[], users: UserRecord[]) => Promise<void>;
-  audit: (lines: string[]) => Promise<void>;
+  /** movedAtOnce: a file was moved in the system folder already, so the lines cannot wait for the Commit. */
+  audit: (lines: string[], movedAtOnce: boolean) => Promise<void>;
   fullRescan?: boolean | undefined;
 }): Promise<QueuedMovesResult> {
   const system = input.systems.find(item => item.id === input.systemId);
@@ -119,7 +120,7 @@ export async function drainQueuedEvidenceMoves(input: {
   const result = await runPendingEvidenceMoves(system, input.users, input.operations(), input.fullRescan),
     systems = input.systems.map(item => (item.id === input.systemId ? result.system : item));
   await input.save(systems, result.users);
-  if (result.audit.length) await input.audit(result.audit);
+  if (result.audit.length) await input.audit(result.audit, result.movedAtOnce);
   return {systems, users: result.users, warnings: result.warnings};
 }
 

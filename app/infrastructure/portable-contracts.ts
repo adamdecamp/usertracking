@@ -309,7 +309,7 @@ export type WorkspaceStatusResponse = {
   pendingFileCount?: number | undefined;
   /** The SAAR copies among them. */
   pendingSaarCopyCount?: number | undefined;
-  /** True while audit lines, about file moves or others, wait in the local copy; the next Commit writes them to the audit log. */
+  /** True while audit lines, about edits (audit-timing.ts) or file moves, wait in the local copy; the next Commit writes them to the audit log. */
   moveAuditPending?: boolean | undefined;
   saved: string;
   backup: string;

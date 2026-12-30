@@ -169,9 +169,10 @@ export function SaarRequests({
     };
   }, [system.id, canWrite]);
   const requests = useMemo(() => system.saarRequests ?? [], [system.saarRequests]);
-  // Batches save each row locally and write their audit lines in chunks of ten. The copies of ended requests are
+  // Batches save each row locally. With the launcher each row's audit line is kept there too; in browser mode the lines
+  // are written in chunks of ten. The copies of ended requests are
   // removed by the launcher after a Session Commit publishes the record, never from here.
-  const batchSaves: SaarBatchSaves = {save: onSave, auditBatch: onAuditBatch};
+  const batchSaves: SaarBatchSaves = {save: onSave, auditBatch: onAuditBatch, chunk: send ? 1 : undefined};
   const [received, setReceived] = useState<ReceivedSaar & {filename: string}>(),
     receivedInput = useRef<HTMLInputElement>(null);
   const returnedInput = useRef<HTMLInputElement>(null),

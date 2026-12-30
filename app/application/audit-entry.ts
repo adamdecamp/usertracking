@@ -11,11 +11,13 @@ const shortenedMarker = ' … (entry shortened)';
 /** One audit action as the entries to write: one line each, at most `limit` characters, in order. */
 export function auditEntryParts(action: string, limit = auditEntryLimit): string[] {
   let rest = action.replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').trim();
-  const parts: string[] = [];
+  const parts: string[] = [],
+    // Shorter parts, more of them: the same text fits before an entry is shortened.
+    maxParts = Math.ceil((maxAuditEntryParts * auditEntryLimit) / limit);
   while (rest) {
     const prefix = parts.length ? auditContinuationPrefix : '',
       room = limit - prefix.length;
-    if (parts.length === maxAuditEntryParts - 1 && rest.length > room) {
+    if (parts.length === maxParts - 1 && rest.length > room) {
       parts.push(prefix + rest.slice(0, room - shortenedMarker.length).trimEnd() + shortenedMarker);
       break;
     }

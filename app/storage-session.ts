@@ -24,7 +24,7 @@ import {syncIndexChecksumFilename, syncIndexFilename, throwIfSyncCancelled} from
 import {applicationVersion, complianceRuleSetVersion} from './version';
 import {operatorIdentityLabel} from './operator-identity';
 import type {PortableRoot, StorageRoot} from './tracker-workflow-types';
-import {createKeyedSerialQueue, writeBatchesWithBusyRetry} from './application/keyed-serial-queue';
+import {createKeyedSerialQueue} from './application/keyed-serial-queue';
 import {appendBrowserAudit} from './browser-audit';
 import {browserFileExists} from './browser-rework';
 import {decodeJsonResponse} from './infrastructure/runtime-decoders';
@@ -49,6 +49,7 @@ import {
 import {pendingPublicationRefusal, staleTakeOverNotice} from './application/pending-publication';
 import {notify} from './components/NotificationCenter';
 import {auditEntryParts} from './application/audit-entry';
+import {writeLauncherAudits} from './application/launcher-audit';
 import {leaseRenewedRecently} from './application/lease-renewal';
 import {fullRescanRefusal} from './application/start-checks';
 import {
@@ -437,15 +438,24 @@ export async function afterStartChecks<T>(
   return step();
 }
 export const queueAuditWrite = createKeyedSerialQueue();
-export async function appendAudits(actions: string[], systemId = trackerWindow().__activeSystemId) {
-  return queueAuditWrite(systemId ?? 'unmapped', () => appendAuditsNow(actions, systemId));
+/**
+ * With the launcher, lines about work that is only in the local copy wait there for Commit (audit-timing.ts). atOnce:
+ * none may, because the work is in the system folder already. False when a line could be stored nowhere.
+ */
+export async function appendAudits(actions: string[], systemId = trackerWindow().__activeSystemId, atOnce = false) {
+  // Both as they are when the work was done, not when the lines ahead of these are written.
+  const atUtc = new Date().toISOString(),
+    {__activeSystemId, __trackerAccessMode} = trackerWindow(),
+    mayWait = !atOnce && systemId === __activeSystemId && __trackerAccessMode !== 'read-only';
+  return queueAuditWrite(systemId ?? 'unmapped', () => appendAuditsNow(actions, systemId, mayWait, atUtc));
 }
-export async function appendAuditsNow(actions: string[], systemId = trackerWindow().__activeSystemId) {
+/** Ends once every audit line given before it is written or kept, so a Commit misses none. */
+export const auditLinesSettled = (systemId: string) => queueAuditWrite(systemId, async () => undefined);
+async function appendAuditsNow(actions: string[], systemId: string | undefined, mayWait: boolean, atUtc: string) {
   const h = rootFor(systemId),
     cleanActions = actions.flatMap(action => auditEntryParts(withoutPathLengthFile(action)));
   if (!h || !cleanActions.length) {
     if (!h && systemId && cleanActions.length) {
-      const atUtc = new Date().toISOString();
       pendingAudits.push(...cleanActions.map(action => ({systemId, action, atUtc})));
       if (pendingAudits.length > 500) pendingAudits.splice(0, pendingAudits.length - 500);
     }
@@ -454,18 +464,19 @@ export async function appendAuditsNow(actions: string[], systemId = trackerWindo
   }
   try {
     if (isPortableRoot(h)) {
-      await writeBatchesWithBusyRetry(
-        cleanActions,
-        10000,
-        batch =>
+      await writeLauncherAudits({
+        actions,
+        mayWait,
+        atUtc,
+        post: body =>
           portableRequest(h, 'audit-batch', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(batch)
+            body: JSON.stringify(body)
           }),
-        () => waitForPortableStorageIdle(() => undefined, portableNetworkWriteTimeoutMs),
-        error => error instanceof PortableStorageBusyError
-      );
+        waitForIdle: () => waitForPortableStorageIdle(() => undefined, portableNetworkWriteTimeoutMs),
+        isBusy: error => error instanceof PortableStorageBusyError
+      });
       lastAuditError = '';
       return true;
     }

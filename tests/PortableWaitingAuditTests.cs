@@ -13,6 +13,7 @@ internal static partial class PortableStorageTests
     {
         RunWaitingAuditKept(parent);
         RunWaitingAuditKeptWithoutShare(parent);
+        RunWaitingAuditPlainEdit(parent);
         RunWaitingAuditRequest(parent);
         RunWaitingAuditTimeOfWork(parent);
         RunWaitingAuditClock(parent);
@@ -186,47 +187,10 @@ internal static partial class PortableStorageTests
     private static void RunWaitingAuditKeptWithoutShare(string parent)
     {
         MoveFixture fixture = NewWaitingFixture(parent, "wait-no-share");
-        string away = fixture.Shared + "-away";
-        var held = (System.Collections.IDictionary)
-            typeof(PortableStorage)
-                .GetField(
-                    "heldLeases",
-                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance
-                )
-                .GetValue(fixture.Storage);
-        // The open lease file would keep the folder from being renamed.
-        foreach (object lease in held.Values)
-            ((FileStream)lease.GetType().GetField("Stream").GetValue(lease)).Dispose();
-        Directory.Move(fixture.Shared, away);
-        var thrown = new List<string>();
-        int thread = System.Threading.Thread.CurrentThread.ManagedThreadId;
-        EventHandler<System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs> watch = (sender, caught) =>
-        {
-            if (System.Threading.Thread.CurrentThread.ManagedThreadId == thread)
-                thrown.Add(caught.Exception.Message);
-        };
-        bool made;
-        try
-        {
-            AppDomain.CurrentDomain.FirstChanceException += watch;
-            try
-            {
-                Keep(fixture, "EDIT SYSTEM: without the share");
-            }
-            finally
-            {
-                AppDomain.CurrentDomain.FirstChanceException -= watch;
-            }
-            made = Directory.Exists(fixture.Shared);
-        }
-        finally
-        {
-            if (!Directory.Exists(fixture.Shared))
-                Directory.Move(away, fixture.Shared);
-        }
+        AssertWithoutShare(fixture, "Keeping a line", () => Keep(fixture, "EDIT SYSTEM: without the share"));
         Assert(
-            !made && thrown.Count == 0 && WaitingFileText(fixture).Contains("EDIT SYSTEM: without the share"),
-            "A line is kept without the share: " + made + " " + String.Join("; ", thrown)
+            WaitingFileText(fixture).Contains("EDIT SYSTEM: without the share"),
+            "A line is kept without the share."
         );
         fixture.Storage.Dispose();
     }
