@@ -40,6 +40,7 @@ import {
   decodeLeaseRenewResponse,
   decodePendingPublicationStatus,
   type FullAccessWatch,
+  type StartChecks,
   type LauncherControlResponse,
   type LeaseAcquireResponse
 } from './infrastructure/portable-contracts';
@@ -110,6 +111,11 @@ const leaseConfirmedAt = new Map<string, number>();
 const fullAccessWatches = new Map<string, FullAccessWatch | undefined>();
 export function lastFullAccessWatch(root: StorageRoot, sessionId: string) {
   return isPortableRoot(root) ? fullAccessWatches.get(`${root.systemId}\u0000${sessionId}`) : undefined;
+}
+/** The launcher's start-up checks, from the last lease renewal it answered; undefined when that named none. */
+const startChecksReports = new Map<string, StartChecks | undefined>();
+export function lastStartChecks(root: StorageRoot, sessionId: string) {
+  return isPortableRoot(root) ? startChecksReports.get(`${root.systemId}\u0000${sessionId}`) : undefined;
 }
 export function leaseConfirmedAtMs(root: StorageRoot, sessionId: string) {
   return isPortableRoot(root) ? leaseConfirmedAt.get(`${root.systemId}\u0000${sessionId}`) : undefined;
@@ -346,6 +352,7 @@ export async function renewLease(root: StorageRoot, sessionId: string) {
       }),
       result = await decodeJsonResponse(response, 'Lease renewal', decodeLeaseRenewResponse);
     if (result.renewed) leaseConfirmedAt.set(`${root.systemId}\u0000${sessionId}`, started);
+    startChecksReports.set(`${root.systemId}\u0000${sessionId}`, result.startChecks);
     fullAccessWatches.set(`${root.systemId}\u0000${sessionId}`, result.fullAccess);
     return result.renewed;
   }

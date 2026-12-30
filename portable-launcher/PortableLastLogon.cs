@@ -117,6 +117,7 @@ internal sealed partial class PortableStorage
         // while the computer sleeps, so a longer stage is answered as one day and a healthy check is never refused.
         internal const long StageLimitMilliseconds = 24L * 60 * 60 * 1000;
 
+        internal readonly long StartedTick = System.Diagnostics.Stopwatch.GetTimestamp();
         private readonly System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
         internal readonly Dictionary<string, object> Stages = new Dictionary<string, object>();
 

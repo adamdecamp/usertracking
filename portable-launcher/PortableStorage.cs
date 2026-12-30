@@ -231,6 +231,10 @@ internal sealed partial class PortableStorage : IDisposable
         public int Files;
         public int LegacyFiles;
         public string HeadHash = AuditGenesisHash;
+
+        // Set by ContinueAuditChain: the hash of the entry whose number the caller put in MarkedEntry.
+        public long MarkedEntry;
+        public string MarkedHash;
         public string FirstTimestamp;
         public string LastTimestamp;
         public DateTimeOffset? LastInstant;
@@ -2799,6 +2803,10 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
+    // Used by the complete check and the start-up checks (StartCheckBackupOf).
+    private const string BackupRebuiltSentence =
+        "The backup set contained no usable snapshot. A new checked backup was made from the checked records after the audit log passed its check.";
+
     public string VerifyLatest(string systemId, string logicalSystemId, bool startup = false)
     {
         ValidateSystemId(logicalSystemId);
@@ -2866,7 +2874,8 @@ internal sealed partial class PortableStorage : IDisposable
             checksumInitialized = true;
         }
         clock.End("backup");
-        MarkStartChecksPassed(systemId, manifestSha256, audit);
+        StartCheckBackupResult backup = StartCheckBackupOf(latest, envelope, rejectedBackups.Count, backupRebuilt);
+        MarkStartChecksPassed(systemId, manifestSha256, audit, backup, clock.StartedTick);
         // Reuse this fully verified database in the browser instead of forcing a second
         // catalog-and-shard read across a slow SMB/VPN connection. Full Access also uses
         // a checksum-protected local working database so routine edits do not touch SMB.
@@ -2929,15 +2938,6 @@ internal sealed partial class PortableStorage : IDisposable
         }
         QuarantineMismatchedSaarCopies(systemId, workspaceRoot, manifestDatabase);
         clock.End("localCopy");
-        string recoveryWarning =
-            rejectedBackups.Count == 0 && !backupRebuilt
-                ? ""
-                : (
-                    backupRebuilt
-                        ? "The backup set contained no usable snapshot. A new checked backup was made from the checked records after the audit log passed its check."
-                        : rejectedBackups.Count.ToString(CultureInfo.InvariantCulture)
-                            + " newer or invalid backup snapshot(s) were skipped; the newest valid verified backup was used."
-                );
         return json.Serialize(
             new Dictionary<string, object>
             {
@@ -2958,7 +2958,7 @@ internal sealed partial class PortableStorage : IDisposable
                 { "workspacePath", workspaceRoot },
                 { "workspaceResumed", workspaceResumed },
                 { "workspaceRebased", workspaceRebased },
-                { "backupRecoveryWarning", recoveryWarning },
+                { "backupRecoveryWarning", backup.Warning },
                 { "skippedBackupCount", rejectedBackups.Count },
                 { "backupRebuilt", backupRebuilt },
             }
@@ -7982,20 +7982,8 @@ internal sealed partial class PortableStorage : IDisposable
         {
             try
             {
-                Dictionary<string, object> verified = VerifySnapshot(candidate),
-                    database = ObjectDictionary(verified["database"]);
-                object[] systems = ObjectArray(database["systems"]);
-                if (
-                    systems.Length != 1
-                    || !String.Equals(
-                        Convert.ToString(ObjectDictionary(systems[0])["id"]),
-                        logicalSystemId,
-                        StringComparison.Ordinal
-                    )
-                )
-                    throw new InvalidDataException("The backup belongs to a different information system.");
+                envelope = VerifySystemSnapshot(candidate, logicalSystemId);
                 path = candidate;
-                envelope = verified;
                 return true;
             }
             catch (Exception ex)
@@ -10060,7 +10048,8 @@ internal sealed partial class PortableStorage : IDisposable
                     "A storage transaction journal is unreadable: "
                         + Path.GetFileName(path)
                         + ". "
-                        + CleanLine(error.Message, 200)
+                        + CleanLine(error.Message, 200),
+                    error
                 );
             }
             if (Convert.ToInt32(item["version"], CultureInfo.InvariantCulture) != StorageTransactionVersion)
@@ -12214,7 +12203,7 @@ internal sealed partial class PortableStorage : IDisposable
                     throw new FileNotFoundException("The requested file is missing.");
                 if (info.Length > limit)
                     throw new InvalidDataException("The requested file exceeds its size limit.");
-                return File.ReadAllText(path, Encoding.UTF8);
+                return ReadFileText(path);
             }
             catch (IOException)
             {
@@ -12350,7 +12339,7 @@ internal sealed partial class PortableStorage : IDisposable
                     throw new FileNotFoundException("The requested file is missing.", path);
                 if (info.Length > limit)
                     throw new InvalidDataException("The requested file exceeds its size limit.");
-                return File.ReadAllBytes(path);
+                return ReadFileBytes(path);
             }
             catch (IOException)
             {

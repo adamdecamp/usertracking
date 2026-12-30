@@ -8814,6 +8814,7 @@ internal static partial class PortableStorageTests
         RunAuditTailRead(Path.GetDirectoryName(root));
         RunCommitRecordsGate(Path.GetDirectoryName(root));
         RunStartChecks(Path.GetDirectoryName(root));
+        RunStartChecksBackground(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
         RunNewSaarsFolder(Path.GetDirectoryName(root));
         RunNewSaarRoutes(Path.GetDirectoryName(root));

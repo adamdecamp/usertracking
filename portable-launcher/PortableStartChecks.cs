@@ -28,7 +28,8 @@ using System.Text;
 // The record (Start Checks/start-checks.bin, protected for this Windows user) holds a failure a stage ran into, so
 // that it is still known after R.A.P.T.O.R. is closed, and a count of starts whose checks did not finish. No file
 // means nothing is remembered. A file that cannot be decoded is deleted. A remembered failure is removed only by a
-// complete check that passes. Nothing in this version adds to the count; a complete check that passes sets it to 0.
+// complete check that passes. Each background run that is started (ScheduleStartChecks in PortableStartChecksRun.cs)
+// adds 1 to the count; it is 0 again once every stage has passed.
 internal sealed partial class PortableStorage
 {
     private const int StartChecksRecordVersion = 1;
@@ -42,6 +43,9 @@ internal sealed partial class PortableStorage
         Pending,
         Passed,
         Failed,
+
+        // The background run could not read the system folder. Commit runs the stage, as it does a pending one.
+        Unread,
     }
 
     private sealed class StartCheckFailure
@@ -51,6 +55,9 @@ internal sealed partial class PortableStorage
         public string AtUtc;
         public string CatalogSha256;
         public bool Shown;
+
+        // When this launcher run found it (a Stopwatch tick); 0 for one read from the record. Not saved.
+        public long FoundTick;
     }
 
     private sealed class StartChecksRecord
@@ -70,6 +77,10 @@ internal sealed partial class PortableStorage
         public string RecordsCatalogSha256;
         public long AuditEntries;
         public string AuditHeadHash;
+        public StartCheckBackupResult Backup;
+
+        // The run in progress, or null (PortableStartChecksRun.cs).
+        public ActiveStartChecks Active;
         public bool RecordRead;
         public StartChecksRecord Record;
 
@@ -280,6 +291,8 @@ internal sealed partial class PortableStorage
                     + " This change to the system folder was not made. Select Verify to run the complete check again.";
             if (run.Passed)
                 return null;
+            if (run.Active != null)
+                return "The start-up checks are still running. Try again when the health line shows they are finished.";
         }
         return FileIsAbsent(SystemFilePath(Root(systemId), ManifestFilename))
             ? null
@@ -302,27 +315,35 @@ internal sealed partial class PortableStorage
     }
 
     // The complete check passed (VerifyLatest): every stage has passed for this launcher run, and the saved record,
-    // with any failure it holds, is removed. When the file cannot be deleted the next launcher run still finds it.
-    private void MarkStartChecksPassed(string systemId, string catalogSha256, AuditState audit)
+    // with any failure it holds, is removed. When the file cannot be deleted the next launcher run still finds it. A
+    // failure the background run found after the check began (startedTick) stays: the check may have read that part
+    // before it was damaged.
+    private void MarkStartChecksPassed(
+        string systemId,
+        string catalogSha256,
+        AuditState audit,
+        StartCheckBackupResult backup,
+        long startedTick
+    )
     {
         string root = LocalWorkspaceKeyRoot(systemId),
             key = StartChecksKey(root);
+        StartChecksRun run;
         lock (startChecksGate)
         {
-            StartChecksRun run = StartChecksRunInMemory(key);
+            run = StartChecksRunInMemory(key);
+            StartCheckFailure later = run.Failure != null && run.Failure.FoundTick >= startedTick ? run.Failure : null;
             for (int stage = 0; stage < run.Stages.Length; stage++)
-                run.Stages[stage] = StartCheckState.Passed;
+                if (later == null || later.Stage != StartCheckStageNames[stage])
+                    run.Stages[stage] = StartCheckState.Passed;
             run.RecordsCatalogSha256 = catalogSha256;
             run.AuditEntries = audit.Entries;
             run.AuditHeadHash = audit.HeadHash;
-            run.Record = null;
+            run.Backup = backup;
+            run.Record = later == null ? null : new StartChecksRecord { Failure = later };
             run.RecordRead = true;
         }
-        try
-        {
-            SaveStartChecksRecord(root, null);
-        }
-        catch { }
+        SaveRememberedStartChecks(root, run);
     }
 
     // SaveManifest is about to write the first records of a system folder that lists no records file. Such a folder
@@ -340,7 +361,7 @@ internal sealed partial class PortableStorage
         {
             StartChecksRun run = StartChecksRunInMemory(key);
             for (int stage = 0; stage < run.Stages.Length; stage++)
-                if (run.Stages[stage] == StartCheckState.Pending)
+                if (run.Stages[stage] == StartCheckState.Pending || run.Stages[stage] == StartCheckState.Unread)
                     run.Stages[stage] = StartCheckState.Passed;
         }
     }
@@ -350,11 +371,10 @@ internal sealed partial class PortableStorage
     private void RecordStartCheckFailure(string root, int stage, string message, string catalogSha256)
     {
         StartChecksRun run = StartChecksRunFor(root);
-        StartChecksRecord record;
         lock (startChecksGate)
         {
             run.Stages[stage] = StartCheckState.Failed;
-            record = run.Record ?? new StartChecksRecord();
+            StartChecksRecord record = run.Record ?? new StartChecksRecord();
             record.Unreadable = false;
             record.Failure = new StartCheckFailure
             {
@@ -362,14 +382,11 @@ internal sealed partial class PortableStorage
                 Message = CleanLine(message, 600),
                 AtUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
                 CatalogSha256 = catalogSha256 ?? "",
+                FoundTick = System.Diagnostics.Stopwatch.GetTimestamp(),
             };
             run.Record = record;
         }
-        try
-        {
-            SaveStartChecksRecord(root, record);
-        }
-        catch { }
+        SaveRememberedStartChecks(root, run);
     }
 
     // Whether SettleCommittedMoves (PortableShareMovesSettle.cs) has anything to do and may do it. Settling can retire
@@ -382,7 +399,7 @@ internal sealed partial class PortableStorage
             && StartChecksAllowWrites(systemId);
     }
 
-    // For tests and for the answer a later version gives the page: each stage's state, the remembered failure's
+    // For tests: each stage's state, the remembered failure's
     // stage, the count of unfinished starts and whether the saved record had to be deleted as unreadable.
     internal string StartChecksSummary(string systemId)
     {
