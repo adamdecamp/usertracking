@@ -12,10 +12,23 @@ using System.Threading;
 //
 // Every append goes to the newest day's file, and older days' files never change once their day has passed. So an
 // append lists the audit folder once and reads the length and modification time of the newest file only; older files'
-// values are remembered in the checkpoint. A file added or removed, or a newest file that changed, means the whole
-// chain is verified again. A change to an older file is caught by complete verification, which runs on Verify, in the
-// Audit Log viewer and Operators list, at startup when a file differs, and before any append or last-logon read once
-// the last complete verification is 7 days old.
+// values are remembered in the checkpoint.
+//
+// When another computer has added entries since the checkpoint was saved (the newest file is longer, or newer days'
+// files follow it), an append checks the added entries only, as the continuation of the chain the checkpoint holds
+// (TailAuditCheckpoint). That does not read the earlier part of the newest file again, so the checkpoint is then
+// marked "history due". The mark is removed only by a complete verification. While it is set, a Full Access start
+// and a last-logon read make the complete verification first, exactly as they did before the mark existed.
+//
+// A newest file with the same length and only a new modification time is accepted the same way: nothing was added, so
+// it is not opened, its new time is remembered and the checkpoint is marked "history due". A change inside it that
+// kept its length is therefore found by the next complete verification, not by that append.
+//
+// Any other difference (a file removed, renamed or inserted, a newest file that became shorter, added entries that do
+// not continue the chain) means the whole chain is verified again at once. A change to an older file is caught by
+// complete verification, which runs on Verify, in the Audit Log viewer and Operators list, at startup when a file
+// differs or history is due, before a start-up or last-logon read once the last complete verification is 7 days old,
+// and before an append once it is 30 days old.
 internal sealed partial class PortableStorage
 {
     // Called with "list:<folder>" for each listing of the daily audit files and "stat:<filename>" for each daily file
@@ -90,7 +103,8 @@ internal sealed partial class PortableStorage
             return;
         // The entries are already written, so a failed read of the new length and time must not fail the action; a
         // retry would write them twice. Forgetting the stamps skips saving the checkpoint, and the saved one no longer
-        // matches the newest file, so the next action verifies the whole chain.
+        // matches the newest file, so the next action reads the part added since it (and marks the history as due) or,
+        // when that part is refused, verifies the whole chain.
         AuditFileStamp after;
         try
         {
@@ -111,14 +125,27 @@ internal sealed partial class PortableStorage
         state.FileStamps.Sort((left, right) => String.CompareOrdinal(left.Name, right.Name));
     }
 
-    private AuditState VerifyAuditChainIncrementalWithRetry(string directory)
+    // tail is true for an append, which holds audit-chain.lock: entries another computer added are then checked as a
+    // continuation of the checkpoint, and the complete verification waits up to 30 days. A last-logon read passes
+    // false: it uses the checkpoint only when it matches the share exactly, no history is due and the last complete
+    // verification is under 7 days old. A share error while the checkpoint is compared is retried here and leaves
+    // the checkpoint in place.
+    private AuditState VerifyAuditChainIncrementalWithRetry(string directory, bool tail)
     {
         for (int attempt = 0; ; attempt++)
         {
             try
             {
-                AuditState cached = ReadAuditCheckpoint(directory, false);
-                if (cached != null && AuditFullVerificationRecent(cached, DateTimeOffset.UtcNow))
+                AuditState cached = ReadAuditCheckpoint(directory, false, tail);
+                if (
+                    cached != null
+                    && (tail || cached.HistoryDueSinceUtc == null)
+                    && AuditFullVerificationRecent(
+                        cached,
+                        DateTimeOffset.UtcNow,
+                        tail ? AppendAuditFullVerificationDays : StartupAuditFullVerificationDays
+                    )
+                )
                 {
                     cached.Incremental = true;
                     return cached;
@@ -140,7 +167,7 @@ internal sealed partial class PortableStorage
         {
             string root = Path.GetDirectoryName(Path.GetDirectoryName(directory));
             // Without the files the state was verified against there is nothing safe to remember; the next action then
-            // verifies the whole chain.
+            // works from the checkpoint saved before: it reads the part added since, or verifies the whole chain.
             if (String.IsNullOrWhiteSpace(root) || state.FileStamps == null)
                 return;
             var files = new List<object>();
@@ -163,6 +190,9 @@ internal sealed partial class PortableStorage
                         ? state.FullVerifiedAtUtc ?? ""
                         : DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture)
                 },
+                // Kept by a save that follows a tail read or a checkpoint; a complete verification removes it. A
+                // launcher older than this field does not read it and leaves it out when it saves.
+                { "historyDueSinceUtc", state.Incremental ? state.HistoryDueSinceUtc ?? "" : "" },
                 { "entries", state.Entries },
                 { "filesCount", state.Files },
                 { "legacyFiles", state.LegacyFiles },
@@ -193,12 +223,13 @@ internal sealed partial class PortableStorage
     }
 
     /// <summary>
-    /// Returns the checkpoint when it still matches the share, or null. statAll reads every daily file's length and
-    /// modification time (startup); otherwise only the newest file is read and older files' remembered values are kept.
+    /// This Windows user's saved checkpoint as it was saved, or null when there is none to use. Nothing on the share
+    /// is read. A file that cannot be decrypted or decoded is deleted; one that cannot be read just now is left.
     /// </summary>
-    private AuditState ReadAuditCheckpoint(string directory, bool statAll)
+    private AuditState LoadAuditCheckpoint(string directory)
     {
-        string path = null;
+        string path;
+        byte[] saved;
         try
         {
             string root = Path.GetDirectoryName(Path.GetDirectoryName(directory));
@@ -207,35 +238,32 @@ internal sealed partial class PortableStorage
             path = Path.Combine(LocalPerformanceCacheDirectory(root, "Audit"), LocalAuditCheckpointFilename);
             if (!File.Exists(path) || new FileInfo(path).Length <= 0 || new FileInfo(path).Length > 10L * 1024 * 1024)
                 return null;
-            byte[] clear = UnprotectAuditCheckpoint(path, File.ReadAllBytes(path));
+            saved = File.ReadAllBytes(path);
+        }
+        catch
+        {
+            return null;
+        }
+        try
+        {
+            byte[] clear = UnprotectAuditCheckpoint(path, saved);
             Dictionary<string, object> envelope = ObjectDictionary(
                 json.DeserializeObject(new UTF8Encoding(false, true).GetString(clear))
             );
             if (Convert.ToInt32(envelope["version"], CultureInfo.InvariantCulture) != AuditCheckpointVersion)
                 return null;
-            object[] cachedFiles = ObjectArray(envelope["files"]);
-            string[] current = ListAuditFiles(directory);
-            if (cachedFiles.Length != current.Length)
-                return null;
-            var stamps = new List<AuditFileStamp>(current.Length);
-            for (int index = 0; index < current.Length; index++)
+            var stamps = new List<AuditFileStamp>();
+            foreach (object file in ObjectArray(envelope["files"]))
             {
-                Dictionary<string, object> cached = ObjectDictionary(cachedFiles[index]);
-                var remembered = new AuditFileStamp
-                {
-                    Name = Convert.ToString(cached["name"], CultureInfo.InvariantCulture),
-                    Length = Convert.ToInt64(cached["length"], CultureInfo.InvariantCulture),
-                    ModifiedUnixMs = Convert.ToInt64(cached["modifiedUnixMs"], CultureInfo.InvariantCulture),
-                };
-                if (!String.Equals(remembered.Name, Path.GetFileName(current[index]), StringComparison.Ordinal))
-                    return null;
-                if (statAll || index == current.Length - 1)
-                {
-                    AuditFileStamp found = StampAuditFile(current[index]);
-                    if (found.Length != remembered.Length || found.ModifiedUnixMs != remembered.ModifiedUnixMs)
-                        return null;
-                }
-                stamps.Add(remembered);
+                Dictionary<string, object> cached = ObjectDictionary(file);
+                stamps.Add(
+                    new AuditFileStamp
+                    {
+                        Name = Convert.ToString(cached["name"], CultureInfo.InvariantCulture),
+                        Length = Convert.ToInt64(cached["length"], CultureInfo.InvariantCulture),
+                        ModifiedUnixMs = Convert.ToInt64(cached["modifiedUnixMs"], CultureInfo.InvariantCulture),
+                    }
+                );
             }
             string headHash = Convert.ToString(envelope["headHash"], CultureInfo.InvariantCulture),
                 firstTimestamp = Convert.ToString(envelope["firstTimestamp"], CultureInfo.InvariantCulture),
@@ -274,6 +302,10 @@ internal sealed partial class PortableStorage
                 FullVerifiedAtUtc = envelope.ContainsKey("fullVerifiedAtUtc")
                     ? EmptyToNull(Convert.ToString(envelope["fullVerifiedAtUtc"], CultureInfo.InvariantCulture))
                     : null,
+                // A checkpoint saved before this value existed has none: no history is due.
+                HistoryDueSinceUtc = envelope.ContainsKey("historyDueSinceUtc")
+                    ? EmptyToNull(Convert.ToString(envelope["historyDueSinceUtc"], CultureInfo.InvariantCulture))
+                    : null,
                 LastLogonActor = EmptyToNull(
                     Convert.ToString(envelope["lastLogonActor"], CultureInfo.InvariantCulture)
                 ),
@@ -302,9 +334,79 @@ internal sealed partial class PortableStorage
         }
         catch
         {
-            if (!String.IsNullOrWhiteSpace(path))
-                TryDelete(path);
+            TryDelete(path);
             return null;
         }
+    }
+
+    /// <summary>
+    /// Returns the checkpoint when it still describes the share, or null, which means "verify the whole chain".
+    /// statAll reads every remembered daily file's length and modification time (startup); otherwise only the newest
+    /// remembered file's are read and older files' remembered values are kept. With tail, entries added since the
+    /// checkpoint was saved are checked as its continuation and the result is marked "history due"; without it, any
+    /// difference gives null. A share error is thrown to the caller, and the saved checkpoint stays as it is.
+    /// </summary>
+    private AuditState ReadAuditCheckpoint(string directory, bool statAll, bool tail)
+    {
+        AuditState state = LoadAuditCheckpoint(directory);
+        if (state == null)
+            return null;
+        List<AuditFileStamp> known = state.FileStamps;
+        string[] current = ListAuditFiles(directory);
+        // A file added before or between the remembered ones, removed or renamed moves a name out of its place.
+        if (current.Length < known.Count || (current.Length > known.Count && (!tail || known.Count == 0)))
+            return null;
+        for (int index = 0; index < known.Count; index++)
+            if (!String.Equals(known[index].Name, Path.GetFileName(current[index]), StringComparison.Ordinal))
+                return null;
+        AuditFileStamp changed = null;
+        for (int index = statAll ? 0 : Math.Max(0, known.Count - 1); index < known.Count; index++)
+        {
+            AuditFileStamp found = StampAuditFile(current[index]);
+            if (found.Length == known[index].Length && found.ModifiedUnixMs == known[index].ModifiedUnixMs)
+                continue;
+            // Only the newest remembered file may have grown or been written again, and only a tail read goes on.
+            if (!tail || index != known.Count - 1 || found.Length < known[index].Length)
+                return null;
+            changed = found;
+        }
+        return changed == null && current.Length == known.Count ? state : TailAuditCheckpoint(state, current, changed);
+    }
+
+    // The share holds every file the checkpoint remembers, and more: the newest remembered file is longer or has a new
+    // time (changed is its length and time now), or newer days' files follow it. Only what was added is read and
+    // checked: the rest of the newest remembered file, then each newer file whole. The files before the newest
+    // remembered one are not opened and their lengths and times are not read. Null when what was added does not
+    // continue the remembered chain; the caller then verifies the whole chain, as it did before for any difference.
+    private AuditState TailAuditCheckpoint(AuditState state, string[] current, AuditFileStamp changed)
+    {
+        int newest = state.FileStamps.Count - 1;
+        long covered = state.FileStamps[newest].Length;
+        if (covered <= 0)
+            return null;
+        try
+        {
+            if (changed != null && changed.Length > covered)
+                ContinueAuditChain(state, current, newest, covered, current.Length, -1, changed);
+            else
+            {
+                // Nothing was added to the newest remembered file, so it is not opened; its new time is taken over.
+                if (changed != null)
+                    state.FileStamps[newest] = changed;
+                ContinueAuditChain(state, current, newest + 1, 0, current.Length, -1, null);
+            }
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+        catch (DecoderFallbackException)
+        {
+            return null;
+        }
+        // The earlier part of the newest remembered file was not read again, so a complete verification is owed.
+        state.HistoryDueSinceUtc =
+            state.HistoryDueSinceUtc ?? DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        return state;
     }
 }

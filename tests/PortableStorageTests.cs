@@ -4915,8 +4915,9 @@ internal static partial class PortableStorageTests
     }
 
     // An append lists the audit folder once and reads only the newest daily file; older days' files are remembered in
-    // the local checkpoint. A change to an older file is still caught by complete verification (Verify, the viewer, and
-    // automatically once the last complete check is 7 days old). Reads never write the shared anchor log.
+    // the local checkpoint. A change to an older file is still caught by complete verification (Verify, the viewer, a
+    // start or last-logon read once the last complete check is 7 days old, and an append once it is 30 days old; the
+    // limits themselves are tested in PortableAuditTailTests.cs). Reads never write the shared anchor log.
     private static void RunAuditNewestFileCheckpoint(string parent)
     {
         string folder = Path.Combine(parent, "audit-newest-file"),
@@ -5063,7 +5064,7 @@ internal static partial class PortableStorageTests
                 Assert(refused, "A complete verification (" + check + ") must refuse a changed older audit file.");
             }
 
-            // Positive control for the 7-day gate: while the last complete verification is recent, an append with the
+            // Positive control for the 30-day gate: while the last complete verification is recent, an append with the
             // tampered older file in place still reuses the checkpoint and reads only today's file.
             probes.Clear();
             PortableStorage.AuditShareProbeForTests = delegate(string probe)
@@ -5088,11 +5089,11 @@ internal static partial class PortableStorageTests
                 probes.Count(probe => probe.StartsWith("list:", StringComparison.Ordinal)) == 1
                     && recentStats.Length == 1
                     && recentStats[0] == todayName,
-                "Within 7 days of a complete verification an append reuses the checkpoint. Share reads: "
+                "Soon after a complete verification an append reuses the checkpoint. Share reads: "
                     + String.Join(", ", probes.ToArray())
             );
 
-            // Once the last complete verification is 7 days old, the next append verifies the whole chain first.
+            // Once the last complete verification is 30 days old, the next append verifies the whole chain first.
             string checkpointPath = Directory
                 .EnumerateFiles(Path.GetDirectoryName(cache), "verified-audit-head.cache", SearchOption.AllDirectories)
                 .Single();
@@ -5111,7 +5112,7 @@ internal static partial class PortableStorageTests
                             )
                         )
                     );
-            envelope["fullVerifiedAtUtc"] = DateTime.UtcNow.AddDays(-8).ToString("o", CultureInfo.InvariantCulture);
+            envelope["fullVerifiedAtUtc"] = DateTime.UtcNow.AddDays(-31).ToString("o", CultureInfo.InvariantCulture);
             File.WriteAllBytes(
                 checkpointPath,
                 ProtectedData.Protect(
@@ -5131,7 +5132,7 @@ internal static partial class PortableStorageTests
             }
             Assert(
                 weeklyRefused,
-                "When the last complete verification is 7 days old, an append verifies the whole chain and refuses a changed older file."
+                "When the last complete verification is 30 days old, an append verifies the whole chain and refuses a changed older file."
             );
             File.WriteAllBytes(olderFile, intactOlder);
             File.SetLastWriteTimeUtc(olderFile, olderTime);
@@ -8808,6 +8809,7 @@ internal static partial class PortableStorageTests
         RunAuditNewestFileCheckpoint(Path.GetDirectoryName(root));
         RunStartupAuditCheckpoint(Path.GetDirectoryName(root));
         RunAuditChainContinue(Path.GetDirectoryName(root));
+        RunAuditTailRead(Path.GetDirectoryName(root));
         RunCommitRecordsGate(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
         RunNewSaarsFolder(Path.GetDirectoryName(root));

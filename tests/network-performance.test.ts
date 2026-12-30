@@ -249,13 +249,38 @@ test('queued backups (legacy routes, a Commit backup that failed) are coalesced 
 test('audit appends reuse a protected verified checkpoint while explicit verification stays full-chain', () => {
   const checkpoint = readSource(new URL('../portable-launcher/PortableAuditCheckpoint.cs', import.meta.url), 'utf8');
   assert.match(storage, /LocalAuditCheckpointFilename = "verified-audit-head\.cache"/);
-  assert.match(storage, /AppendAuditBatch[\s\S]*?VerifyAuditChainIncrementalWithRetry/);
+  assert.match(storage, /AppendAuditBatch[\s\S]*?VerifyAuditChainIncrementalWithRetry\(directory, true\)/);
   assert.match(checkpoint, /ProtectedData\.Protect\(clear, AuditCheckpointEntropy\(\)/);
   assert.match(storage, /public string VerifyAuditLogs[\s\S]*?VerifyAuditChainWithRetry/);
   assert.match(
     checkpoint,
-    /ReadAuditCheckpoint\(directory, false\);\s*if \(cached != null && AuditFullVerificationRecent\(cached, DateTimeOffset\.UtcNow\)\)/,
-    'an append reuses the checkpoint only while the last complete verification is under 7 days old'
+    /ReadAuditCheckpoint\(directory, false, tail\);\s*if \(cached != null && \(tail \|\| cached\.HistoryDueSinceUtc == null\) && AuditFullVerificationRecent\(cached, DateTimeOffset\.UtcNow, tail \? AppendAuditFullVerificationDays : StartupAuditFullVerificationDays\)\)/,
+    'an append (tail) reuses the checkpoint only while the last complete verification is under 30 days old; a last-logon read only under 7 days old and with no history due'
+  );
+  // Only an append reads on from entries another computer added; a last-logon read does not.
+  const lastLogon = readSource(new URL('../portable-launcher/PortableLastLogon.cs', import.meta.url), 'utf8');
+  assert.equal((storage + checkpoint + lastLogon).match(/VerifyAuditChainIncrementalWithRetry\([^)]*\)/g)?.length, 3);
+  assert.match(
+    lastLogon,
+    /public string ReadLastLogon[\s\S]*?VerifyAuditChainIncrementalWithRetry\(directory, false\)/
+  );
+  assert.match(lastLogon, /AppendAuditFullVerificationDays = 30/);
+  // A tail read marks the checkpoint, the mark is saved, and saving a complete verification removes it.
+  assert.match(
+    checkpoint,
+    /state\.HistoryDueSinceUtc = state\.HistoryDueSinceUtc \?\? DateTime\.UtcNow\.ToString\("o", CultureInfo\.InvariantCulture\);\s*return state;/
+  );
+  assert.match(
+    checkpoint,
+    /"historyDueSinceUtc", state\.Incremental \? state\.HistoryDueSinceUtc \?\? "" : ""/,
+    'only a complete chain verification removes the history-due mark'
+  );
+  assert.equal(
+    (storage + checkpoint + lastLogon).match(
+      /HistoryDueSinceUtc = (?!null;|state\.HistoryDueSinceUtc \?\?|envelope\.)/g
+    ),
+    null,
+    'nothing but a tail read sets the history-due mark'
   );
 });
 
@@ -269,7 +294,12 @@ test('startup reuses a recently fully verified audit checkpoint; explicit checks
     'only a complete chain verification refreshes the full-verification time'
   );
   assert.match(lastLogon, /StartupAuditFullVerificationDays = 7/);
-  assert.match(lastLogon, /now - fullyVerified < TimeSpan\.FromDays\(StartupAuditFullVerificationDays\)/);
+  assert.match(lastLogon, /now - fullyVerified < TimeSpan\.FromDays\(days\)/);
+  assert.match(
+    lastLogon,
+    /cached = ReadAuditCheckpoint\(directory, true, false\);[\s\S]*?if \(cached != null && cached\.HistoryDueSinceUtc == null && AuditFullVerificationRecent\(cached, now, StartupAuditFullVerificationDays\)\)/,
+    'startup reads every file length and time, never reads on from added entries, and uses the checkpoint only with no history due and a complete verification under 7 days old'
+  );
   assert.match(
     launcher,
     /VerifyLatest\(systemId, QueryValue\(target, "logical"\), String\.Equals\(QueryValue\(target, "audit"\), "startup", StringComparison\.Ordinal\)\)/

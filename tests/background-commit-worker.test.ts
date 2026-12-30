@@ -212,7 +212,7 @@ test('BG-4: the job writes its COMMIT line once, inside the audit locks, from th
   );
   assert.match(
     storage,
-    /lock \(RootLock\(systemId\)\) \{[^]*?AcquireAuditFileLock\(directory\)[^]*?VerifyAuditChainIncrementalWithRetry\(directory\);\s*EnsureAuditAnchor\(directory, state, true\);\s*if \(present != null && present\(directory\)\) return false;/
+    /lock \(RootLock\(systemId\)\) \{[^]*?AcquireAuditFileLock\(directory\)[^]*?VerifyAuditChainIncrementalWithRetry\(directory, true\);\s*EnsureAuditAnchor\(directory, state, true\);\s*if \(present != null && present\(directory\)\) return false;/
   );
   assert.match(
     storage,

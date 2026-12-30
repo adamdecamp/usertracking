@@ -7,8 +7,12 @@ internal sealed partial class PortableStorage
 {
     private const int StartupAuditFullVerificationDays = 7;
 
-    /// <summary>True when the checkpoint's last complete chain verification ran less than 7 days ago.</summary>
-    private static bool AuditFullVerificationRecent(AuditState cached, DateTimeOffset now)
+    // An append may go on from the checkpoint for longer, because every Full Access start and last-logon read in
+    // between still makes the complete verification after 7 days or when history is due.
+    private const int AppendAuditFullVerificationDays = 30;
+
+    /// <summary>True when the checkpoint's last complete chain verification ran less than the given days ago.</summary>
+    private static bool AuditFullVerificationRecent(AuditState cached, DateTimeOffset now, int days)
     {
         DateTimeOffset fullyVerified;
         return cached.FullVerifiedAtUtc != null
@@ -19,18 +23,31 @@ internal sealed partial class PortableStorage
                 out fullyVerified
             )
             && fullyVerified <= now.AddMinutes(5)
-            && now - fullyVerified < TimeSpan.FromDays(StartupAuditFullVerificationDays);
+            && now - fullyVerified < TimeSpan.FromDays(days);
     }
 
     // Startup reuses this Windows user's protected checkpoint when every audit filename, length, and
-    // modification time still matches it and a complete chain verification ran within the last week.
-    // Otherwise, and for another Windows user or computer, startup verifies the whole chain. Explicit
+    // modification time still matches it, no history is due (an append on this computer went on from entries
+    // another computer added, without reading the whole history) and a complete chain verification ran within the
+    // last week. Otherwise, and for another Windows user or computer, startup verifies the whole chain. Explicit
     // verification, restoration, and audit viewing always verify the whole chain.
     private AuditState VerifyAuditChainForStartup(string directory)
     {
-        AuditState cached = ReadAuditCheckpoint(directory, true);
+        AuditState cached = null;
+        try
+        {
+            cached = ReadAuditCheckpoint(directory, true, false);
+        }
+        // The share could not be read while the checkpoint was compared. The complete verification below has its
+        // own retries, and the saved checkpoint stays as it is.
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        if (cached != null && AuditFullVerificationRecent(cached, now))
+        if (
+            cached != null
+            && cached.HistoryDueSinceUtc == null
+            && AuditFullVerificationRecent(cached, now, StartupAuditFullVerificationDays)
+        )
         {
             cached.Incremental = true;
             return cached;
@@ -54,7 +71,7 @@ internal sealed partial class PortableStorage
         {
             using (AcquireAuditFileLock(directory))
             {
-                AuditState locked = ReadAuditCheckpoint(directory, false);
+                AuditState locked = ReadAuditCheckpoint(directory, false, false);
                 if (
                     locked != null
                     && locked.Entries == full.Entries
@@ -64,6 +81,7 @@ internal sealed partial class PortableStorage
                     // The checkpoint covers exactly the chain just verified, so record the full verification on it.
                     locked.Incremental = true;
                     locked.FullVerifiedAtUtc = now.ToString("o", CultureInfo.InvariantCulture);
+                    locked.HistoryDueSinceUtc = null;
                     locked.FileStamps = full.FileStamps;
                     SaveAuditCheckpoint(directory, locked);
                 }
@@ -78,7 +96,8 @@ internal sealed partial class PortableStorage
 
     // No checkpoint matched the audit files, at start-up and again under the audit lock, and the whole chain has just
     // passed its check. The saved lengths and times are the ones read before each file was read: an entry or a file
-    // added since then leaves them not matching, and the next check reads the whole chain again. The anchor log is not
+    // added since then leaves them not matching: the next start reads the whole chain again, and an append reads the
+    // added part and marks the history as due. The anchor log is not
     // read here, so the anchor this Windows user last verified stays as it was remembered; the first audited action
     // still verifies the anchor log against it (EnsureAuditAnchor).
     private void SaveStartupAuditCheckpoint(string directory, AuditState full)
@@ -124,7 +143,7 @@ internal sealed partial class PortableStorage
         lock (RootLock(systemId))
         {
             string directory = SupportDirectory(Root(systemId), "Audit Logs");
-            AuditState state = VerifyAuditChainIncrementalWithRetry(directory);
+            AuditState state = VerifyAuditChainIncrementalWithRetry(directory, false);
             EnsureAuditAnchor(directory, state, false);
             SaveAuditCheckpoint(directory, state);
             return json.Serialize(LastLogonResult(state));

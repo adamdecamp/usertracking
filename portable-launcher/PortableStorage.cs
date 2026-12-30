@@ -242,6 +242,7 @@ internal sealed partial class PortableStorage : IDisposable
         public bool Incremental;
         public List<AuditFileStamp> FileStamps;
         public string FullVerifiedAtUtc;
+        public string HistoryDueSinceUtc;
         public string AnchorHash = AuditGenesisHash;
         public long AnchoredEntries;
         public string LastLogonActor;
@@ -7328,7 +7329,7 @@ internal sealed partial class PortableStorage : IDisposable
             string directory = SupportDirectory(Root(systemId), "Audit Logs");
             using (FileStream auditLock = WithSharedDirectory(directory, () => AcquireAuditFileLock(directory)))
             {
-                AuditState state = VerifyAuditChainIncrementalWithRetry(directory);
+                AuditState state = VerifyAuditChainIncrementalWithRetry(directory, true);
                 EnsureAuditAnchor(directory, state, true);
                 if (present != null && present(directory))
                     return false;
