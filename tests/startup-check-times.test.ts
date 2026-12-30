@@ -7,7 +7,10 @@ import {
   readOnlyRecoveryFor
 } from '../app/application/read-only-recovery.ts';
 import {startupCheckTimer, startupCheckTimes} from '../app/application/storage-verification.ts';
-import {decodeStorageVerificationResponse} from '../app/infrastructure/portable-contracts.ts';
+import {
+  decodeLeaseAcquireResponse,
+  decodeStorageVerificationResponse
+} from '../app/infrastructure/portable-contracts.ts';
 import {RuntimeDecodeError} from '../app/infrastructure/runtime-decoders.ts';
 import {lastLogonFromAudit} from '../app/last-logon-utils.ts';
 import {readSource} from './support/read-source.ts';
@@ -71,7 +74,8 @@ test('the timer measures each wait from the call until its answer', async () => 
       });
   assert.equal(timer.auditSuffix({}), '', 'nothing measured, nothing said');
   assert.equal(timer.statusNote({}), '');
-  assert.equal(await timer.fullAccess(later(2_100, 'lease')), 'lease', 'the answer is passed through');
+  const lease = decodeLeaseAcquireResponse({acquired: true});
+  assert.equal(await timer.fullAccess(later(2_100, lease)), lease, 'the answer is passed through');
   clock += 60_000; // time between the two waits belongs to neither
   const result = await timer.check(
     later(171_000, {auditVerification: 'full-chain' as const, stageMilliseconds: stages})

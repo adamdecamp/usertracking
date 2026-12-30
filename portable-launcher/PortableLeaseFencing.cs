@@ -19,6 +19,7 @@ internal sealed partial class PortableStorage
     {
         string path = LeaseFencePath(systemId);
         long generation = 0;
+        LeaseStage("readRecord");
         if (File.Exists(path))
         {
             Dictionary<string, object> current = ObjectDictionary(
@@ -39,6 +40,7 @@ internal sealed partial class PortableStorage
                     "The Full Access fencing record is invalid. Use Recovery Center before starting another Full Access session."
                 );
         }
+        LeaseStage(null);
         held.Generation = generation + 1;
         var next = new Dictionary<string, object>
         {
@@ -49,7 +51,7 @@ internal sealed partial class PortableStorage
             { "computer", Environment.MachineName },
             { "createdAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
         };
-        AtomicWrite(path, System.Text.Encoding.UTF8.GetBytes(json.Serialize(next)));
+        WriteLeaseFence(path, System.Text.Encoding.UTF8.GetBytes(json.Serialize(next)));
     }
 
     // Call under LeaseLock(systemId). True only when the fence on the system folder names this lease; any failure,
