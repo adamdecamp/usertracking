@@ -167,4 +167,16 @@ internal sealed partial class PortableStorage
             )
             + (times.CopyFallback ? ",\"copyFallback\":true" : "");
     }
+
+    // The text the operation receipt keeps: a lease-acquire answer without its times, which LeaseAcquireJson puts last.
+    // lease-acquire does not wait in the system's queue, so when the page sends a slow request again under the same
+    // operation id, both can run to the end. The second finds Full Access held and has no times, and a receipt refuses
+    // two different answers for one id: with the times in it, one of the two requests would fail for them alone.
+    internal static string ReceiptText(string action, string response)
+    {
+        if (response == null || !String.Equals(action, "lease-acquire", StringComparison.Ordinal))
+            return response;
+        int times = response.LastIndexOf(",\"stageMilliseconds\":", StringComparison.Ordinal);
+        return times < 0 ? response : response.Substring(0, times) + "}";
+    }
 }

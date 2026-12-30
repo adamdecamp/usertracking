@@ -76,7 +76,8 @@ function lockStageTimes(times: LeaseAcquireTimes, room?: number) {
  * - Its parts are the launcher's own stages of the request that took the lock (PortableLeaseTimes.cs says what each
  *   one holds). They do not add up to the total, which also has the transfer, the waits between two tries of writing
  *   the lock record, and this computer's own records of the mapping and the request. They are left out when the
- *   launcher sent none: an earlier launcher, a folder opened through the browser, or Full Access already held.
+ *   launcher sent none: an earlier launcher, a folder opened through the browser, or Full Access already held. That
+ *   includes a request the page sent again because the first got no answer in time: the total then has every try.
  * - system folder check: the whole check request as the page saw it, with any wait for the launcher and the answer's
  *   transfer.
  * - The parts are the launcher's own stages. "complete history" means every audit file was read; "file sizes and

@@ -156,7 +156,13 @@ internal sealed partial class TrackerContext
         try
         {
             if (!String.IsNullOrWhiteSpace(operationId))
-                storage.SaveOperationReceipt(systemId, operationId, action, requestSha256, response);
+                storage.SaveOperationReceipt(
+                    systemId,
+                    operationId,
+                    action,
+                    requestSha256,
+                    PortableStorage.ReceiptText(action, response)
+                );
         }
         catch (Exception error)
         {

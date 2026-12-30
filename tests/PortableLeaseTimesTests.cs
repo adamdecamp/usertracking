@@ -446,5 +446,84 @@ internal static partial class PortableStorageTests
             Convert.ToInt64(stages["preparation"]) >= 400,
             "The wait before the handler is answered as local preparation. " + Json.Serialize(stages)
         );
+        RunLeaseTimesRequestSentAgain(context);
+    }
+
+    // The page sends lease-acquire again under the same operation id when the first request got no answer in time, and
+    // this action does not wait in the system's queue. Both requests are answered, and only the one that took the lock
+    // has times: they must not make the second answer a different one for the operation receipt.
+    private static void RunLeaseTimesRequestSentAgain(TrackerContext context)
+    {
+        const string operation = "6d2f8a10-4c3b-4e7d-9a55-000000000008";
+        Assert(
+            LeaseRequestWithOperation(context, "lease-release", "6d2f8a10-4c3b-4e7d-9a55-000000000007")
+                .Contains("\"released\":true"),
+            "The repeated-request test starts without the lease."
+        );
+        var answers = new string[2];
+        var lockOpened = new ManualResetEvent(false);
+        Func<int, Thread> send = index => new Thread(
+            new ThreadStart(
+                delegate
+                {
+                    try
+                    {
+                        answers[index] = LeaseRequestWithOperation(context, "lease-acquire", operation);
+                    }
+                    catch (Exception error)
+                    {
+                        answers[index] = error.ToString();
+                    }
+                }
+            )
+        );
+        Thread first = send(0),
+            second = send(1);
+        // The first request holds the lock file open until the second is past its check for an earlier answer.
+        PortableStorage.AfterLeaseLockOpenedForTests = id =>
+        {
+            lockOpened.Set();
+            Thread.Sleep(1500);
+        };
+        try
+        {
+            first.Start();
+            Assert(lockOpened.WaitOne(30000), "The first request opens the lock file.");
+            second.Start();
+            Assert(first.Join(30000) && second.Join(30000), "Both requests are answered.");
+        }
+        finally
+        {
+            PortableStorage.AfterLeaseLockOpenedForTests = null;
+        }
+        string again = LeaseRequestWithOperation(context, "lease-acquire", operation);
+        Assert(
+            answers
+                .Concat(new[] { again })
+                .All(text =>
+                    text.StartsWith("HTTP/1.1 200", StringComparison.Ordinal) && text.Contains("\"acquired\":true")
+                ),
+            "A request sent again under one operation id gives Full Access, as before the times. Responses: "
+                + String.Join(" | ", answers)
+                + " | "
+                + again
+        );
+        Assert(
+            answers[0].Contains("\"stageMilliseconds\":")
+                && !answers[1].Contains("\"stageMilliseconds\":")
+                && !again.Contains("\"stageMilliseconds\":"),
+            "Only the request that took the lock has times. Responses: " + String.Join(" | ", answers) + " | " + again
+        );
+        const string plain = "{\"acquired\":true,\"holder\":null,\"pendingPublication\":null,\"takenOver\":null}";
+        Assert(
+            PortableStorage.ReceiptText(
+                "lease-acquire",
+                plain.TrimEnd('}') + ",\"stageMilliseconds\":{\"open\":1},\"writeAttempt\":2,\"copyFallback\":true}"
+            ) == plain
+                && PortableStorage.ReceiptText("lease-acquire", plain) == plain
+                && PortableStorage.ReceiptText("verify", "{\"a\":1,\"stageMilliseconds\":{}}")
+                    == "{\"a\":1,\"stageMilliseconds\":{}}",
+            "The receipt keeps the acquire answer without its times, and every other answer whole."
+        );
     }
 }
