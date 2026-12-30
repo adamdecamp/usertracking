@@ -35,6 +35,10 @@ internal sealed partial class PortableStorage
 
     // What the check that stopped a Commit was looking at, for the background Commit's message.
     private const string CommitCheckSubjectKey = "raptor-commit-check-subject";
+
+    // Marks a refusal by the first part of the gate: a start-up check failed now, or an earlier failure is remembered.
+    private const string StartCheckRefusalKey = "raptor-start-check-refusal";
+    private const string SelectVerifySentence = " Select Verify to run the complete check again.";
     private static readonly string[] StartCheckSubjects =
     {
         "its check of the records in the system folder",
@@ -78,13 +82,19 @@ internal sealed partial class PortableStorage
             throw CommitCheckRefusal(
                 error.Message.Replace(FullAccessBlockedSentence, ""),
                 StartCheckSubjects[StartCheckRecords],
+                false,
                 error
             );
         }
     }
 
     // The refusal of a Commit that one of the gate's checks stopped. Nothing was copied to the system folder.
-    private static InvalidDataException CommitCheckRefusal(string found, string subject, Exception error)
+    private static InvalidDataException CommitCheckRefusal(
+        string found,
+        string subject,
+        bool startCheck,
+        Exception error
+    )
     {
         var refusal = new InvalidDataException(
             "This Commit run stopped before it copied any records or documents to the system folder: "
@@ -94,6 +104,8 @@ internal sealed partial class PortableStorage
         );
         refusal.Data[CommitRecordsCheckKey] = found;
         refusal.Data[CommitCheckSubjectKey] = subject;
+        if (startCheck)
+            refusal.Data[StartCheckRefusalKey] = true;
         return refusal;
     }
 
@@ -123,8 +135,9 @@ internal sealed partial class PortableStorage
         }
         if (remembered != null)
             throw CommitCheckRefusal(
-                RememberedStartCheckFailure(remembered) + " Select Verify to run the complete check again.",
+                RememberedStartCheckFailure(remembered) + SelectVerifySentence,
                 "a problem that an earlier check found in the system folder",
+                true,
                 null
             );
         if (passed)
@@ -191,7 +204,7 @@ internal sealed partial class PortableStorage
             RequireSystemFolderAnswers(manifest);
             string found = error.Message.Replace(FullAccessBlockedSentence, "");
             RecordStartCheckFailure(keyRoot, stage, found, null);
-            throw CommitCheckRefusal(found, StartCheckSubjects[stage], error);
+            throw CommitCheckRefusal(found, StartCheckSubjects[stage], true, error);
         }
         lock (startChecksGate)
             run.Stages[stage] = StartCheckState.Passed;
@@ -302,11 +315,22 @@ internal sealed partial class PortableStorage
         return error is InvalidDataException && error.Data.Contains(CommitRecordsCheckKey);
     }
 
-    // For the background Commit job (CommitJobFailure). True when a refusal of the gate ends the job as failed: running
-    // it again cannot repair the system folder, and a failed job is kept and releases its lease for the operator. That
-    // holds only for a job known not to have written its records (CommitJobRecordsNotWritten). For any other job the
-    // answer is false, the message says that an earlier run may have written the records, and CommitJobFailure decides
-    // as it does for any other error (CommitJobRecordsMayBeCommitted).
+    // For the background Commit job (CommitJobFailure). True when a refusal of the gate ends the job as failed. The job
+    // is then kept and releases its lease, and Verify and the repair tools can be used on this computer: while a job is
+    // active every request that changes something on its system is refused (LauncherPolicy.CommitJobRefusal).
+    //
+    // A failed start-up check always ends the job, also when an earlier run may have written the job's records. Only a
+    // complete check that passes clears the failure, and that check is refused while the job is active, so a paused job
+    // could never go on. Nothing is lost: PublishWorkspace writes the records only after every Document they name is in
+    // the system folder, and the records, the Documents and the journal stay in the local copy. The next complete check
+    // finds the records as this Commit wrote them, or as they were before it, and the next Commit does what is left.
+    // That complete check also comes before any further edit, because Full Access opens only through it.
+    //
+    // The second part of the gate fails only in a launcher run whose start-up checks passed. An open session could then
+    // edit a record this job already wrote before the next complete check, which would report it as changed on both
+    // sides. So there a job ends only when it is known not to have written its records (CommitJobRecordsNotWritten),
+    // and otherwise CommitJobFailure decides as for any other error (CommitJobRecordsMayBeCommitted). When R.A.P.T.O.R.
+    // is closed and opened again the start-up checks are pending, so a job that still finds the damage ends then.
     private bool CommitRecordsCheckEndsJob(CommitJob job, Exception error, ref string message)
     {
         if (!IsCommitRecordsCheckFailed(error))
@@ -317,24 +341,34 @@ internal sealed partial class PortableStorage
                 return true;
         }
         catch { }
+        bool ends = error.Data.Contains(StartCheckRefusalKey);
+        string found = Convert.ToString(error.Data[CommitRecordsCheckKey], CultureInfo.InvariantCulture);
         message = CleanLine(
             "This run of the background Commit stopped at "
                 + Convert.ToString(error.Data[CommitCheckSubjectKey], CultureInfo.InvariantCulture)
                 + " and copied no records or documents: "
-                + Convert.ToString(error.Data[CommitRecordsCheckKey], CultureInfo.InvariantCulture)
+                + CleanLine(found.Replace(SelectVerifySentence, ""), 500)
                 + " An earlier run of this Commit may already have written its records there. Your changes are kept in"
-                + " the local copy on this computer.",
+                + " the local copy on this computer."
+                + (
+                    ends
+                        ? " Reconnect in Full Access or select Verify to run the complete check. After it passes,"
+                            + " Commit again to finish."
+                        : " If this does not clear, exit R.A.P.T.O.R. and open it again. If the check still fails then,"
+                            + " this Commit ends, and Verify and the repair tools can be used."
+                ),
             1000
         );
-        return false;
+        return ends;
     }
 
     // Asks this computer only, never the system folder. True when the local copy has no publication journal (no run of
     // this Commit came as far as its first copy), or when the journal is at a phase before the records write and the
     // records this computer last read from or wrote to the system folder (its saved read, which every records write
     // replaces) are not this job's. A later run writes the journal again from "prepared", so the phase alone does not
-    // show that an earlier run wrote the records. False when the journal reached evidence-verified, the phase just
-    // before the records write, or a later phase, and when there is no saved read to ask.
+    // show that an earlier run wrote the records. False when the journal is at any other phase and when there is no
+    // saved read to ask. (The phases evidence-copy and evidence-verified go to the progress file, not to the journal,
+    // so between "prepared" and "manifest-committed" the saved read alone answers.)
     private bool CommitJobRecordsNotWritten(CommitJob job)
     {
         string path = LocalWorkspacePublicationPath(LocalWorkspaceRoot(job.SystemId));

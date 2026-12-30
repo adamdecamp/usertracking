@@ -280,7 +280,7 @@ internal static partial class PortableStorageTests
     }
 
     // What a stopped Commit names as the check that stopped it. A job whose earlier run wrote its records, continued in
-    // a new launcher run that finds a changed audit entry, pauses and is told that the audit log's check stopped it. A
+    // a new launcher run that finds a changed audit entry, ends and is told that the audit log's check stopped it. A
     // backup stage that fails names the backups, and is remembered as the backup stage's failure.
     private static void RunStartChecksJobSubjects(string parent)
     {
@@ -320,7 +320,7 @@ internal static partial class PortableStorageTests
                 CommitJobOptions(CommitJobClock.AddHours(2))
             );
             Assert(
-                run.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                run.Outcome == PortableStorage.CommitJobRunOutcome.Failed
                     && run.Message.StartsWith(
                         "This run of the background Commit stopped at its check of the audit log in the system folder"
                             + " and copied no records or documents: ",
@@ -328,7 +328,8 @@ internal static partial class PortableStorageTests
                     )
                     && run.Message.EndsWith(
                         " An earlier run of this Commit may already have written its records there. Your changes are"
-                            + " kept in the local copy on this computer.",
+                            + " kept in the local copy on this computer. Reconnect in Full Access or select Verify to"
+                            + " run the complete check. After it passes, Commit again to finish.",
                         StringComparison.Ordinal
                     )
                     && restarted

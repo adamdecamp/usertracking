@@ -7,7 +7,9 @@ import {fileURLToPath} from 'node:url';
 // Every action the launcher's storage router answers has a line in the table of tests/PortableStartChecksTests.cs,
 // which says whether the action is refused until the start-up checks of the system folder have passed ("share"), is
 // let through by name ("exempt"), or is not refused ("local"). The C# test checks each line against LauncherPolicy.
-// This test reads the router's source, so an action added to the router fails here until it has a line in that table.
+// This test searches the router's source, so an action added in the router's usual form, action == "name" in the
+// condition of an if, fails here until it has a line in that table. unreadComparisons says which other forms it finds
+// and which it misses.
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (path: string): string => readFileSync(join(root, path), 'utf8');
@@ -31,8 +33,12 @@ function conditions(source: string): string[] {
 const names = (text: string): string[] => [...text.matchAll(/\baction == "([^"]+)"/g)].map(match => match[1] ?? '');
 
 /**
- * The other ways C# can compare the action with a name, which names() does not read: String.Equals, .Equals, the name
- * written first, a switch and a pattern. The router uses none of them, so an action cannot be added in one unseen.
+ * Some other ways C# can compare the action with a name, which names() does not read: String.Equals and .Equals called
+ * on the action or with it first, the name written first, a switch statement, "is" and "!=". The router may use none of
+ * them. This is a search of the text, not a C# parser, so other shapes are not found: a name held in a constant or a
+ * list, a copy of the action in another variable, or a helper in another file. An action routed in such a way passes
+ * here without a line in the table. What is missed is that line, not the refusal: LauncherPolicy.StartChecksGated
+ * refuses a POST or DELETE action it does not know until the checks have passed.
  */
 function unreadComparisons(source: string): string[] {
   return [

@@ -289,10 +289,10 @@ internal sealed partial class PortableStorage
 
     // Sorts a failure into the retry table. A lost lease is checked again so that only a certain loss stops the job; a
     // changed records file needs reconciliation; a full disk pauses, a path that is too long fails the job
-    // (PortablePathLength.cs says when it pauses), damaged records found by Commit's check before its first write fail
-    // a job that wrote no records (PortableStartChecksGate.cs), and any other file, network or busy error pauses. An
-    // evidence file that failed validation or SHA-256 verification pauses until the job has made as many attempts as
-    // the retry table has steps (every pause since the last publish counts), then fails the job. Any other error
+    // (PortablePathLength.cs says when it pauses), a check that fails before Commit's first write fails the job as
+    // CommitRecordsCheckEndsJob says (PortableStartChecksGate.cs), and any other file, network or busy error pauses.
+    // An evidence file that failed validation or SHA-256 verification pauses until the job has made as many attempts
+    // as the retry table has steps (every pause since the last publish counts), then fails the job. Any other error
     // fails the job, unless the records file may already hold the job's records: then the job pauses, and its next
     // run takes PublishWorkspace's already-committed path or goes on to the finish step. A stopped,
     // needs-reconciliation or failed job is kept, not deleted.

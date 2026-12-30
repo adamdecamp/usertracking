@@ -113,9 +113,7 @@ internal sealed partial class PortableStorage
         string key = StartChecksKey(root);
         lock (startChecksGate)
         {
-            StartChecksRun run;
-            if (!startChecksRuns.TryGetValue(key, out run))
-                startChecksRuns[key] = run = new StartChecksRun();
+            StartChecksRun run = StartChecksRunInMemory(key);
             if (!run.RecordRead)
             {
                 run.Record = ReadStartChecksRecord(root);
@@ -123,6 +121,16 @@ internal sealed partial class PortableStorage
             }
             return run;
         }
+    }
+
+    // Call under startChecksGate. The state as memory holds it, all pending when there is none yet; the saved record is
+    // not read.
+    private StartChecksRun StartChecksRunInMemory(string key)
+    {
+        StartChecksRun run;
+        if (!startChecksRuns.TryGetValue(key, out run))
+            startChecksRuns[key] = run = new StartChecksRun();
+        return run;
     }
 
     // Null when no record is saved. A record that cannot be decrypted or decoded is deleted and answered as
@@ -301,9 +309,7 @@ internal sealed partial class PortableStorage
             key = StartChecksKey(root);
         lock (startChecksGate)
         {
-            StartChecksRun run;
-            if (!startChecksRuns.TryGetValue(key, out run))
-                startChecksRuns[key] = run = new StartChecksRun();
+            StartChecksRun run = StartChecksRunInMemory(key);
             for (int stage = 0; stage < run.Stages.Length; stage++)
                 run.Stages[stage] = StartCheckState.Passed;
             run.RecordsCatalogSha256 = catalogSha256;
@@ -323,19 +329,20 @@ internal sealed partial class PortableStorage
     // holds no records and no backup of them to check, so its pending stages count as passed for this launcher run,
     // also when that save stops part-way: whatever records it left were written by this run. A remembered failure
     // stays.
+    //
+    // The stages are marked in memory without reading the saved record, so they are marked also while another program
+    // holds that file open. That hides no remembered failure: every test reads the record before it looks at the
+    // stages, answers no while it cannot be read, and refuses for a failure it holds whatever the stages say.
     private void MarkStartChecksForNewRecords(string systemId)
     {
-        try
+        string key = StartChecksKey(LocalWorkspaceKeyRoot(systemId));
+        lock (startChecksGate)
         {
-            StartChecksRun run = StartChecksRunFor(LocalWorkspaceKeyRoot(systemId));
-            lock (startChecksGate)
-            {
-                for (int stage = 0; stage < run.Stages.Length; stage++)
-                    if (run.Stages[stage] == StartCheckState.Pending)
-                        run.Stages[stage] = StartCheckState.Passed;
-            }
+            StartChecksRun run = StartChecksRunInMemory(key);
+            for (int stage = 0; stage < run.Stages.Length; stage++)
+                if (run.Stages[stage] == StartCheckState.Pending)
+                    run.Stages[stage] = StartCheckState.Passed;
         }
-        catch { }
     }
 
     // A stage failed and the failure was confirmed. It is remembered for this launcher run and saved for the next;
