@@ -6,7 +6,9 @@ import {
   CommitInProgressError,
   commitStartRefusedPrefix,
   PortableRequestUnconfirmedError,
-  SessionLeaseLostError
+  SessionLeaseLostError,
+  startChecksRefusal,
+  StartChecksUnfinishedError
 } from '../app/portable-request-utils.ts';
 import {elementAt} from './support/defined.ts';
 
@@ -314,5 +316,54 @@ test('only a marked commit-start refusal is a BackgroundCommitRefusedError; othe
     assert.ok(!refusedOnly(await ask('workspace-publish', 400, 'Refused.')));
   } finally {
     globalThis.fetch = original;
+  }
+});
+
+test('a change refused while the start-up checks run reaches the operator in the launcher words, not as a failure', async () => {
+  const original = globalThis.fetch,
+    answer = async (text: string, status = 409): Promise<unknown> => {
+      globalThis.fetch = async () => new Response(text, {status});
+      try {
+        await portableStorageRequest({
+          systemId: 'storage-1',
+          action: 'archive',
+          init: {method: 'POST'},
+          networkWriteTimeoutMs: 1000,
+          launcherHeaders: headers,
+          onStart: () => undefined,
+          onFinish: () => undefined
+        });
+        return undefined;
+      } catch (error) {
+        return error;
+      } finally {
+        globalThis.fetch = original;
+      }
+    };
+  for (const words of [
+    'The start-up checks are still running. Try again when the health line shows they are finished.',
+    'The start-up checks of the system folder have not finished, so this change to the system folder was not made. Select Verify to run the complete check, then try again.'
+  ]) {
+    for (const text of [words, `${words} Operation ID: 0123.`]) {
+      const error = await answer(text);
+      assert.ok(error instanceof StartChecksUnfinishedError);
+      assert.equal(error.message, words, 'no operation number is added');
+      assert.deepEqual(startChecksRefusal(error, 'Synthetic archive failed.'), {
+        detail: words,
+        audit: 'skipped',
+        errorReport: '',
+        message: `${words}\n\nSynthetic archive failed.`
+      });
+    }
+  }
+  // A remembered problem, another refusal, and the same words with another status stay failures with a report.
+  for (const [text, status] of [
+    ['A check of the system folder found a problem. This change to the system folder was not made.', 409],
+    ['The start-up checks are still running.', 500]
+  ] as const) {
+    const error = await answer(text, status);
+    assert.ok(error instanceof Error && !(error instanceof StartChecksUnfinishedError));
+    assert.match(error.message, /Operation ID:/);
+    assert.equal(startChecksRefusal(error, 'Synthetic archive failed.'), undefined);
   }
 });

@@ -239,7 +239,7 @@ test('the take-over is wired from both Full Access acquires to the launcher', ()
   assert.match(pageOnly, /const startupLease=await times\.fullAccess\(acquireLeaseOrTakeOver\(root,sessionId\)\);/);
   assert.match(
     pageOnly,
-    /trackerWindow\(\)\.__trackerAccessMode='full';const lease=await acquireLeaseOrTakeOver\(root,sessionId\);if\(!lease\.acquired\)throw new SessionLeaseLostError\(leaseHolderMessage\(lease\)\);try\{const verification/
+    /trackerWindow\(\)\.__trackerAccessMode='full';const lease=await acquireLeaseOrTakeOver\(root,sessionId\);if\(!lease\.acquired\)throw new SessionLeaseLostError\(leaseHolderMessage\(lease\)\);let verification:StorageVerificationResult;try\{verification=/
   );
   assert.match(
     layer,

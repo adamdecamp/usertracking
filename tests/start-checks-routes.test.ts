@@ -5,8 +5,9 @@ import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 // Every action the launcher's storage router answers has a line in the table of tests/PortableStartChecksTests.cs,
-// which says whether the action is refused until the start-up checks of the system folder have passed ("share"), is
-// let through by name ("exempt"), or is not refused ("local"). The C# test checks each line against LauncherPolicy.
+// which says whether the action is refused until the start-up checks of the system folder have passed ("share", or
+// "rescan" when only a Full Rescan is), is let through by name ("exempt", or "guarded" when its handler refuses a
+// change it would make in the system folder at once), or is not refused ("local"). The C# test checks each line against LauncherPolicy.
 // This test searches the router's source, so an action added in the router's usual form, action == "name" in the
 // condition of an if, fails here until it has a line in that table. unreadComparisons says which other forms it finds
 // and which it misses.
@@ -123,7 +124,7 @@ test('every action of the launcher is classified for the start-up checks', () =>
     [],
     'StartChecksActionTable lists an action the launcher no longer answers'
   );
-  for (const row of rows) assert.match(row, /\|(share|exempt|local)$/, `${row} has one of the three classes`);
+  for (const row of rows) assert.match(row, /\|(share|rescan|guarded|exempt|local)$/, `${row} has one of the five classes`);
 });
 
 test('a comparison of the action that the route reader cannot read is found', () => {
@@ -142,14 +143,38 @@ test('a comparison of the action that the route reader cannot read is found', ()
 
 test('the start-up checks refuse a request before the launcher carries it out', () => {
   const program = read('portable-launcher/Program.cs');
-  const refusal = program.indexOf('if (await RefuseForStartChecks(stream, systemId, action, parts[0]))');
+  const refusal = program.indexOf('if (await RefuseForStartChecks(stream, systemId, action, parts[0], target))');
   const first = program.indexOf('action == "select" && parts[0] == "POST"');
   assert.ok(refusal > 0 && first > refusal, 'the refusal is asked before the first action is looked at');
   assert.equal(program.split('RefuseForStartChecks(').length - 1, 1, 'the refusal is asked in one place');
 
-  const gate = read('portable-launcher/PortableStartChecksGate.cs');
+  const gate = read('portable-launcher/PortableStartChecksGuard.cs');
   const body = /async Task<bool> RefuseForStartChecks\([\s\S]*?\n {4}\}/.exec(gate)?.[0] ?? '';
-  assert.match(body, /LauncherPolicy\.StartChecksGated\(action, method\)/);
+  // The handlers of a Sync read "full" with QueryValue, which finds the same value as OptionalQueryValue.
+  assert.match(body, /LauncherPolicy\.StartChecksGated\(action, method, OptionalQueryValue\(target, "full"\)\)/);
   assert.match(body, /storage\.StartChecksRefusalText\(systemId\)/);
-  assert.match(body, /Respond\(\s*stream,\s*409,/);
+  assert.match(body, /await RespondStartChecksRefusal\(stream, refusal\)/);
+  assert.match(gate, /Task RespondStartChecksRefusal\([\s\S]{0,120}?Respond\(\s*stream,\s*409,/);
+  // A refusal by the handler is answered the same way, before the error is reported as a failed operation.
+  const caught = program.indexOf('if (AnswerStartChecksRefusal(stream, systemId, action, recoveryRunId, ex))');
+  const reported = program.indexOf('"Windows launcher storage operation "');
+  assert.ok(caught > first && reported > caught, 'a refusal by the handler is answered before it is reported');
+});
+
+test('a handler that changes a file in the system folder at once asks for the start-up checks first', () => {
+  const storage = read('portable-launcher/PortableStorage.cs');
+  for (const handler of [
+    'ArchiveEvidence',
+    'MoveEvidenceToRework',
+    'UnarchiveEvidence',
+    'OrganizeEvidence',
+    'NormalizeEvidenceFilename',
+    'RelabelUserEvidence'
+  ]) {
+    const body = new RegExp(`\\n {4}public string ${handler}\\([\\s\\S]*?\\n {4}\\}`).exec(storage)?.[0] ?? '';
+    assert.equal(body.split('RecoverTransactionsForChange(systemId, root);').length, 2, handler);
+    assert.doesNotMatch(body, /\bRecoverTransactions\(/, handler);
+    const before = body.slice(0, body.indexOf('RecoverTransactionsForChange('));
+    assert.doesNotMatch(before, /File\.(Move|Delete|Write)|CreateDirectory|BeginTransaction|AtomicWrite/, handler);
+  }
 });

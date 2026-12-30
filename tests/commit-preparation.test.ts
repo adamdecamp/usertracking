@@ -11,7 +11,7 @@ import {
 import type {PendingEvidenceOperations} from '../app/application/pending-evidence-commit.ts';
 import {startCommit, type CommitStage} from '../app/application/background-commit-start.ts';
 import {SystemCommitPayloadCache} from '../app/application/system-commit-service.ts';
-import {movePhaseLabel, publicationPhaseLabel} from '../app/application/publication-progress.ts';
+import {movePhaseLabel, publicationDetail, publicationPhaseLabel} from '../app/application/publication-progress.ts';
 import {newPendingEvidenceMove, type PendingEvidenceMove} from '../app/domain/pending-evidence-moves.ts';
 import type {Artifact, SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
 import {elementAt} from './support/defined.ts';
@@ -456,6 +456,13 @@ test('the Commit panel names the move phases of the Commit itself', () => {
   assert.equal(publicationPhaseLabel('move-retire'), 'Removing old copies');
   assert.equal(publicationPhaseLabel('moves-staging'), 'Committing to System Folder');
   assert.equal(movePhaseLabel('move-copy'), publicationPhaseLabel('move-copy'));
+  assert.equal(publicationPhaseLabel('start-checks'), 'Finishing the start-up checks before Commit…');
+  const detail = (phase: string, filename = '', total = 0) => publicationDetail({phase, filename, total});
+  assert.equal(detail('start-checks'), 'Records and documents are copied to the system folder after the checks pass.');
+  assert.equal(detail('evidence-copy', 'Example.pdf', 3), 'Latest file: Example.pdf');
+  assert.equal(detail('prepared', '', 1), '1 evidence file planned.');
+  assert.equal(detail('prepared', '', 2), '2 evidence files planned.');
+  assert.equal(detail('prepared'), 'Committing record changes.');
 });
 
 // Each publish path of the page, and the call that publishes in it: every one reaches publishSystemWorkspace, which
@@ -517,7 +524,7 @@ test('the drain runs first in publishSystemWorkspace, the only caller of the pub
   const drain = between('const recordQueuedMoves=(', 'async function publishSystemWorkspace(');
   assert.match(
     wrapper,
-    /\):Promise<PreparedPublishResponse>\{const queued=await recordQueuedMoves\(h,systemId,nextSystems,nextUsers,\(done,total,label\)=>onPhase\?\.\(queuedMovesPhase,label,done,total,'requests'\)\);/
+    /\):Promise<PreparedPublishResponse>\{const queued=await afterStartChecks\(h,sessionId,\(\)=>recordQueuedMoves\(h,systemId,nextSystems,nextUsers,\(done,total,label\)=>onPhase\?\.\(queuedMovesPhase,label,done,total,'requests'\)\),\(\)=>onPhase\?\.\(publicationPhaseLabel\('start-checks'\)\),signal\);/
   );
   assert.match(
     drain,

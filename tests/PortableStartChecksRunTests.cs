@@ -11,8 +11,8 @@ using System.Threading;
 // PortableStartChecksAudit.cs): what it reads without a lock, how it ends, what the lease heartbeat says about it, that
 // it keeps nobody waiting and that it stops with Full Access. Problems it finds are in
 // PortableStartChecksRunFindingsTests.cs, a Commit beside it in PortableStartChecksRunCommitTests.cs, and what changes
-// under it in PortableStartChecksRunFolderTests.cs. Nothing in the launcher starts a run in this version, so the tests
-// start it. All names and files are synthetic.
+// under it in PortableStartChecksRunFolderTests.cs. The tests here start the run themselves; the start that does it is
+// in PortableStartQuickTests.cs. All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     internal static void RunStartChecksBackground(string parent)
@@ -26,6 +26,7 @@ internal static partial class PortableStorageTests
         RunBackgroundChecksFindings(parent);
         RunBackgroundChecksCommitCases(parent);
         RunBackgroundChecksChanges(parent);
+        RunStartQuick(parent);
     }
 
     // The files a run read, each with whether it held the system's lock then, and what a test does at each of them.
@@ -249,7 +250,7 @@ internal static partial class PortableStorageTests
                     started
                         && fixture.Storage.StartChecksPassed(fixture.SystemId)
                         && fixture.Storage.StartChecksSummary(fixture.SystemId)
-                            == StartChecksState("passed", "passed", "passed", "none") + ";unfinished=0;unreadable=false"
+                            == StartChecksState("passed", "passed", "passed", "none") + ";unfinished=0;needed=false"
                         && !File.Exists(path),
                     "A background run passes every stage and leaves no record. "
                         + fixture.Storage.StartChecksSummary(fixture.SystemId)
@@ -444,7 +445,7 @@ internal static partial class PortableStorageTests
             fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
             Assert(
                 fixture.Storage.StartChecksSummary(fixture.SystemId)
-                    == StartChecksState("failed", "passed", "passed", "records") + ";unfinished=0;unreadable=false"
+                    == StartChecksState("failed", "passed", "passed", "records") + ";unfinished=0;needed=false"
                     && File.Exists(StartChecksRecordFile(fixture.Storage, fixture.Shared)),
                 "A failure found while a complete check was running stays. "
                     + fixture.Storage.StartChecksSummary(fixture.SystemId)
@@ -541,8 +542,7 @@ internal static partial class PortableStorageTests
                 Assert(
                     reads.All.Last() == "free " + section
                         && fixture.Storage.StartChecksSummary(fixture.SystemId)
-                            == StartChecksState("pending", "pending", "pending", "none")
-                                + ";unfinished=1;unreadable=false",
+                            == StartChecksState("pending", "pending", "pending", "none") + ";unfinished=1;needed=false",
                     "A run stops at the file it would open next once Full Access is released. "
                         + fixture.Storage.StartChecksSummary(fixture.SystemId)
                         + " "

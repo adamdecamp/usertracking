@@ -232,6 +232,9 @@ internal sealed partial class PortableStorage : IDisposable
         public int LegacyFiles;
         public string HeadHash = AuditGenesisHash;
 
+        // Set by TailAuditCheckpoint: entries added since the checkpoint was saved were read.
+        public bool AddedEntriesRead;
+
         // Set by ContinueAuditChain: the hash of the entry whose number the caller put in MarkedEntry.
         public long MarkedEntry;
         public string MarkedHash;
@@ -1754,8 +1757,14 @@ internal sealed partial class PortableStorage : IDisposable
     // each evidence file is copied to the system folder, before the evidence
     // receipts, before the SAAR copies and before the records file is written. A false answer throws
     // PublicationLeaseLostException, so nothing more is written to the system folder and the records file is not
-    // written. The HTTP route passes null: it checked the lease once after queueing.
+    // written. The foreground Commit has none: the route checked the lease once after queueing, and it is checked again
+    // when Commit had to wait for the start-up checks or make them (sessionId, PortableStartChecksCommit.cs).
     internal string PublishWorkspace(string systemId, byte[] bytes, Func<bool> leaseHeld)
+    {
+        return PublishWorkspace(systemId, bytes, leaseHeld, null);
+    }
+
+    private string PublishWorkspace(string systemId, byte[] bytes, Func<bool> leaseHeld, string sessionId)
     {
         Action requireLease = () =>
         {
@@ -1894,8 +1903,8 @@ internal sealed partial class PortableStorage : IDisposable
         // resumable from the protected local database and publication journal.
         SaveSystemState(systemId, bytes);
         // The Commit gate, first part: the start-up checks of the system folder have passed in this launcher run, or
-        // the pending ones run here. Nothing has been copied yet.
-        EnsureStartChecks(systemId, requireLease);
+        // the pending ones are waited for or run here. Nothing has been copied yet.
+        FinishStartChecksForCommit(systemId, leaseHeld == null ? sessionId : null, requireLease);
         lock (RootLock(systemId))
         {
             string sharedRoot = Root(systemId),
@@ -1908,7 +1917,7 @@ internal sealed partial class PortableStorage : IDisposable
                 throw new InvalidDataException("The local copy state is missing.");
             // The Commit gate, second part (PortableStartChecksGate.cs): the records in the system folder are read and
             // checked before the first write to it, just below.
-            string currentSharedHash = CheckSharedRecordsBeforeCommit(sharedRoot, sharedManifest, requireLease);
+            string currentSharedHash = CheckSharedRecordsBeforeCommit(systemId, sessionId, requireLease);
             string localOrganizations = Path.Combine(workspaceRoot, "Organizations"),
                 sharedOrganizations = Path.Combine(sharedRoot, "Organizations");
             Directory.CreateDirectory(sharedOrganizations);
@@ -2822,7 +2831,23 @@ internal sealed partial class PortableStorage : IDisposable
     private const string BackupRebuiltSentence =
         "The backup set contained no usable snapshot. A new checked backup was made from the checked records after the audit log passed its check.";
 
+    /// <summary>The complete check. When it finds damage, the next start makes the complete check too.</summary>
     public string VerifyLatest(string systemId, string logicalSystemId, bool startup = false)
+    {
+        try
+        {
+            return MakeCompleteCheck(systemId, logicalSystemId, startup);
+        }
+        catch (Exception error)
+        {
+            // A system folder that stopped answering can look like damage.
+            if (IsStartCheckDamage(error) && StartCheckFolderAnswers(SystemFilePath(Root(systemId), ManifestFilename)))
+                RequireCompleteCheckNext(systemId);
+            throw;
+        }
+    }
+
+    private string MakeCompleteCheck(string systemId, string logicalSystemId, bool startup)
     {
         ValidateSystemId(logicalSystemId);
         string manifestPath = SystemFile(Root(systemId), ManifestFilename),
@@ -2976,6 +3001,8 @@ internal sealed partial class PortableStorage : IDisposable
                 { "backupRecoveryWarning", backup.Warning },
                 { "skippedBackupCount", rejectedBackups.Count },
                 { "backupRebuilt", backupRebuilt },
+                { "deferred", false },
+                { "recordsRead", true },
             }
         );
     }
@@ -3164,7 +3191,10 @@ internal sealed partial class PortableStorage : IDisposable
                     ? LoadPublishedEvidence(sharedRoot, cleanOrganization)
                     : null,
                 localAliases = scanningSharedRoot ? null : LocalEvidenceAliases(systemId);
-            RecoverTransactions(root);
+            // Completing an interrupted storage transaction writes the folder, so in the system folder it waits for the
+            // start-up checks. The scan itself only reads.
+            if (!scanningSharedRoot || StartChecksAllowWrites(systemId))
+                RecoverTransactions(root);
             ShareListing view = scanningSharedRoot ? ShareListingView(systemId, cleanOrganization, false) : null;
             SyncJournalState journal = StartOrResumeSyncJournal(root, journalRuleSet, fullRescan);
             using (var journalWriter = new SyncJournalWriter(this, journal.Path))
@@ -3580,7 +3610,9 @@ internal sealed partial class PortableStorage : IDisposable
             );
             if (fullRescan)
             {
-                RecoverTransactions(sharedRoot);
+                // As in ScanWithJournal: the listing needs no write, and none is made before the start-up checks passed.
+                if (StartChecksAllowWrites(systemId))
+                    RecoverTransactions(sharedRoot);
                 CollectEvidenceLocations(
                     sharedRoot,
                     cleanOrganization,
@@ -4786,7 +4818,7 @@ internal sealed partial class PortableStorage : IDisposable
                     return CompletedArchiveResult(alreadyArchived, waiting);
                 throw;
             }
-            RecoverTransactions(root);
+            RecoverTransactionsForChange(systemId, root);
             string normalized = Relative(root, source);
             if (IsLocalWorkspaceRoot(systemId, root))
             {
@@ -5764,7 +5796,7 @@ internal sealed partial class PortableStorage : IDisposable
             RefuseWaitingShareMove(systemId, relative);
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
-            RecoverTransactions(root);
+            RecoverTransactionsForChange(systemId, root);
             string normalized = Relative(root, source);
             if (ContainsManagedStorageDirectory(normalized))
                 throw new InvalidDataException(ReworkManagedRefusal);
@@ -5861,7 +5893,9 @@ internal sealed partial class PortableStorage : IDisposable
         lock (RootLock(systemId))
         {
             string root = Root(systemId);
-            RecoverTransactions(root);
+            // As for the scan: the list only reads the system folder until the start-up checks have passed.
+            if (StartChecksAllowWrites(systemId))
+                RecoverTransactions(root);
             if (selectedPaths == null || selectedPaths.Length == 0 || selectedPaths.Length > 10000)
                 throw new InvalidDataException(
                     "Select between one and 10,000 ZIP files or one folder beneath the mapped system folder."
@@ -5921,7 +5955,7 @@ internal sealed partial class PortableStorage : IDisposable
                 return local;
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
-            RecoverTransactions(root);
+            RecoverTransactionsForChange(systemId, root);
             if (!File.Exists(source))
                 throw new FileNotFoundException("The selected ZIP evidence no longer exists.");
             if (!source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
@@ -6063,7 +6097,7 @@ internal sealed partial class PortableStorage : IDisposable
                 return waitingMove;
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
-            RecoverTransactions(root);
+            RecoverTransactionsForChange(systemId, root);
             if (IsLocalWorkspaceRoot(systemId, root))
                 RefuseWaitingUnderRecordedName(systemId, relative, source);
             string normalized = Relative(root, source),
@@ -6195,7 +6229,7 @@ internal sealed partial class PortableStorage : IDisposable
                 return waitingMove;
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
-            RecoverTransactions(root);
+            RecoverTransactionsForChange(systemId, root);
             if (IsLocalWorkspaceRoot(systemId, root))
                 RefuseWaitingUnderRecordedName(systemId, relative, source);
             string normalized = Relative(root, source);
@@ -6343,7 +6377,7 @@ internal sealed partial class PortableStorage : IDisposable
             {
                 return json.Serialize(new Dictionary<string, object> { { "path", relative }, { "missing", true } });
             }
-            RecoverTransactions(root);
+            RecoverTransactionsForChange(systemId, root);
             if (IsLocalWorkspaceRoot(systemId, root))
                 RefuseWaitingUnderRecordedName(systemId, relative, source, expectedSha256);
             string normalized = Relative(root, source);

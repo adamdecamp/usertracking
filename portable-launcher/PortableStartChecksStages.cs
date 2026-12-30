@@ -194,7 +194,11 @@ internal sealed partial class PortableStorage
     // and the system folder still lists its records file. Returns the damage the second one found while the folder
     // still answers, or null when a check passed. Anything else is thrown as it is, but a transaction journal that
     // could not be read is thrown as the file error it is, so the background Commit job pauses and tries again.
-    private static Exception ConfirmedStartCheckDamage(string manifest, Action check)
+    //
+    // The checks can write the system folder (RecoverTransactions). beforeWrite asks for Full Access before the second
+    // one and before its damage is believed: without Full Access another computer may be writing the records. null for a
+    // restore, whose own check writes nothing there.
+    private static Exception ConfirmedStartCheckDamage(string manifest, Action beforeWrite, Action check)
     {
         for (int attempt = 1; ; attempt++)
             try
@@ -211,6 +215,8 @@ internal sealed partial class PortableStorage
                     throw;
                 }
                 RequireSystemFolderAnswers(manifest);
+                if (beforeWrite != null)
+                    beforeWrite();
                 if (attempt == 2)
                     return error;
             }

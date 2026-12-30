@@ -86,7 +86,7 @@ internal static partial class PortableStorageTests
             string[] actions = AuditActions(fixture);
             Assert(
                 fixture.Storage.StartChecksSummary(fixture.SystemId)
-                    == StartChecksState("failed", "pending", "pending", "records") + ";unfinished=1;unreadable=false"
+                    == StartChecksState("failed", "pending", "pending", "records") + ";unfinished=1;needed=false"
                     && File.Exists(path)
                     && actions.Length == lines + 1
                     && actions.Last()
@@ -200,7 +200,7 @@ internal static partial class PortableStorageTests
                                 stage == "audit" ? "unread" : "passed",
                                 stage == "backup" ? "unread" : "passed",
                                 "none"
-                            ) + ";unfinished=1;unreadable=false"
+                            ) + ";unfinished=1;needed=false"
                             && (string)heartbeat["state"] == "unread"
                             && (string)heartbeat["stage"] == stage
                             && heartbeat["failure"] == null
@@ -223,7 +223,7 @@ internal static partial class PortableStorageTests
                 Publish(fixture);
                 Assert(
                     fixture.Storage.StartChecksSummary(fixture.SystemId)
-                        == StartChecksState("passed", "passed", "passed", "none") + ";unfinished=0;unreadable=false"
+                        == StartChecksState("passed", "passed", "passed", "none") + ";unfinished=0;needed=false"
                         && ChecksState(fixture) == "passed"
                         && (string)ChecksHeartbeat(fixture)["filename"] != "",
                     "Commit runs the stage that was left unread, and the start then counts as finished. "
@@ -504,7 +504,7 @@ internal static partial class PortableStorageTests
                         Assert(
                             summary
                                 == StartChecksState("passed", "failed", "passed", "audit")
-                                    + ";unfinished=1;unreadable=false"
+                                    + ";unfinished=1;needed=false"
                                 && asked >= 2,
                             "The audit log with " + damage + " is a problem, found twice. " + summary
                         );

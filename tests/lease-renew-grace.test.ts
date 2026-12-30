@@ -141,7 +141,7 @@ test('the page blocks on a renewal failure only once the grace decision says so'
   );
   assert.ok(
     renewal.includes(
-      '}else{setLeaseRenewFailure(null);setFullAccessLost(fullAccessLostWarning(lastFullAccessWatch(root,sessionId)))}}).catch(async error=>{'
+      '}else{setLeaseRenewFailure(null);setFullAccessLost(fullAccessLostWarning(lastFullAccessWatch(root,sessionId)));startChecksReported(systemId,lastStartChecks(root,sessionId))}}).catch(async error=>{'
     )
   );
   const failure = renewal.slice(renewal.indexOf('.catch(async error=>{'));

@@ -59,9 +59,14 @@ import {SortableHeading} from './components/SortableHeading';
 import {OutlookIntakePanel} from './components/OutlookIntakePanel';
 
 import {createAuditAnchorReceipt} from './audit-anchor';
-import {publicationPhaseLabel, publicationPollDelay, waitForEvidenceReceipt} from './application/publication-progress';
 import {
-  CommitJobUnreachableError,
+  publicationDetail,
+  publicationPhaseLabel,
+  publicationPollDelay,
+  waitForEvidenceReceipt
+} from './application/publication-progress';
+import {
+  commitFailureWords,
   commitPanelDetail,
   commitPanelPhase,
   completedCommitResponse,
@@ -180,6 +185,7 @@ import {defaultDirectoryPageSize, directoryPageSize, paginateItems} from './pagi
 import {
   PortableStorageBusyError,
   SessionLeaseLostError,
+  StartChecksRefusedError,
   portableFetch,
   startPortablePresenceHeartbeat
 } from './portable-request-utils';
@@ -299,7 +305,15 @@ import {
   syncReviewIsCurrent
 } from './application/sync-review-guard';
 import {commitWarningsAuditSuffix, SystemCommitPayloadCache} from './application/system-commit-service';
-import {startupCheckTimer, verificationSessionNotice} from './application/storage-verification';
+import {
+  checkNotes,
+  openedHealth,
+  startupCheckTimer,
+  switchedToFullAccess,
+  verificationSessionNotice,
+  withQuickOpenText
+} from './application/storage-verification';
+import {useStorageHealth} from './components/useStorageHealth';
 import {
   requestRestore,
   RestoreCancelledError,
@@ -328,7 +342,6 @@ import type {
   ReworkCandidate,
   ScanRejection,
   ScannedEvidence,
-  StorageHealth,
   StorageRoot,
   SyncCandidate,
   SyncNewUser
@@ -483,6 +496,7 @@ import {
   currentActor,
   isPortableRoot,
   lastFullAccessWatch,
+  lastStartChecks,
   leaseConfirmedAtMs,
   leaseHolderMessage,
   leaseRenewMs,
@@ -491,6 +505,8 @@ import {
   portableNetworkWriteTimeoutMs,
   portableRequest,
   renewOrReacquireLease,
+  afterStartChecks,
+  requireChecksForFullRescan,
   reportOperationalError,
   requireActiveLease,
   rootFor,
@@ -771,7 +787,9 @@ export default function Home() {
     clearOperationHistory
   } = useProcessingStatus();
   const [sessionChangeSummary, setSessionChangeSummary] = useState<SessionChangeSummary>({state: 'unavailable'});
-  const [storageHealth, setStorageHealth] = useState<Record<string, StorageHealth>>({});
+  const fullAccessActive = accessMode === 'full' && sessionState === 'active',
+    {storageHealth, healthOf, setStorageHealth, updateHealth, publishFailed, startChecksOpened, startChecksReported} =
+      useStorageHealth(fullAccessActive);
   // The last lease renewal that timed out or found the launcher busy, and the confirmed lease its grace period runs from.
   const [leaseRenewFailure, setLeaseRenewFailure] = useState<{error: unknown; confirmedAt: number | undefined} | null>(
     null
@@ -1128,6 +1146,7 @@ export default function Home() {
           } else {
             setLeaseRenewFailure(null);
             setFullAccessLost(fullAccessLostWarning(lastFullAccessWatch(root, sessionId)));
+            startChecksReported(systemId, lastStartChecks(root, sessionId));
           }
         })
         .catch(async error => {
@@ -1160,8 +1179,7 @@ export default function Home() {
   }, [accessMode, sessionId, sessionState, systems, users]);
   // A Full Access loss warning belongs to the session that had it: leaving Full Access or the active session clears it,
   // so a later Full Access session starts without it (adjusting state during render, as React recommends).
-  const fullAccessActive = accessMode === 'full' && sessionState === 'active',
-    [fullAccessWasActive, setFullAccessWasActive] = useState(fullAccessActive);
+  const [fullAccessWasActive, setFullAccessWasActive] = useState(fullAccessActive);
   if (fullAccessWasActive !== fullAccessActive) {
     setFullAccessWasActive(fullAccessActive);
     if (!fullAccessActive) setFullAccessLost(null);
@@ -1173,8 +1191,8 @@ export default function Home() {
     processingRunning.current = running;
   }, [processing]);
   // This effect intentionally runs once after hydration. It restores mappings and records only;
-  // Sync remains an explicit operator action. Full Access is activated only after database,
-  // backup, and audit integrity pass the startup health check.
+  // Sync remains an explicit operator action. Full Access opens after the quick check (or, when the launcher decides
+  // so, the complete one); the checks it leaves run in the background and Commit waits for them.
   useEffect(() => {
     if (!hydrated || accessMode === 'unselected' || !trackerWindow().__portableHost || mappingRestoreStarted.current)
       return;
@@ -1366,33 +1384,23 @@ export default function Home() {
           return;
         }
         try {
-          updateHealth(target, {
-            status: 'checking',
-            message: 'Checking records, backup, and audit log…'
-          });
-          const verification = await times.check(verifyMappedStorageHealth(root, target, true, true));
+          const verification = await withQuickOpenText(
+            message => updateHealth(target, {status: 'checking', message}),
+            times.check(verifyMappedStorageHealth(root, target, true, 'quick'))
+          );
+          // First, and never after the checks the launcher now runs in the background.
+          presentLastLogon(verification.lastLogon, target, restored.nextSystems);
           if (verification.manifest) await applyVerifiedSystemManifest(target, verification.manifest);
           recordVerificationRecovery(target, verification);
-          presentLastLogon(verification.lastLogon, target, restored.nextSystems);
           await loadOrganizations();
           lastActivity.current = Date.now();
           setSessionState('active');
           setSessionMessage(verificationSessionNotice(verification));
           setStorageHealth(current => ({
             ...current,
-            [target]: {
-              status: 'healthy',
-              lastSaved: verification.saved,
-              lastBackup: verification.backup,
-              message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked at start-up.${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}${times.statusNote(verification)}`
-            }
+            [target]: openedHealth(verification, times.statusNote(verification))
           }));
-          warnAuditFailure(
-            await appendAudit(
-              `FULL ACCESS SESSION START: startup health verified; manifest SHA-256 ${verification.manifestSha256}; selected saved folder mapping restored${times.auditSuffix(verification)}`,
-              target
-            )
-          );
+          warnAuditFailure(await appendAudit(times.sessionStart(verification), target));
         } catch (error) {
           if (organizationsFailed) {
             await releaseLease(root, sessionId);
@@ -1605,7 +1613,7 @@ export default function Home() {
     onError: async (context, error, fallback) =>
       (await reportOperationalError(context, error, effectiveSelected, {audit: false, fallback})).message
   });
-  const health = storageHealth[effectiveSelected] ?? {status: rootFor(effectiveSelected) ? 'healthy' : 'unmapped'},
+  const health = healthOf(effectiveSelected) ?? {status: rootFor(effectiveSelected) ? 'healthy' : 'unmapped'},
     snapshotView = isOfflineSnapshotSystem(effectiveSelected);
   async function saveOperatorIdentity(value: string) {
     const validation = validateOperatorFullName(value);
@@ -1685,15 +1693,19 @@ export default function Home() {
       trackerWindow().__trackerAccessMode = 'full';
       const lease = await acquireLeaseOrTakeOver(root, sessionId);
       if (!lease.acquired) throw new SessionLeaseLostError(leaseHolderMessage(lease));
+      let verification: StorageVerificationResult;
       try {
-        const verification = await verifyMappedStorageHealth(root, systemId, true, true);
+        verification = await withQuickOpenText(
+          message => updateHealth(systemId, {status: 'checking', message}),
+          verifyMappedStorageHealth(root, systemId, true, 'quick')
+        );
         if (verification.manifest) await applyVerifiedSystemManifest(systemId, verification.manifest);
         recordVerificationRecovery(systemId, verification);
         updateHealth(systemId, {
           status: 'healthy',
           lastSaved: verification.saved,
           lastBackup: verification.backup,
-          message: 'Checks passed. You have Full Access; other operators cannot edit while you hold it.'
+          message: `${verification.deferred ? '' : 'Checks passed. '}You have Full Access; other operators cannot edit while you hold it.`
         });
       } catch (error) {
         if (
@@ -1713,12 +1725,7 @@ export default function Home() {
       lastActivity.current = Date.now();
       setSessionState('active');
       setSessionMessage('');
-      warnAuditFailure(
-        await appendAudit(
-          'ACCESS MODE SWITCH: Read-Only Access changed to Full Access after integrity verification and exclusive editor-lease acquisition',
-          systemId
-        )
-      );
+      warnAuditFailure(await appendAudit(switchedToFullAccess(verification), systemId));
     } catch (error) {
       // Another operator having Full Access is not a storage failure: stay in Read-Only with storage healthy, say who has it, and write no error report.
       if (error instanceof SessionLeaseLostError) {
@@ -1789,12 +1796,6 @@ export default function Home() {
         {audit: false, fallback: 'The file is invalid or its integrity check failed.'}
       );
     }
-  }
-  function updateHealth(systemId: string, update: Partial<StorageHealth>) {
-    setStorageHealth(current => ({
-      ...current,
-      [systemId]: {...(current[systemId] ?? {status: 'unmapped'}), ...update}
-    }));
   }
   function offerReadOnlyRecovery(context: string, error: unknown, systemId: string) {
     const recovery = readOnlyRecoveryFor(systemId, context, error),
@@ -1881,6 +1882,8 @@ export default function Home() {
     );
   }
   function recordVerificationRecovery(systemId: string, result: StorageVerificationResult) {
+    // Every check that opens or keeps Full Access passes here; only a fast start leaves checks open.
+    startChecksOpened(systemId, result.deferred);
     if (result.backupRecoveryWarning)
       void reportOperationalError(
         'Storage check recovered from a damaged or incomplete backup.',
@@ -2286,14 +2289,14 @@ export default function Home() {
             decodeWorkspacePublicationProgress,
             64 * 1024
           );
-        if (progress.active) {
-          const detail = progress.filename
-            ? `Latest file: ${progress.filename}`
-            : progress.total
-              ? `${progress.total} evidence file${progress.total === 1 ? '' : 's'} planned.`
-              : 'Committing record changes.';
-          onPhase(publicationPhaseLabel(progress.phase), detail, progress.processed, progress.total, 'files');
-        }
+        if (progress.active)
+          onPhase(
+            publicationPhaseLabel(progress.phase),
+            publicationDetail(progress),
+            progress.processed,
+            progress.total,
+            'files'
+          );
       } catch (error) {
         if (signal.aborted) return;
         console.debug('Commit progress update was temporarily unavailable.', error);
@@ -2341,8 +2344,15 @@ export default function Home() {
     onPhase?: (phase: string, detail?: string, processed?: number, total?: number, unit?: string) => void,
     background?: BackgroundCommitRequest
   ): Promise<PreparedPublishResponse> {
-    const queued = await recordQueuedMoves(h, systemId, nextSystems, nextUsers, (done, total, label) =>
-      onPhase?.(queuedMovesPhase, label, done, total, 'requests')
+    const queued = await afterStartChecks(
+      h,
+      sessionId,
+      () =>
+        recordQueuedMoves(h, systemId, nextSystems, nextUsers, (done, total, label) =>
+          onPhase?.(queuedMovesPhase, label, done, total, 'requests')
+        ),
+      () => onPhase?.(publicationPhaseLabel('start-checks')),
+      signal
     );
     return withMoveWarnings(
       await publishRecords(h, systemId, queued.systems, queued.users, signal, onPhase, background),
@@ -2504,7 +2514,13 @@ export default function Home() {
     })();
     publicationBySystem.current.set(systemId, {stateHash, promise});
     try {
-      return await promise;
+      const result = await promise;
+      // The launcher copies nothing before the start-up checks have passed, so none is open after this Commit.
+      if (!result.noChanges) startChecksOpened(systemId);
+      return result;
+    } catch (error) {
+      publishFailed(systemId, error);
+      throw error;
     } finally {
       if (publicationBySystem.current.get(systemId)?.promise === promise) publicationBySystem.current.delete(systemId);
     }
@@ -2980,7 +2996,7 @@ export default function Home() {
             status: 'healthy',
             lastSaved: verification.saved,
             lastBackup: verification.backup,
-            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked at start-up.${firstMapNote}${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
+            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked at start-up.${firstMapNote}${checkNotes(verification)}`
           });
         } catch (error) {
           if (
@@ -3563,6 +3579,7 @@ export default function Home() {
     );
     try {
       finishLauncherOperation = await startLauncherProtectedOperation();
+      if (forceFull) await requireChecksForFullRescan(h, sessionId);
       const uncleared = await rememberSyncReview(systemId, null);
       if (uncleared) throw syncReviewNotCleared(uncleared.error);
       const prior = pendingSyncBySystem.current.get(systemId);
@@ -5534,6 +5551,10 @@ export default function Home() {
         updateHealth(systemId, {status: 'error', message: reported.detail});
         setSyncText('Sync');
         failProcessing('Sync Paused — Reconnect Required', reported.message);
+      } else if (error instanceof StartChecksRefusedError) {
+        // Nothing failed, so the health line stays about the checks.
+        setSyncText('Sync');
+        failProcessing(ended.refusedPhase, (await showOperationalError(ended.refused, error, systemId)).message);
       } else {
         const reported = await showOperationalError(`${ended.failed}${stopNote}`, error, systemId);
         updateHealth(systemId, {status: 'error', message: reported.detail});
@@ -7337,16 +7358,12 @@ export default function Home() {
         result.evidenceFastPath ? 'changes' : 'files'
       );
     } catch (error) {
-      const reported = await showOperationalError(
-        error instanceof CommitJobUnreachableError ? 'The Commit Session result is unknown.' : 'Commit Session failed.',
-        error,
-        systemId,
-        {
-          fallback: 'Your changes are kept in the local copy. Select Commit Session again to retry.'
-        }
-      );
+      const {phase, context} = commitFailureWords(error);
+      const reported = await showOperationalError(context, error, systemId, {
+        fallback: 'Your changes are kept in the local copy. Select Commit Session again to retry.'
+      });
       setSessionChangeSummary({state: 'attention', message: reported.detail});
-      failProcessing('Commit Failed', reported.message);
+      failProcessing(phase, reported.message);
     } finally {
       finishLauncherOperation?.();
       syncInProgress.current = false;
@@ -7483,7 +7500,7 @@ export default function Home() {
             status: 'healthy',
             lastSaved: verification.saved,
             lastBackup: verification.backup,
-            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked on reconnect.${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
+            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked on reconnect.${checkNotes(verification)}`
           });
         } catch (error) {
           await releaseLease(root, sessionId);
@@ -7702,7 +7719,7 @@ export default function Home() {
     startProcessing('Storage Verification', 'Checking the Records, Backup and Audit Log', 3, 'checks');
     try {
       const result = await verifyMappedStorageHealth(root, systemId, true),
-        detail = `Records, backup ${result.filename} and ${result.auditEntries} audit-log entries checked.${result.checksumInitialized ? ' First check recorded for these older records.' : ''}${result.backupRecoveryWarning ? ` ${result.backupRecoveryWarning}` : ''}`;
+        detail = `Records, backup ${result.filename} and ${result.auditEntries} audit-log entries checked.${checkNotes(result)}`;
       recordVerificationRecovery(systemId, result);
       updateProcessing('Recording Verification Result', 2, 3, detail, 'checks');
       updateHealth(systemId, {

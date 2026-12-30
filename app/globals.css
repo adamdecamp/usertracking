@@ -2703,6 +2703,11 @@ td small,
 .app:has(.access-mode-badge.read-only) .artifact-card > button {
   display: none;
 }
+/* A check under way or a problem is told in full: the line grows instead of being cut or running over the figures below. */
+.storage-health.checking .health-summary small,
+.storage-health.error .health-summary small {
+  display: block;
+}
 .storage-health.error .health-summary small {
   white-space: pre-wrap;
   overflow: visible;

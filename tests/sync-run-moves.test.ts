@@ -499,7 +499,9 @@ test('the automatic steps of a Sync give their queued paths to the review and lo
   assert.deepEqual(syncEndedEarly(false), {
     stopped: 'Sync was stopped. No scan results or record changes were applied.',
     paused: 'Sync paused because Full Access was lost. The saved records were not replaced.',
-    failed: 'Sync failed. The saved records were not replaced.'
+    failed: 'Sync failed. The saved records were not replaced.',
+    refusedPhase: 'Sync not started',
+    refused: 'Sync not started. No scan results or record changes were applied.'
   });
   assert.match(sync, /stopNote=isPortableRoot\(h\)\?queuedMovesStopNote:''/);
   // A Full Rescan that starts before a Commit cancels the moves that its settle step covers (local-first PR 9f).
@@ -518,7 +520,7 @@ test('a Full Rescan with the launcher records the queued file moves and saves th
     start = sync.slice(sync.indexOf('try{'), sync.indexOf('throwIfSyncCancelled(controller.signal)'));
   assert.equal(
     start,
-    "try{finishLauncherOperation=await startLauncherProtectedOperation();const uncleared=await rememberSyncReview(systemId,null);if(uncleared)throw syncReviewNotCleared(uncleared.error);const prior=pendingSyncBySystem.current.get(systemId);if(prior)await commitSyncRuns(h,prior.syncRunIds);pendingSyncBySystem.current.delete(systemId);setPendingSync(null);await persistSyncJob(h,syncJob);if(forceFull&&isPortableRoot(h)){({systems:baseSystems,users:baseUsers}=await recordQueuedMoves(h,systemId,baseSystems,baseUsers,(done,total,label)=>updateProcessing(queuedMovesPhase,done,total,label,'requests'),()=>(ended=syncEndedEarly(true)),true));const kept=queuedMovesKeptWarning(baseSystems,systemId);if(kept)notify(kept,'warning')}setFullRescanRun(forceFull);const shared=await readManifest(h,controller.signal,true);"
+    "try{finishLauncherOperation=await startLauncherProtectedOperation();if(forceFull)await requireChecksForFullRescan(h,sessionId);const uncleared=await rememberSyncReview(systemId,null);if(uncleared)throw syncReviewNotCleared(uncleared.error);const prior=pendingSyncBySystem.current.get(systemId);if(prior)await commitSyncRuns(h,prior.syncRunIds);pendingSyncBySystem.current.delete(systemId);setPendingSync(null);await persistSyncJob(h,syncJob);if(forceFull&&isPortableRoot(h)){({systems:baseSystems,users:baseUsers}=await recordQueuedMoves(h,systemId,baseSystems,baseUsers,(done,total,label)=>updateProcessing(queuedMovesPhase,done,total,label,'requests'),()=>(ended=syncEndedEarly(true)),true));const kept=queuedMovesKeptWarning(baseSystems,systemId);if(kept)notify(kept,'warning')}setFullRescanRun(forceFull);const shared=await readManifest(h,controller.signal,true);"
   );
   // Both requests of the run come after it, and the run reads the records that the drain saved.
   const read = sync.indexOf('const shared=await readManifest(h,controller.signal,true);'),
@@ -546,7 +548,9 @@ test('a Full Rescan with the launcher records the queued file moves and saves th
     paused:
       'Sync paused because Full Access was lost. Recording queued file moves ran first and saved the records. After that the saved records were not replaced.',
     failed:
-      'Sync failed. Recording queued file moves ran first and saved the records. After that the saved records were not replaced.'
+      'Sync failed. Recording queued file moves ran first and saved the records. After that the saved records were not replaced.',
+    refusedPhase: 'Sync stopped',
+    refused: 'Sync stopped. Recording queued file moves ran first and saved the records. No scan results were applied.'
   });
 });
 
