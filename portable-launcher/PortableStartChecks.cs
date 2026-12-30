@@ -12,8 +12,9 @@ using System.Text;
 // The checks are three stages: the records (the records catalog against its checksum file and every records section
 // against the catalog), the audit log (as a Full Access start checks it) and the backup (a usable snapshot, or a new
 // one made from the checked records). Each stage is pending until it has passed in this launcher run. The complete
-// check that opens Full Access (VerifyLatest) passes all three. Commit runs the stages that are still pending before
-// its first copy (EnsureStartChecks in PortableStartChecksGate.cs).
+// check (VerifyLatest) passes all three. A fast start (PortableStartQuick.cs) makes all three pending again and leaves
+// them to a background run. Commit waits for that run, and runs the stages that are still pending, before its first
+// copy (PortableStartChecksCommit.cs).
 //
 // Nothing is copied to a system folder whose stages have not all passed: Commit stops, every other request that
 // writes the system folder is answered 409 (LauncherPolicy.StartChecksGated), and the writers inside the launcher
@@ -288,7 +289,7 @@ internal sealed partial class PortableStorage
         {
             if (run.Failure != null)
                 return RememberedStartCheckFailure(run.Failure)
-                    + " This change to the system folder was not made. Select Verify to run the complete check again.";
+                    + " This change to the system folder was not made. Select Verify Storage to run the complete check again.";
             if (run.Passed)
                 return null;
             if (run.Active != null)
@@ -297,7 +298,7 @@ internal sealed partial class PortableStorage
         return FileIsAbsent(SystemFilePath(Root(systemId), ManifestFilename))
             ? null
             : "The start-up checks of the system folder have not finished, so this change to the system folder"
-                + " was not made. Select Verify to run the complete check, then try again.";
+                + " was not made. Select Verify Storage to run the complete check, then try again.";
     }
 
     private static string RememberedStartCheckFailure(StartCheckFailure failure)

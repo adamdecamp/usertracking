@@ -670,7 +670,7 @@ internal static partial class PortableStorageTests
                             + " and copied no records or documents: A records section failed its SHA-256 integrity check."
                             + " An earlier run of this Commit may already have written its records there. Your changes"
                             + " are kept in the local copy on this computer. If this does not clear, exit R.A.P.T.O.R."
-                            + " and open it again. If the check still fails then, this Commit ends, and Verify and the"
+                            + " and open it again. If the check still fails then, this Commit ends, and Verify Storage and the"
                             + " repair tools can be used.",
                 "A job that wrote its records in an earlier run pauses when the gate finds a damaged section. "
                     + third.Outcome

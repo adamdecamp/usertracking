@@ -11,8 +11,8 @@ using System.Threading;
 // PortableStartChecksAudit.cs): what it reads without a lock, how it ends, what the lease heartbeat says about it, that
 // it keeps nobody waiting and that it stops with Full Access. Problems it finds are in
 // PortableStartChecksRunFindingsTests.cs, a Commit beside it in PortableStartChecksRunCommitTests.cs, and what changes
-// under it in PortableStartChecksRunFolderTests.cs. Nothing in the launcher starts a run in this version, so the tests
-// start it. All names and files are synthetic.
+// under it in PortableStartChecksRunFolderTests.cs. The tests here start the run themselves; the start that does it is
+// in PortableStartQuickTests.cs. All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     internal static void RunStartChecksBackground(string parent)
@@ -26,6 +26,7 @@ internal static partial class PortableStorageTests
         RunBackgroundChecksFindings(parent);
         RunBackgroundChecksCommitCases(parent);
         RunBackgroundChecksChanges(parent);
+        RunStartQuick(parent);
     }
 
     // The files a run read, each with whether it held the system's lock then, and what a test does at each of them.

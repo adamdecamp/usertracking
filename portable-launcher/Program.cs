@@ -1151,7 +1151,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                     else if (action == "catalog-restore-previous" && parts[0] == "POST")
                         response = RestoreEarlierRecords(systemId, target);
                     else if (action == "workspace-publish" && parts[0] == "POST")
-                        response = storage.PublishWorkspace(systemId, requestBody);
+                        response = storage.PublishForSession(systemId, requestBody, leaseSession);
                     else if (action == "commit-start" && parts[0] == "POST")
                         response = StartCommitJob(systemId, requestBody, leaseSession, target);
                     else if (action == "commit-status" && parts[0] == "GET")
@@ -1176,7 +1176,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                         response = storage.VerifyLatest(
                             systemId,
                             QueryValue(target, "logical"),
-                            String.Equals(QueryValue(target, "audit"), "startup", StringComparison.Ordinal)
+                            QueryValue(target, "audit")
                         );
                     else if (action == "sync-cache-clear" && parts[0] == "POST")
                         response = storage.ClearEvidenceValidationCache(systemId);

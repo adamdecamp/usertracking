@@ -328,7 +328,7 @@ internal static partial class PortableStorageTests
                     )
                     && run.Message.EndsWith(
                         " An earlier run of this Commit may already have written its records there. Your changes are"
-                            + " kept in the local copy on this computer. Reconnect in Full Access or select Verify to"
+                            + " kept in the local copy on this computer. Reconnect in Full Access or select Verify Storage to"
                             + " run the complete check. After it passes, Commit again to finish.",
                         StringComparison.Ordinal
                     )

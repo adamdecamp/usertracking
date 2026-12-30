@@ -8,7 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 
 // The start-up checks of a system folder as one launcher run remembers them (PortableStartChecks.cs), the first part of
-// the Commit gate (EnsureStartChecks in PortableStartChecksGate.cs) and the choke point in front of every other
+// the Commit gate (EnsureStartChecks in PortableStartChecksCommit.cs) and the choke point in front of every other
 // request that writes the system folder (LauncherPolicy.StartChecksGated). A "new launcher run" here is a new
 // PortableStorage, or a new launcher context, on the same folders. The fixtures are in
 // PortableShareMovesCommitTests.cs, PortableStartChecksGateTests.cs and PortableStorageTests.cs; all names and files
@@ -139,7 +139,7 @@ internal static partial class PortableStorageTests
 
     private const string StartChecksPendingText =
         "The start-up checks of the system folder have not finished, so this change to the system folder was not made."
-        + " Select Verify to run the complete check, then try again.";
+        + " Select Verify Storage to run the complete check, then try again.";
 
     private static void RunStartChecksActionTable()
     {
@@ -293,7 +293,7 @@ internal static partial class PortableStorageTests
                     && told.StartsWith("A check of the system folder found a problem on ", StringComparison.Ordinal)
                     && told.EndsWith(
                         " UTC: Synthetic audit failure. This change to the system folder was not made."
-                            + " Select Verify to run the complete check again.",
+                            + " Select Verify Storage to run the complete check again.",
                         StringComparison.Ordinal
                     ),
                 "A remembered failure is what a refused request is told. " + told
@@ -575,7 +575,7 @@ internal static partial class PortableStorageTests
                         StringComparison.Ordinal
                     )
                     && again.EndsWith(
-                        " UTC: A records section failed its SHA-256 integrity check. Select Verify to run the complete"
+                        " UTC: A records section failed its SHA-256 integrity check. Select Verify Storage to run the complete"
                             + " check again. Your changes are kept in the local copy on this computer.",
                         StringComparison.Ordinal
                     )
@@ -1116,7 +1116,7 @@ internal static partial class PortableStorageTests
                     && ResponseBody(failed)
                         .EndsWith(
                             " UTC: Synthetic backup failure. This change to the system folder was not made. Select"
-                                + " Verify to run the complete check again.",
+                                + " Verify Storage to run the complete check again.",
                             StringComparison.Ordinal
                         )
                     && refusedCommit.StartsWith("HTTP/1.1 400", StringComparison.Ordinal)

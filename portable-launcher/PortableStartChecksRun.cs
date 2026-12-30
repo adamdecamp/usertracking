@@ -9,8 +9,8 @@ using System.Threading;
 // The background run of the start-up checks: a thread of the launcher that runs the stages which have not passed yet
 // (PortableStartChecksStages.cs), and what the lease heartbeat tells the page about them.
 //
-// Nothing in this version starts a run: only the tests call ScheduleStartChecks. Full Access still opens through the
-// complete check (VerifyLatest), which passes every stage.
+// A fast start (QuickOpen in PortableStartQuick.cs) starts it once Full Access is ready to open. The complete check
+// (VerifyLatest) passes every stage itself and starts none.
 //
 // The run
 // - takes no slot of the request queue. It reads without the system's lock (RootLock); it takes that lock to look at
@@ -226,9 +226,9 @@ internal sealed partial class PortableStorage
     }
 
     // For Commit, which holds the system's queue slot and no lock here. Waits for the active run, which then begins at
-    // once if it had not. Every few seconds it asks for Full Access, so a background Commit that is stopped, or that
-    // lost it, waits no longer. Returns the run Commit now has to make itself, or null when a run was waited for and what it
-    // left has to be looked at again.
+    // once if it had not. Every few seconds it asks for Full Access, so a Commit that lost it, or a background Commit
+    // that is stopped, waits no longer. Returns the run Commit now has to make itself, or null when a run was waited for
+    // and what it left has to be looked at again.
     private ActiveStartChecks JoinStartChecks(string systemId, StartChecksRun run, Action requireLease)
     {
         ActiveStartChecks active;

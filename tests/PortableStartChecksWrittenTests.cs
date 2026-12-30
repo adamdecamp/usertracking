@@ -194,7 +194,7 @@ internal static partial class PortableStorageTests
         Assert(
             job.LastError.EndsWith(
                 " An earlier run of this Commit may already have written its records there. Your changes are kept in the"
-                    + " local copy on this computer. Reconnect in Full Access or select Verify to run the complete"
+                    + " local copy on this computer. Reconnect in Full Access or select Verify Storage to run the complete"
                     + " check. After it passes, Commit again to finish.",
                 StringComparison.Ordinal
             ),
@@ -613,7 +613,7 @@ internal static partial class PortableStorageTests
 
     // The records are damaged while the launcher run that wrote them goes on. Its start-up checks had passed, so the
     // second part of the gate finds the damage and the job pauses, with the way out in its message. When R.A.P.T.O.R.
-    // is opened again the job ends, and Verify and the repair tools can be used.
+    // is opened again the job ends, and Verify Storage and the repair tools can be used.
     private static void RunWrittenJobSecondCheck(string parent)
     {
         PortableStorage first;
@@ -672,7 +672,7 @@ internal static partial class PortableStorageTests
                 paused.Phase == "paused"
                     && paused.LastError.EndsWith(
                         " If this does not clear, exit R.A.P.T.O.R. and open it again. If the check still fails then,"
-                            + " this Commit ends, and Verify and the repair tools can be used.",
+                            + " this Commit ends, and Verify Storage and the repair tools can be used.",
                         StringComparison.Ordinal
                     ),
                 "Damage found after the start-up checks passed pauses a job that wrote its records. " + paused.LastError

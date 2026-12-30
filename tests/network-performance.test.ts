@@ -300,10 +300,7 @@ test('startup reuses a recently fully verified audit checkpoint; explicit checks
     /cached = ReadAuditCheckpoint\(directory, true, false\);[\s\S]*?if \(cached != null && cached\.HistoryDueSinceUtc == null && AuditFullVerificationRecent\(cached, now, StartupAuditFullVerificationDays\)\)/,
     'startup reads every file length and time, never reads on from added entries, and uses the checkpoint only with no history due and a complete verification under 7 days old'
   );
-  assert.match(
-    launcher,
-    /VerifyLatest\(systemId, QueryValue\(target, "logical"\), String\.Equals\(QueryValue\(target, "audit"\), "startup", StringComparison\.Ordinal\)\)/
-  );
+  assert.match(launcher, /VerifyLatest\(systemId, QueryValue\(target, "logical"\), QueryValue\(target, "audit"\)\)/);
   assert.match(
     page,
     /verify\?logical=\$\{encodeURIComponent\(systemId\)\}&audit=\$\{startup\?'startup':'manual'\}/,
