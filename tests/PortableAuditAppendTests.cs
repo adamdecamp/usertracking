@@ -318,6 +318,173 @@ internal static partial class PortableStorageTests
             }
     }
 
+    // The first try never opened the file, and the audit lock was lost meanwhile: another computer appended its entry and
+    // its anchor, or made the day's file. The length comes from before that, so the append stops, for the anchor log and
+    // for a new day's file as well, and the next append goes on from the other computer's entry.
+    private static void RunAuditAppendFirstOpenFails(string parent)
+    {
+        foreach (bool anchors in new[] { true, false })
+            using (AuditAppendFixture fixture = NewAuditAppendFixture(parent, "first-open-" + anchors, anchors))
+            {
+                string path = null;
+                byte[] found = null;
+                string refusal = AuditAppendWith(
+                    anchors,
+                    (attempt, step, stream, bytes) =>
+                    {
+                        if (step == "open" && attempt == 1)
+                            throw new IOException("The network name is no longer available.");
+                        if (step != "open" || attempt != 2)
+                            return;
+                        PortableStorage.AuditAppendStepForTests = null;
+                        AppendOnAnotherComputer(fixture, "FROM ANOTHER COMPUTER");
+                        path = anchors ? fixture.Anchors : fixture.Newest;
+                        found = File.ReadAllBytes(path);
+                    },
+                    () => fixture.Storage.AppendAudit("audit-append", "NOT CONFIRMED")
+                );
+                Assert(
+                    refusal != null
+                        && refusal.StartsWith(
+                            "InvalidDataException: " + Path.GetFileName(path) + " was changed while",
+                            StringComparison.Ordinal
+                        )
+                        && File.ReadAllBytes(path).SequenceEqual(found),
+                    Path.GetFileName(path)
+                        + ": the append stops and leaves the other computer's line, and gave "
+                        + refusal
+                );
+                fixture.Storage.AppendAudit("audit-append", "GOES ON");
+                fixture.Storage.VerifyAuditLogs("audit-append");
+                Assert(
+                    AuditLinesWith(fixture, "FROM ANOTHER COMPUTER") == 1
+                        && AuditLinesWith(fixture, "NOT CONFIRMED") == (anchors ? 1 : 0)
+                        && AuditLinesWith(fixture, "GOES ON") == 1,
+                    Path.GetFileName(path) + ": the next append follows the other computer's entry."
+                );
+                AssertAuditAppendSound(fixture, "FIRST OPEN FAILED");
+            }
+    }
+
+    // This computer holds the audit lock file, so the other one appends in a copy of the folder, which is copied back.
+    private static void AppendOnAnotherComputer(AuditAppendFixture fixture, string action)
+    {
+        string copy = fixture.Folder + "-elsewhere",
+            cache = fixture.Folder + "-elsewhere-cache";
+        foreach (string file in Directory.GetFiles(fixture.Folder, "*", SearchOption.AllDirectories))
+        {
+            if (file.EndsWith(".lock", StringComparison.Ordinal))
+                continue;
+            string target = copy + file.Substring(fixture.Folder.Length);
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            File.Copy(file, target);
+        }
+        Directory.CreateDirectory(cache);
+        using (var other = new PortableStorage("DOMAIN\\operator-two", Path.Combine(cache, "mappings.json")))
+        {
+            other.Map("audit-append", copy);
+            other.AppendAudit("audit-append", action);
+        }
+        foreach (string file in Directory.GetFiles(Path.Combine(copy, "System", "Audit Logs"), "*.jsonl"))
+            File.Copy(file, Path.Combine(fixture.Directory, Path.GetFileName(file)), true);
+    }
+
+    // Another computer reads the file (Verify, the Audit Log viewer) from the second try on, until the clean-up has been
+    // tried once. The half line of the first try is then still taken out.
+    private static void RunAuditAppendReaderHolds(string parent)
+    {
+        using (AuditAppendFixture fixture = NewAuditAppendFixture(parent, "reader", true))
+            foreach (bool anchors in new[] { false, true })
+            {
+                string path = anchors ? fixture.Anchors : fixture.Newest,
+                    what = anchors ? "READ ANCHOR" : "READ ENTRY";
+                byte[] before = File.ReadAllBytes(path);
+                FileStream reader = null;
+                int last = 0;
+                string refusal = AuditAppendWith(
+                    anchors,
+                    (attempt, step, stream, bytes) =>
+                    {
+                        last = attempt;
+                        if (step == "write")
+                            WritePartOf(stream, bytes, 60);
+                        if (step == "open" && attempt == 2)
+                            reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                        if (step == "open" && attempt == 5)
+                            reader.Dispose();
+                    },
+                    () => fixture.Storage.AppendAudit("audit-append", what)
+                );
+                Assert(
+                    refusal != null
+                        && refusal.StartsWith("IOException: ", StringComparison.Ordinal)
+                        && last == 5
+                        && File.ReadAllBytes(path).SequenceEqual(before),
+                    what + ": the half line is taken out once the reader is done, and gave " + refusal
+                );
+                fixture.Storage.AppendAudit("audit-append", what + " GOES ON");
+                fixture.Storage.VerifyAuditLogs("audit-append");
+                AssertAuditAppendSound(fixture, what);
+            }
+    }
+
+    // Windows answers a question about a file on a share by its name from a memory some seconds old: the length and time
+    // from before another computer's newest entry. The append still goes on from that entry.
+    private static void RunAuditAppendOldStat(string parent)
+    {
+        foreach (string when in new[] { "checkpoint before it", "checkpoint at it", "newer day", "no checkpoint" })
+            using (
+                AuditAppendFixture fixture = NewAuditAppendFixture(
+                    parent,
+                    "old-" + when.Replace(' ', '-'),
+                    when != "newer day"
+                )
+            )
+            {
+                if (when == "newer day")
+                {
+                    fixture.Storage.VerifyAuditLogs("audit-append");
+                    AuditLine earlier = NewestAuditLine(fixture.Directory);
+                    AppendAuditLines(
+                        fixture.Directory,
+                        new[] { NextAuditLine(earlier, DateTime.UtcNow, "DOMAIN\\operator-two", "THEIR FIRST") }
+                    );
+                }
+                else if (when != "checkpoint at it")
+                    WriteAuditElsewhere(fixture.Directory, "THEIR FIRST");
+                if (when == "no checkpoint")
+                    File.Delete(AuditCheckpointPath(fixture.Storage, fixture.Directory));
+                string path = fixture.Newest,
+                    refusal;
+                var old = new FileInfo(path);
+                old.Refresh();
+                long oldLength = old.Length;
+                WriteAuditElsewhere(fixture.Directory, "THEIR SECOND");
+                PortableStorage.AuditStatForTests = asked => asked == path ? old : null;
+                try
+                {
+                    refusal = RefusalMessage(() => fixture.Storage.AppendAudit("audit-append", "OURS"));
+                }
+                finally
+                {
+                    PortableStorage.AuditStatForTests = null;
+                }
+                var files = (object[])SavedAuditCheckpoint(fixture.Storage, fixture.Directory)["files"];
+                Assert(
+                    refusal == null
+                        && old.Length == oldLength
+                        && Convert.ToInt64(((Dictionary<string, object>)files.Last())["length"])
+                            == new FileInfo(path).Length
+                        && AuditLinesWith(fixture, "THEIR SECOND") == 1
+                        && AuditLinesWith(fixture, "OURS") == 1,
+                    "An old length (" + when + ") does not stop the append, and gave " + refusal
+                );
+                refusal = RefusalMessage(() => fixture.Storage.VerifyAuditLogs("audit-append"));
+                Assert(refusal == null, "The complete check after an old length (" + when + ") gave " + refusal);
+                AssertAuditAppendSound(fixture, "OLD LENGTH");
+            }
+    }
+
     // The background Commit's line, whose append is asked for again after a stop.
     private static void RunAuditAppendJobLine(string parent)
     {
@@ -359,6 +526,9 @@ internal static partial class PortableStorageTests
         RunAuditAppendRetryOnce(parent);
         RunAuditAppendAllTriesFail(parent);
         RunAuditAppendForeignBytes(parent);
+        RunAuditAppendFirstOpenFails(parent);
+        RunAuditAppendReaderHolds(parent);
+        RunAuditAppendOldStat(parent);
         RunAuditAppendJobLine(parent);
     }
 }

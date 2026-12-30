@@ -11,8 +11,8 @@ using System.Threading;
 // PortableStorage.cs when appends stopped reading every daily audit file from the share.
 //
 // Every append goes to the newest day's file, and older days' files never change once their day has passed. So an
-// append lists the audit folder once and reads the length and modification time of the newest file only; older files'
-// values are remembered in the checkpoint.
+// append lists the audit folder once and reads the length and modification time of the newest file only (the length from
+// the opened file); older files' values are remembered in the checkpoint.
 //
 // When another computer has added entries since the checkpoint was saved (the newest file is longer, or newer days'
 // files follow it), an append checks the added entries only, as the continuation of the chain the checkpoint holds
@@ -21,7 +21,7 @@ using System.Threading;
 // and a last-logon read make the complete verification first, exactly as they did before the mark existed.
 //
 // A newest file with the same length and only a new modification time is accepted the same way: nothing was added, so
-// it is not opened, its new time is remembered and the checkpoint is marked "history due". A change inside it that
+// its content is not read, its new time is remembered and the checkpoint is marked "history due". A change inside it that
 // kept its length is therefore found by the next complete verification, not by that append.
 //
 // Any other difference (a file removed, renamed or inserted, a newest file that became shorter, added entries that do
@@ -34,6 +34,10 @@ internal sealed partial class PortableStorage
     // Called with "list:<folder>" for each listing of the daily audit files and "stat:<filename>" for each daily file
     // whose length and modification time are read from the share, so a test can count what an append reads.
     internal static Action<string> AuditShareProbeForTests { get; set; }
+
+    // Gives the answer for a daily file's length and time by its name, so a test can give an old one; null for the
+    // real answer.
+    internal static Func<string, FileInfo> AuditStatForTests { get; set; }
 
     private sealed class AuditFileStamp
     {
@@ -70,7 +74,7 @@ internal sealed partial class PortableStorage
         Action<string> probe = AuditShareProbeForTests;
         if (probe != null)
             probe("stat:" + Path.GetFileName(path));
-        var info = new FileInfo(path);
+        FileInfo info = (AuditStatForTests == null ? null : AuditStatForTests(path)) ?? new FileInfo(path);
         return new AuditFileStamp
         {
             Name = info.Name,
@@ -98,7 +102,9 @@ internal sealed partial class PortableStorage
     private static void AppendAuditEntries(AuditState state, string path, byte[] bytes)
     {
         AuditFileStamp known = FindAuditStamp(state, path);
-        AppendAuditBytes(path, bytes, known == null ? -1 : known.Length);
+        // Only a day that has no file yet is not among the verified files.
+        long start = known == null ? 0 : known.Length;
+        AppendAuditBytes(path, bytes, start);
         if (state.FileStamps == null)
             return;
         // The entries are already written, so a failed read of the new length and time must not fail the action; a
@@ -109,6 +115,7 @@ internal sealed partial class PortableStorage
         try
         {
             after = StampAuditFile(path);
+            after.Length = start + bytes.Length;
         }
         catch (IOException)
         {
@@ -363,6 +370,9 @@ internal sealed partial class PortableStorage
         for (int index = statAll ? 0 : Math.Max(0, known.Count - 1); index < known.Count; index++)
         {
             AuditFileStamp found = StampAuditFile(current[index]);
+            // An append writes at this length, so an old answer about it will not do.
+            if (tail && index == known.Count - 1)
+                found.Length = OpenedAuditFileLength(current[index], found.Length);
             if (found.Length == known[index].Length && found.ModifiedUnixMs == known[index].ModifiedUnixMs)
                 continue;
             // Only the newest remembered file may have grown or been written again, and only a tail read goes on.
@@ -390,7 +400,7 @@ internal sealed partial class PortableStorage
                 ContinueAuditChain(state, current, newest, covered, current.Length, -1, changed);
             else
             {
-                // Nothing was added to the newest remembered file, so it is not opened; its new time is taken over.
+                // Nothing was added to the newest remembered file, so it is not read; its new time is taken over.
                 if (changed != null)
                     state.FileStamps[newest] = changed;
                 ContinueAuditChain(state, current, newest + 1, 0, current.Length, -1, null);

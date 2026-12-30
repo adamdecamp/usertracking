@@ -249,6 +249,9 @@ internal sealed partial class PortableStorage : IDisposable
         public string HistoryDueSinceUtc;
         public string AnchorHash = AuditGenesisHash;
         public long AnchoredEntries;
+
+        // The length of the anchor log that EnsureAuditAnchor verified, with the anchors written since.
+        public long AnchorLength;
         public string LastLogonActor;
         public string LastLogonTimestamp;
         public string LastLogonAccessMode;
@@ -7573,10 +7576,9 @@ internal sealed partial class PortableStorage : IDisposable
                 { "signature", signatureText },
                 { "anchorHash", anchorHash },
             };
-            AppendAuditBytes(
-                Path.Combine(directory, AuditAnchorFilename),
-                Encoding.UTF8.GetBytes(json.Serialize(entry) + "\n")
-            );
+            byte[] line = Encoding.UTF8.GetBytes(json.Serialize(entry) + "\n");
+            AppendAuditBytes(Path.Combine(directory, AuditAnchorFilename), line, state.AnchorLength);
+            state.AnchorLength += line.Length;
             state.AnchorHash = anchorHash;
             state.AnchoredEntries = state.Entries;
         }
