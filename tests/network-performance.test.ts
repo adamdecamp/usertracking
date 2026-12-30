@@ -303,14 +303,20 @@ test('startup reuses a recently fully verified audit checkpoint; explicit checks
   assert.match(launcher, /VerifyLatest\(systemId, QueryValue\(target, "logical"\), QueryValue\(target, "audit"\)\)/);
   assert.match(
     page,
-    /verify\?logical=\$\{encodeURIComponent\(systemId\)\}&audit=\$\{startup\?'startup':'manual'\}/,
-    'every check sends the audit value the launcher requires; only startup reuses the checkpoint'
+    /verify\?logical=\$\{encodeURIComponent\(systemId\)\}&audit=\$\{startup==='quick'\?'quick':startup\?'startup':'manual'\}/,
+    'every check sends the audit value the launcher requires; only a start reuses the checkpoint'
   );
   assert.equal(
     (page.match(/verifyMappedStorageHealth\([^)]*,true,true\)/g) ?? []).length,
-    4,
-    'the four startup, mapped-folder, switch-to-Full-Access, and reconnect paths use the startup check (R.A.P.T.O.R. has no system switch)'
+    2,
+    'Map System Folder and Reconnect make the complete start-up check'
   );
+  assert.equal(
+    (page.match(/verifyMappedStorageHealth\([^)]*,true,'quick'\)/g) ?? []).length,
+    2,
+    'the launch and Switch to Full Access make the quick check'
+  );
+  assert.equal((page.match(/verifyMappedStorageHealth\(/g) ?? []).length, 6 + 1, 'six calls and the declaration');
   for (const explicit of [
     'async function verifyStorage',
     "updateProcessing('Checking the Restored Records and Audit Log'"

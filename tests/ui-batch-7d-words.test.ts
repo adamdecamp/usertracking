@@ -15,7 +15,10 @@ test('the status line names the records, backup and audit log, not checksums', (
   const card = read('../app/components/StorageHealthCard.tsx');
   assert.match(card, /:'Records and backups\.'\);/);
   assert.equal(
-    (page.match(/audit-log entries checked at start-up\./g) ?? []).length,
+    (
+      (page + read('../app/application/storage-verification.ts')).match(/audit-log entries checked at start-up\./g) ??
+      []
+    ).length,
     2,
     'both start-up paths use the same words'
   );

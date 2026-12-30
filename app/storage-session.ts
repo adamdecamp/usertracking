@@ -16,6 +16,7 @@ import {
   PortableRequestTimeoutError,
   PortableStorageBusyError,
   SessionLeaseLostError,
+  startChecksRefusal,
   type PortableRequestInit
 } from './portable-request-utils';
 import {storageWorkInProgress, type AccessMode} from './session-utils';
@@ -571,6 +572,8 @@ export async function reportOperationalError(
   systemId = trackerWindow().__activeSystemId,
   options?: {audit?: boolean; fallback?: string}
 ) {
+  const refusal = startChecksRefusal(error, context);
+  if (refusal) return refusal;
   const detail = errorDetail(error, options?.fallback),
     reportDetail = errorReportDetail(error, options?.fallback),
     root = systemId ? rootFor(systemId) : undefined,

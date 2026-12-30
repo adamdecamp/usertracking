@@ -10,7 +10,7 @@ import {
   type RuntimeDecoder
 } from '../infrastructure/runtime-decoders.ts';
 import type {PublishResponse} from '../infrastructure/portable-contracts.ts';
-import {movePhaseLabel} from './publication-progress.ts';
+import {movePhaseLabel, startChecksPhase, startChecksPhaseLabel} from './publication-progress.ts';
 
 /**
  * Background Commit (BG-3), the page's side. When the launcher offers it (workspace-status answers backgroundCommit
@@ -132,6 +132,7 @@ export const decodeCommitJobStatus: RuntimeDecoder<CommitJobStatus> = value => {
 /** The phases the status panel shows (Part 3 of the plan). */
 export type CommitPanelPhase =
   | 'Checking'
+  | typeof startChecksPhaseLabel
   | 'Recording queued file moves'
   | 'Preparing Evidence'
   | 'Moving files on the system folder'
@@ -147,6 +148,7 @@ export function commitPanelPhase(status: Pick<CommitJobStatus, 'phase' | 'progre
   if (status.phase === 'audit' || status.phase === 'marker-clear-pending' || status.phase === 'completed')
     return 'Finishing';
   if (status.phase !== 'publish' && status.phase !== 'paused') return 'Checking';
+  if (status.progressPhase === startChecksPhase) return startChecksPhaseLabel;
   return status.progressPhase === 'move-copy' || status.progressPhase === 'move-retire'
     ? movePhaseLabel(status.progressPhase)
     : status.progressPhase === 'evidence-copy'
@@ -162,6 +164,8 @@ export function commitPanelPhase(status: Pick<CommitJobStatus, 'phase' | 'progre
 export function commitPanelDetail(status: CommitJobStatus) {
   if (status.outcome === 'paused')
     return `Commit paused: ${status.error || 'waiting to retry'}${status.nextRetryUtc ? ` Next try at ${new Date(status.nextRetryUtc).toLocaleTimeString()}.` : ''} R.A.P.T.O.R. retries on its own; you may close this window.`;
+  if (status.phase === 'publish' && status.progressPhase === startChecksPhase)
+    return 'Records and documents are copied to the system folder after the checks pass. You may close this window; R.A.P.T.O.R. keeps working from the system tray.';
   return status.total
     ? `Publishing in the background: ${status.processed} of ${status.total} files. You may close this window; R.A.P.T.O.R. keeps publishing from the system tray.`
     : 'Publishing in the background. You may close this window; R.A.P.T.O.R. keeps publishing from the system tray.';

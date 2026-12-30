@@ -658,16 +658,21 @@ export async function verifyBrowserStorageHealth(
     backupRebuilt
   };
 }
+/**
+ * startup 'quick': checks before the answer only what Full Access needs to open, and the launcher runs the other checks
+ * in the background (the launch and Switch to Full Access). true: the complete check of a start (Map System Folder and
+ * Reconnect). false: the complete check with every audit file read (Verify Storage and the restore).
+ */
 export async function verifyMappedStorageHealth(
   root: StorageRoot,
   systemId: string,
   allowChecksumBootstrap = true,
-  startup = false
+  startup: boolean | 'quick' = false
 ): Promise<StorageVerificationResult> {
   if (isPortableRoot(root)) {
     const response = await portableRequest(
       root,
-      `verify?logical=${encodeURIComponent(systemId)}&audit=${startup ? 'startup' : 'manual'}`
+      `verify?logical=${encodeURIComponent(systemId)}&audit=${startup === 'quick' ? 'quick' : startup ? 'startup' : 'manual'}`
     );
     return decodeJsonResponse(response, 'Storage verification', decodeStorageVerificationResponse);
   }

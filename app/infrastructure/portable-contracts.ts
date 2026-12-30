@@ -562,8 +562,11 @@ export type StorageVerificationResponse = {
   filename: string;
   auditEntries: number;
   auditHeadHash: string;
-  /** full-chain: every audit file was read. verified-checkpoint: only the files' names, sizes and times were compared. */
-  auditVerification?: 'full-chain' | 'verified-checkpoint' | undefined;
+  /**
+   * full-chain: every audit file was read. verified-checkpoint: only the files' names, sizes and times were compared.
+   * new-lines: the entries added since this computer's last check were read.
+   */
+  auditVerification?: 'full-chain' | 'verified-checkpoint' | 'new-lines' | undefined;
   stageMilliseconds?: StorageVerificationStageMilliseconds | undefined;
   manifestSha256: string;
   lastLogon?: LastLogonRecord | undefined;
@@ -576,6 +579,10 @@ export type StorageVerificationResponse = {
   backupRecoveryWarning?: string | undefined;
   skippedBackupCount?: number | undefined;
   backupRebuilt?: boolean | undefined;
+  /** Checks were left to the launcher's background run (audit=quick); backup and filename are then empty. */
+  deferred?: boolean | undefined;
+  /** The records sections were read for this answer. */
+  recordsRead?: boolean | undefined;
 };
 export const decodeStorageVerificationResponse: RuntimeDecoder<StorageVerificationResponse> = value => {
   const context = 'Storage verification',
@@ -588,9 +595,10 @@ export const decodeStorageVerificationResponse: RuntimeDecoder<StorageVerificati
   if (
     auditVerification !== undefined &&
     auditVerification !== 'full-chain' &&
-    auditVerification !== 'verified-checkpoint'
+    auditVerification !== 'verified-checkpoint' &&
+    auditVerification !== 'new-lines'
   )
-    throw new RuntimeDecodeError(context, '$.auditVerification', 'full-chain or verified-checkpoint');
+    throw new RuntimeDecodeError(context, '$.auditVerification', 'full-chain, verified-checkpoint or new-lines');
   let stageMilliseconds: StorageVerificationStageMilliseconds | undefined;
   if (record.stageMilliseconds !== undefined) {
     const stages = objectValue(record.stageMilliseconds, context, '$.stageMilliseconds'),
@@ -622,7 +630,10 @@ export const decodeStorageVerificationResponse: RuntimeDecoder<StorageVerificati
     workspaceRebased: optionalBoolean(record, 'workspaceRebased', context),
     backupRecoveryWarning: optionalString(record, 'backupRecoveryWarning', context, 2000),
     skippedBackupCount: optionalNumber(record, 'skippedBackupCount', context),
-    backupRebuilt: optionalBoolean(record, 'backupRebuilt', context)
+    backupRebuilt: optionalBoolean(record, 'backupRebuilt', context),
+    // Anything but true is today's complete answer.
+    deferred: record.deferred === true,
+    recordsRead: record.recordsRead === true
   };
 };
 
