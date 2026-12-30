@@ -1128,6 +1128,10 @@ export default function Guide() {
             Consequential actions are written to <code>System/Audit Logs</code>.
           </li>
           <li>
+            Some audit lines, such as those about file moves made at Commit, are first kept protected on this computer.
+            The next Commit from this computer writes them to the audit log. All other audit lines are written at once.
+          </li>
+          <li>
             Audit entries use ISO 8601 UTC time, the operator&apos;s full name and verified Windows ID, sequence,
             previous hash, and entry hash.
           </li>
@@ -1140,10 +1144,12 @@ export default function Guide() {
             copies.
           </li>
           <li>
-            Use <b>View Audit Log</b> to verify the chain and review entries.
+            Use <b>View Audit Log</b> to verify the chain and review entries. Lines that still wait on this computer are
+            listed apart from the verified entries, under <b>Waiting for Commit</b>.
           </li>
           <li>
             Use <b>Export Independent Audit Receipt</b> to preserve the verified chain head outside the system folder.
+            The receipt does not cover lines that are waiting for Commit.
           </li>
         </ul>
         <h3>Backups and Recovery</h3>

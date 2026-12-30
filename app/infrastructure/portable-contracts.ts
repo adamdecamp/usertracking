@@ -309,7 +309,7 @@ export type WorkspaceStatusResponse = {
   pendingFileCount?: number | undefined;
   /** The SAAR copies among them. */
   pendingSaarCopyCount?: number | undefined;
-  /** True while audit lines of earlier file moves wait in the local copy; the next Commit writes them to the audit log. */
+  /** True while audit lines, about file moves or others, wait in the local copy; the next Commit writes them to the audit log. */
   moveAuditPending?: boolean | undefined;
   saved: string;
   backup: string;
@@ -850,6 +850,11 @@ export type PublishResponse = {
   archivedConflicts?: number | undefined;
   /** File moves the Commit left waiting because the saved Sync review they belong to can still be applied. */
   heldMoves?: number | undefined;
+  /**
+   * Set when audit lines waited on this computer or this Commit made some: whether they are now in the audit log. A
+   * background Commit does not set it, because it ends only once they are.
+   */
+  waitingAudit?: 'written' | 'waiting' | undefined;
 };
 export const decodePublishResponse: RuntimeDecoder<PublishResponse> = value => {
   const context = 'Workspace publication',
@@ -858,8 +863,11 @@ export const decodePublishResponse: RuntimeDecoder<PublishResponse> = value => {
       record.completionErrors === undefined
         ? undefined
         : stringArrayValue(record.completionErrors, context, '$.completionErrors', 10000, 500),
-    stateHash = optionalString(record, 'stateHash', context, 64);
+    stateHash = optionalString(record, 'stateHash', context, 64),
+    waitingAudit = optionalString(record, 'waitingAudit', context, 20);
   if (stateHash !== undefined && !sha256(stateHash)) throw new Error(`${context} returned an invalid state hash.`);
+  if (waitingAudit !== undefined && waitingAudit !== 'written' && waitingAudit !== 'waiting')
+    throw new Error(`${context} returned an unknown state of the waiting audit lines.`);
   return {
     saved: stringValue(record.saved, context, '$.saved', 50),
     backup: optionalString(record, 'backup', context, 50),
@@ -879,7 +887,8 @@ export const decodePublishResponse: RuntimeDecoder<PublishResponse> = value => {
     reusedFiles: optionalNumber(record, 'reusedFiles', context),
     archivedConflicts: optionalNumber(record, 'archivedConflicts', context),
     heldMoves:
-      record.moves === undefined ? undefined : optionalNumber(objectValue(record.moves, context), 'held', context)
+      record.moves === undefined ? undefined : optionalNumber(objectValue(record.moves, context), 'held', context),
+    ...(waitingAudit === undefined ? {} : {waitingAudit})
   };
 };
 

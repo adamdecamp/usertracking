@@ -193,7 +193,14 @@ import {normalizePrivilegedTypes, privilegedTypeMatches} from './privileged-type
 import {isLegacyImport, shouldReadPdfForFilenameNormalization, syncModeLabel, type SyncMode} from './sync-mode-utils';
 import {verifySyncProvenance} from './provenance-utils';
 import {saarEmailAdmission} from './saar-ingest-utils';
-import {waitingFilesText} from './application/commit-waiting';
+import {
+  auditLinesWaitText,
+  committedChanges,
+  commitWorkWords,
+  nothingCommittedWords,
+  nothingToPublishResponse,
+  publishedMessage
+} from './application/commit-summary';
 import {type SaarReadResult} from './application/saar-reader';
 import {saarReadFromFields} from './application/saar-read-result';
 import {createSyncDigests, digestOfCheckedBytes, type FileDigest} from './application/sync-file-digests';
@@ -1999,7 +2006,7 @@ export default function Home() {
                   message: status.interruptedRecovery
                     ? 'An interrupted Commit or file transaction is kept for recovery.'
                     : recordsClean && !clean
-                      ? 'Audit lines of earlier file moves wait for the next Commit.'
+                      ? auditLinesWaitText
                       : undefined
                 });
                 return;
@@ -2391,7 +2398,7 @@ export default function Home() {
       throwIfSyncCancelled(signal);
       if (status.backgroundCommit === true) backgroundCommitOffered.current.add(systemId);
       else backgroundCommitOffered.current.delete(systemId);
-      // Skipped only when these exact records were already saved locally, the launcher has no unpublished saves and current metadata, and no evidence work or file move audit line waits. (The launcher's own noChanges compares hashes in different formats, so it is used only by an older launcher.)
+      // Skipped only when these exact records were already saved locally, the launcher has no unpublished saves and current metadata, and no evidence work or audit line waits. (The launcher's own noChanges compares hashes in different formats, so it is used only by an older launcher.)
       const nothingToPublish =
         status.dirty === undefined || status.metadataCurrent === undefined
           ? status.noChanges
@@ -2409,30 +2416,10 @@ export default function Home() {
           lastBackup: status.backup || status.saved,
           message: 'No record or evidence changes are waiting in the local copy.'
         });
-        return {
-          saved: status.saved,
-          backup: status.backup,
-          unchanged: true,
-          noChanges: true,
-          evidenceFastPath: true,
-          stateHash,
-          publishedFiles: 0,
-          completedFiles: 0,
-          completionErrors: [],
-          compressedForPublication: 0,
-          deferredLocalPdfs: 0,
-          reusedFiles: 0,
-          archivedConflicts: 0
-        };
+        return nothingToPublishResponse(status, stateHash);
       }
-      onPhase?.(
-        'Preparing Evidence',
-        status.evidenceWorkPending
-          ? `${status.pendingEvidenceCount} indexed evidence file${status.pendingEvidenceCount === 1 ? ' is' : 's are'} pending or recovery work is required.`
-          : status.pendingFileCount
-            ? `Waiting in the local copy: ${waitingFilesText(status.pendingFileCount, status.pendingSaarCopyCount)}; evidence files are not processed.`
-            : 'Only records changed; evidence files are not processed.'
-      );
+      const work = commitWorkWords(status, committedStateHashes.current.get(systemId) === stateHash);
+      onPhase?.('Preparing Evidence', work.preparing);
       const {database, csv} = await systemCommitPayload(nextSystems, nextUsers, systemId);
       throwIfSyncCancelled(signal);
       // Background only when the caller asked for it and the launcher offers it (the version gate and Offline Files
@@ -2446,18 +2433,8 @@ export default function Home() {
         offered: backgroundCommitOffered.current,
         handedOff: commitHandedOff.current,
         foreground: async publish => {
-          onPhase?.(
-            'Committing to System Folder',
-            status.evidenceWorkPending
-              ? 'Copying and verifying pending evidence before committing the records.'
-              : 'Committing the changed records and backup without scanning evidence.'
-          );
-          updateHealth(systemId, {
-            status: 'saving',
-            message: status.evidenceWorkPending
-              ? 'Committing pending evidence and record changes to the system folder…'
-              : 'Committing record changes to the system folder…'
-          });
+          onPhase?.('Committing to System Folder', work.committing);
+          updateHealth(systemId, {status: 'saving', message: work.saving});
           const progressController = new AbortController(),
             stopProgress = () => progressController.abort();
           signal?.addEventListener('abort', stopProgress, {once: true});
@@ -2488,27 +2465,11 @@ export default function Home() {
       if (result.manifest && !result.noChanges) await applyVerifiedSystemManifest(systemId, result.manifest);
       else committedStateHashes.current.set(systemId, stateHash);
       onPhase?.('Finishing Commit', 'Recording the Commit on this computer.');
-      const deferredWarning = result.deferredLocalPdfs
-          ? ` ${result.deferredLocalPdfs} unfinished local PDF${result.deferredLocalPdfs === 1 ? ' remains' : 's remain'} available for Sync review.`
-          : '',
-        compressionSummary = result.compressedForPublication
-          ? ` ${result.compressedForPublication} associated PDF${result.compressedForPublication === 1 ? ' was' : 's were'} validated and zipped locally before upload.`
-          : '';
-      const completionWarning = result.completionErrors?.length
-        ? ` ${result.completionErrors.length} local warning${result.completionErrors.length === 1 ? ' needs' : 's need'} review. The Commit to the system folder succeeded.`
-        : '';
-      const message = result.noChanges
-        ? 'No changes to commit. Records and evidence files were not changed.'
-        : result.evidenceFastPath
-          ? result.unchanged && (result.publishedReports ?? 0) + (result.publishedErrorReports ?? 0)
-            ? 'Waiting reports were copied to the system folder. No record or evidence changes needed committing.'
-            : 'Record changes were committed. No evidence files needed processing.'
-          : `Session committed to the system folder. ${result.publishedFiles ?? 0} verified evidence file${result.publishedFiles === 1 ? '' : 's'} copied to the system folder; ${result.completedFiles ?? 0} local cop${result.completedFiles === 1 ? 'y was' : 'ies were'} moved to Complete.${compressionSummary}${result.reusedFiles ? ` ${result.reusedFiles} existing shared ZIP${result.reusedFiles === 1 ? ' was' : 's were'} reused.` : ''}${result.archivedConflicts ? ` ${result.archivedConflicts} routed or conflicting file cop${result.archivedConflicts === 1 ? 'y was' : 'ies were'} preserved with a review filename.` : ''}${completionWarning}${deferredWarning}`;
       updateHealth(systemId, {
         status: 'healthy',
         lastSaved: result.saved,
         lastBackup: result.backup ?? result.saved,
-        message
+        message: publishedMessage(result)
       });
       return result;
     })();
@@ -7326,28 +7287,12 @@ export default function Home() {
         warning = warningCount
           ? ` ${warningCount} warning${warningCount === 1 ? ' needs' : 's need'} review: ${details}`
           : '';
+      setSessionChangeSummary(committedChanges(result));
       if (result.noChanges) {
-        setSessionChangeSummary({
-          state: 'clean',
-          databaseChangePending: false,
-          pendingEvidenceCount: 0,
-          lastCommittedAt: result.saved
-        });
-        finishProcessing(
-          'No Pending Changes',
-          1,
-          1,
-          'There were no changes to commit. The system folder was not opened.',
-          'checks'
-        );
+        const words = nothingCommittedWords(result, handOff.started, warning);
+        finishProcessing(words.title, 1, 1, words.detail, 'checks');
         return;
       }
-      setSessionChangeSummary({
-        state: 'clean',
-        databaseChangePending: false,
-        pendingEvidenceCount: 0,
-        lastCommittedAt: result.saved
-      });
       finishProcessing(
         'Commit Complete',
         result.evidenceFastPath ? 1 : (result.publishedFiles ?? 0),

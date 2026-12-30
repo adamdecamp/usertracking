@@ -345,6 +345,11 @@ export type AuditViewEntry = {
   previousHash: string;
   entryHash: string;
 };
+/**
+ * An audit line kept on this computer until a Commit writes it to the audit log. timestampUtc is when it was kept; actor
+ * is "" for a line about a file move, which gets the operator who commits.
+ */
+export type WaitingAuditLine = {timestampUtc: string; actor: string; action: string};
 export type AuditViewResponse = {
   healthy: boolean;
   entries: number;
@@ -354,6 +359,10 @@ export type AuditViewResponse = {
   lastTimestamp?: string | null | undefined;
   headHash: string;
   recent: AuditViewEntry[];
+  /** How many lines wait for Commit on this computer; -1 when the launcher could not read them. */
+  waitingCount?: number | undefined;
+  /** The newest of them, newest first. */
+  waiting?: WaitingAuditLine[] | undefined;
 };
 export const decodeAuditViewResponse: RuntimeDecoder<AuditViewResponse> = value => {
   const context = 'Audit log view',
@@ -380,7 +389,20 @@ export const decodeAuditViewResponse: RuntimeDecoder<AuditViewResponse> = value 
         previousHash: stringValue(entry.previousHash, context, `${path}.previousHash`, 64),
         entryHash: stringValue(entry.entryHash, context, `${path}.entryHash`, 64)
       };
-    })
+    }),
+    ...(record.waitingCount === undefined
+      ? {}
+      : {
+          waitingCount: numberValue(record.waitingCount, context, '$.waitingCount', -1),
+          waiting: listValue(record.waiting, context, '$.waiting', 200, (item, path) => {
+            const line = objectValue(item, context, path);
+            return {
+              timestampUtc: stringValue(line.timestampUtc, context, `${path}.timestampUtc`, 100),
+              actor: textValue(line.actor, context, `${path}.actor`, 8192),
+              action: textValue(line.action, context, `${path}.action`, 8192)
+            };
+          })
+        })
   };
 };
 

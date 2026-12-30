@@ -275,3 +275,5 @@ tests/scan-rejection.test.ts
 tests/start-checks-routes.test.ts
 tests/start-checks-page.test.ts
 tests/start-checks-refusal.test.ts
+tests/commit-summary.test.ts
+tests/waiting-audit-shown.test.ts

@@ -332,7 +332,7 @@ internal sealed partial class PortableStorage
         }
         catch (Exception error)
         {
-            return "File move audit lines were not confirmed in the audit log; the next Commit tries again: "
+            return "Some audit lines were not confirmed in the audit log; the next Commit tries again: "
                 + CleanLine(error.Message, 240);
         }
     }

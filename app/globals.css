@@ -1314,6 +1314,15 @@ td small,
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
+.waiting-audit {
+  margin-bottom: 18px;
+}
+.waiting-audit .audit-list {
+  max-height: 30vh;
+}
+.waiting-audit .audit-list article {
+  border-style: dashed;
+}
 .dark .audit-summary span,
 .dark .audit-list article {
   border-color: var(--tone-700);
