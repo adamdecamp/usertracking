@@ -19,6 +19,12 @@ internal static partial class PortableStorageTests
         RunRepairKeepsLocalChanges(parent);
         RunRepairWithoutLocalCopy(parent);
         RunRepairShareError(parent);
+        RunRepairThenCommit(parent);
+        RunRepairHeadsBehind(parent);
+        RunRepairInterrupted(parent);
+        RunRepairJournals(parent);
+        RunRepairKeepsIntactEarlier(parent);
+        RunSaveRefusesDamagedSection(parent);
     }
 
     // A system folder saved twice, with a backup of each. The second save changed one organization only.
@@ -137,7 +143,7 @@ internal static partial class PortableStorageTests
                 shared,
                 "System",
                 "Database Catalogs",
-                "damaged-records-" + Sha256(damaged) + ".json"
+                "damaged-" + Sha256(damaged).Substring(0, 32) + ".json"
             );
             Assert(
                 File.Exists(kept) && File.ReadAllBytes(kept).SequenceEqual(damaged),
@@ -270,7 +276,7 @@ internal static partial class PortableStorageTests
             string before = RepairFiles(shared),
                 message = RepairError(() => storage.Restore(id, "system-1", backups.Last(), true));
             Assert(
-                message != null && message.Contains("Select a newer backup") && RepairFiles(shared) == before,
+                message != null && message.StartsWith(RepairCannotCombine) && RepairFiles(shared) == before,
                 "A backup that cannot be combined with the uncommitted changes restores nothing. " + message
             );
             storage.Restore(id, "system-1", backups[0], true);
@@ -281,6 +287,304 @@ internal static partial class PortableStorageTests
                     && verified.Contains("\"workspaceRebased\":true")
                     && storage.ReadWorkingManifest(id).Contains(local),
                 "The uncommitted change is kept through the repair."
+            );
+            // The local copy itself is damaged: the message says so, and a restore without it works.
+            File.WriteAllText(
+                (string)InvokePrivate(
+                    storage,
+                    "LocalWorkspaceManifestPath",
+                    (string)InvokePrivate(storage, "LocalWorkspaceRoot", id)
+                ) + ".sha256",
+                new string('0', 64)
+            );
+            File.WriteAllText(RepairSection(shared, "GOV"), "damaged");
+            message = RepairError(() => storage.Restore(id, "system-1", backups[0], true));
+            Assert(
+                message != null && message.StartsWith(RepairCannotCombine) && message.Contains("local copy failed"),
+                "A damaged local copy is named as the reason. " + message
+            );
+            storage.Restore(id, "system-1", backups[0]);
+            Assert(
+                storage.VerifyLatest(id, "system-1").Contains(RepairSecond)
+                    && RepairArchives(parent, id).Any(path => path.Contains("before-restore-")),
+                "The operator can restore without the local changes, which are kept."
+            );
+        }
+    }
+
+    private const string RepairCannotCombine =
+        "This backup cannot be combined with the changes on this computer that were not committed. Nothing was restored. ";
+
+    private static string[] RepairArchives(string parent, string id)
+    {
+        return Directory
+            .GetFiles(Path.Combine(parent, id), "*", SearchOption.AllDirectories)
+            .Where(path => path.Contains("Recovery Archives"))
+            .ToArray();
+    }
+
+    private static void RepairCommit(PortableStorage storage, string id)
+    {
+        storage.PublishWorkspace(
+            id,
+            Encoding.UTF8.GetBytes(
+                Json.Serialize(
+                    new Dictionary<string, object>
+                    {
+                        { "database", Json.DeserializeObject(storage.ReadWorkingManifest(id)) },
+                        { "csv", "header" },
+                    }
+                )
+            )
+        );
+    }
+
+    // After each repair in a Full Access session the operator edits the very record the repair changed and commits.
+    private static void RunRepairThenCommit(string parent)
+    {
+        foreach (string repair in new[] { "earlier", "backup", "damaged" })
+        {
+            string id = "repair-commit-" + repair,
+                shared;
+            using (PortableStorage storage = RepairStorage(parent, id, out shared))
+            {
+                storage.VerifyLatest(id, "system-1");
+                RepairLocalChange(storage, id, RepairSecond, "uncommitted@example.mil");
+                if (repair == "damaged")
+                    File.WriteAllText(RepairSection(shared, "GOV"), "damaged");
+                if (repair == "earlier")
+                    storage.RestorePreviousCatalog(id);
+                else
+                    storage.Restore(id, "system-1", RepairBackups(storage, id).Last());
+                Assert(
+                    storage.ReadWorkingManifest(id).Contains(RepairFirst)
+                        && RepairArchives(parent, id).Any(path => path.EndsWith(".zip")),
+                    repair + ": the local copy holds the restored records and the uncommitted change is kept aside."
+                );
+                RepairLocalChange(storage, id, RepairFirst, "after-repair@example.mil");
+                if (repair == "damaged")
+                    storage.VerifyLatest(id, "system-1");
+                RepairCommit(storage, id);
+                Assert(
+                    storage.VerifyLatest(id, "system-1").Contains("after-repair@example.mil")
+                        && storage.ReadManifest(id).Contains("after-repair@example.mil"),
+                    repair + ": the next Commit works."
+                );
+            }
+        }
+    }
+
+    // The heads one save behind the records in use: Restore Earlier Records goes back one save, not two, and the
+    // replaced records stay available.
+    private static void RunRepairHeadsBehind(string parent)
+    {
+        const string id = "repair-behind",
+            third = "third@example.mil";
+        string shared;
+        using (PortableStorage storage = RepairStorage(parent, id, out shared))
+        {
+            string heads = Path.Combine(shared, "System", "Database Catalogs", "catalog-heads.json");
+            byte[] older = File.ReadAllBytes(heads),
+                olderHash = File.ReadAllBytes(heads + ".sha256");
+            string[] copies = Directory.GetFiles(Path.GetDirectoryName(heads), "catalog-*.json");
+            Dictionary<string, byte[]> kept = copies.ToDictionary(path => path, File.ReadAllBytes),
+                sections = GateSections(shared).ToDictionary(path => path, File.ReadAllBytes);
+            storage.SaveManifest(id, MultiOrganizationDatabase(third));
+            // As a release before this one left them after a restore.
+            foreach (var file in kept.Concat(sections))
+                File.WriteAllBytes(file.Key, file.Value);
+            File.WriteAllBytes(heads, older);
+            File.WriteAllBytes(heads + ".sha256", olderHash);
+            var status = Decode(storage.ReadCatalogRecoveryStatus(id));
+            Assert(
+                (string)((Dictionary<string, object>)status["current"])["sha256"]
+                    == Sha256(File.ReadAllBytes(GateCatalog(shared))),
+                "The Recovery Center names the records in use as current."
+            );
+            storage.RestorePreviousCatalog(id);
+            Assert(storage.VerifyLatest(id, "system-1").Contains(RepairSecond), "It goes back one save only.");
+            storage.RestorePreviousCatalog(id);
+            Assert(storage.VerifyLatest(id, "system-1").Contains(third), "The replaced records can be brought back.");
+
+            PortableStorage.FailAfterStageForTests = "manifest-write";
+            try
+            {
+                storage.SaveManifest(id, MultiOrganizationDatabase("fourth@example.mil"));
+            }
+            catch (IOException) { }
+            finally
+            {
+                PortableStorage.FailAfterStageForTests = null;
+            }
+            storage.Map(id, shared);
+            storage.RestorePreviousCatalog(id);
+            Assert(
+                storage.VerifyLatest(id, "system-1").Contains(third),
+                "A save that stopped before the heads and was finished at start-up is followed by the save before it."
+            );
+        }
+    }
+
+    // A restore that stops before it writes must not make the damaged records pass as whole.
+    private static void RunRepairInterrupted(string parent)
+    {
+        foreach (bool earlier in new[] { false, true })
+        {
+            string id = "repair-stopped-" + (earlier ? "earlier" : "backup"),
+                shared;
+            using (PortableStorage storage = RepairStorage(parent, id, out shared))
+            {
+                string catalog = GateCatalog(shared),
+                    newest = RepairBackups(storage, id)[0],
+                    text = File.ReadAllText(catalog);
+                File.WriteAllText(
+                    catalog,
+                    text.Replace("\"updated\":\"20", "\"updated\":\"19"),
+                    new UTF8Encoding(false)
+                );
+                Assert(File.ReadAllText(catalog) != text, "The test changed the records file.");
+                PortableStorage.FailAfterStageForTests = "restore-before-write";
+                try
+                {
+                    if (earlier)
+                        storage.RestorePreviousCatalog(id);
+                    else
+                        storage.Restore(id, "system-1", newest);
+                    Assert(false, "The restore is interrupted.");
+                }
+                catch (IOException) { }
+                finally
+                {
+                    PortableStorage.FailAfterStageForTests = null;
+                }
+                storage.Map(id, shared);
+                Assert(
+                    RepairError(() => storage.VerifyLatest(id, "system-1")) != null
+                        && RepairError(() => storage.SaveManifest(id, MultiOrganizationDatabase("x@example.mil")))
+                            != null,
+                    id + ": the damaged records are still refused."
+                );
+            }
+        }
+    }
+
+    private static void RunRepairJournals(string parent)
+    {
+        const string id = "repair-journal",
+            third = "third@example.mil";
+        string shared;
+        using (PortableStorage storage = RepairStorage(parent, id, out shared))
+        {
+            string journals = Path.Combine(shared, "System", "Storage Transactions"),
+                bad = Path.Combine(journals, "transaction-" + new string('a', 32) + ".json"),
+                newest = RepairBackups(storage, id)[0];
+            PortableStorage.FailAfterStageForTests = "manifest-write-before-checksum";
+            try
+            {
+                storage.SaveManifest(id, MultiOrganizationDatabase(third));
+            }
+            catch (IOException) { }
+            finally
+            {
+                PortableStorage.FailAfterStageForTests = null;
+            }
+            // The journal is held: the restore stops, because it may show that the records are whole.
+            string journal = Directory.GetFiles(journals, "transaction-*.json").Single(),
+                before = RepairFiles(shared);
+            bool stopped = false;
+            using (new FileStream(journal, FileMode.Open, FileAccess.Read, FileShare.None))
+                try
+                {
+                    storage.Restore(id, "system-1", newest);
+                }
+                catch (IOException)
+                {
+                    stopped = true;
+                }
+            Assert(stopped && RepairFiles(shared) == before, "A held journal stops the restore.");
+            // Not held any more, and beside a damaged one: the save is finished, backed up and then replaced.
+            File.WriteAllText(bad, "{ damaged");
+            storage.Restore(id, "system-1", newest);
+            Assert(
+                storage.VerifyLatest(id, "system-1").Contains(RepairSecond)
+                    && !Directory.GetFiles(journals, "transaction-*.json").Any()
+                    && Directory.GetFiles(journals, "unreadable-*.json").Length == 1,
+                "No journal stops later saves, and the damaged one is kept under another name."
+            );
+            storage.RestorePreviousCatalog(id);
+            Assert(
+                storage.VerifyLatest(id, "system-1").Contains(third),
+                "The interrupted save was whole and is still available."
+            );
+            // Restore Earlier Records clears a journal nothing can finish, as Restore Backup does.
+            File.WriteAllText(GateCatalog(shared), "damaged");
+            File.WriteAllText(
+                bad,
+                "{\"version\":1,\"operation\":\"manifest-write\",\"source\":\"System/information-system-user-tracker.json\","
+                    + "\"destination\":\"System/information-system-user-tracker.json\",\"sourceHash\":\"b\",\"destinationHash\":\"c\"}"
+            );
+            storage.RestorePreviousCatalog(id);
+            storage.Map(id, shared);
+            storage.SaveManifest(id, MultiOrganizationDatabase("later@example.mil"));
+            Assert(
+                storage.VerifyLatest(id, "system-1").Contains("later@example.mil"),
+                "After the earlier records are restored the folder opens and saves work."
+            );
+        }
+    }
+
+    private static void RunRepairKeepsIntactEarlier(string parent)
+    {
+        const string id = "repair-intact";
+        string shared;
+        using (PortableStorage storage = RepairStorage(parent, id, out shared))
+        {
+            storage.SaveManifest(id, MultiOrganizationDatabase("third@example.mil"));
+            File.WriteAllText(RepairSection(shared, "LM"), "damaged");
+            storage.Restore(id, "system-1", RepairBackups(storage, id).Last());
+            Assert(storage.VerifyLatest(id, "system-1").Contains(RepairFirst), "The backup is restored.");
+            storage.RestorePreviousCatalog(id);
+            Assert(
+                storage.VerifyLatest(id, "system-1").Contains(RepairSecond),
+                "The last intact earlier records are kept, not the damaged ones."
+            );
+            // A catalog copy another program holds: the save works and nothing is pruned.
+            string heads = Path.Combine(shared, "System", "Database Catalogs", "catalog-heads.json");
+            string current = (string)((Dictionary<string, object>)Decode(File.ReadAllText(heads))["current"])["file"];
+            using (
+                new FileStream(
+                    Path.Combine(Path.GetDirectoryName(heads), current),
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.None
+                )
+            )
+                storage.SaveManifest(id, MultiOrganizationDatabase("held@example.mil"));
+            storage.RestorePreviousCatalog(id);
+            Assert(
+                storage.VerifyLatest(id, "system-1").Contains(RepairSecond),
+                "The sections of the held copy were not pruned."
+            );
+        }
+    }
+
+    // Only a restore writes a damaged section again. A Commit within ten minutes of a complete check meets no other
+    // check of the sections.
+    private static void RunSaveRefusesDamagedSection(string parent)
+    {
+        const string id = "repair-save";
+        string shared;
+        using (PortableStorage storage = RepairStorage(parent, id, out shared))
+        {
+            storage.VerifyLatest(id, "system-1");
+            File.WriteAllText(RepairSection(shared, "GOV"), "damaged");
+            string before = RepairFiles(shared);
+            RepairLocalChange(storage, id, RepairSecond, "x@example.mil");
+            Assert(
+                RepairError(() => RepairCommit(storage, id)) != null
+                    && RepairError(() => storage.SaveManifest(id, MultiOrganizationDatabase("x@example.mil"))) != null
+                    && RepairFiles(shared) == before,
+                "A save never writes over a damaged section."
             );
         }
     }

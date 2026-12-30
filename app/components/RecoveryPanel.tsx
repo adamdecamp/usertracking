@@ -24,6 +24,7 @@ export function RestoreModal({
   candidates,
   loading,
   saving,
+  guided,
   drill,
   drillLoading,
   onDrill,
@@ -32,6 +33,7 @@ export function RestoreModal({
   candidates: RestoreCandidate[];
   loading: boolean;
   saving: boolean;
+  guided: boolean;
   drill: RestoreDrillResult | null;
   drillLoading: boolean;
   onDrill: (filename: string) => void;
@@ -100,7 +102,10 @@ export function RestoreModal({
       </button>
       <p className="restore-warning">
         Restoring replaces the selected system&apos;s current records with the chosen backup. Evidence files are not
-        deleted.
+        deleted.{' '}
+        {guided
+          ? 'Uncommitted changes on this computer are combined with the backup; if they cannot be, you are asked first.'
+          : 'Uncommitted changes to records on this computer are replaced too; a copy is kept in Recovery Archives on this computer.'}
       </p>
       <div className="dialog-actions">
         <button

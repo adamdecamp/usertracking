@@ -48,7 +48,10 @@ internal sealed partial class PortableStorage
             return records;
         byte[] bytes = ReadAllBytesWithRetry(manifestPath, ManifestLimit);
         RefuseRecordsOfNewerRelease(bytes);
-        string kept = Path.Combine(CatalogRecoveryDirectory(root), "damaged-records-" + Sha256Bytes(bytes) + ".json");
+        string kept = Path.Combine(
+            CatalogRecoveryDirectory(root),
+            "damaged-" + Sha256Bytes(bytes).Substring(0, 32) + ".json"
+        );
         if (!File.Exists(kept))
             AtomicWrite(kept, bytes);
         return null;
@@ -89,52 +92,130 @@ internal sealed partial class PortableStorage
     }
 
     // Guided recovery keeps the changes on this computer that were not committed: the complete check after the restore
-    // combines them with the restored records. When that cannot be done nothing is written.
+    // combines them with the restored records. When that cannot be done nothing is written, and the page offers a
+    // restore that sets them aside (app/application/guided-restore.ts knows this message by its first sentence).
     private void RequireLocalChangesFitBackup(string systemId, Dictionary<string, object> restored)
     {
         string workspaceRoot = LocalWorkspaceRoot(systemId);
         LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
-        Dictionary<string, object> baseDatabase;
-        string baseSharedHash;
-        if (
-            state == null
-            || !state.Dirty
-            || !TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out baseDatabase, out baseSharedHash)
-        )
+        if (state == null || !state.Dirty)
             return;
+        string reason;
         try
         {
-            MergeLocalWorkspaceDatabase(
-                baseDatabase,
-                ReadLocalWorkspaceDatabase(workspaceRoot),
-                ObjectDictionary(json.DeserializeObject(json.Serialize(restored))),
-                (path, sha256, local) => IsMergedFile(systemId, path, sha256, local)
-            );
+            Dictionary<string, object> local = ReadLocalWorkspaceDatabase(workspaceRoot),
+                baseDatabase;
+            string baseSharedHash;
+            if (
+                TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out baseDatabase, out baseSharedHash)
+                && String.Equals(baseSharedHash, state.BaseSharedSha256, StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                MergeLocalWorkspaceDatabase(
+                    baseDatabase,
+                    local,
+                    CopyOfRecords(restored),
+                    (path, sha256, isLocal) => IsMergedFile(systemId, path, sha256, isLocal)
+                );
+                return;
+            }
+            reason = "The records they started from are missing or damaged on this computer.";
         }
         catch (InvalidDataException error)
         {
-            throw new InvalidDataException(
-                "This backup cannot be combined with the changes on this computer that were not committed. Nothing was restored. Select a newer backup. "
-                    + error.Message,
-                error
-            );
+            reason = error.Message;
         }
+        catch (FileNotFoundException error)
+        {
+            reason = error.Message;
+        }
+        throw new InvalidDataException(
+            "This backup cannot be combined with the changes on this computer that were not committed. Nothing was restored. "
+                + reason
+        );
     }
 
-    // A save that stopped part-way leaves a journal. One that can be finished is finished first, which alone can repair
-    // the records; one that cannot is removed once the restored records are written (RemoveRecordsJournals).
-    private void FinishJournalsBeforeRestore(string root)
+    private Dictionary<string, object> CopyOfRecords(Dictionary<string, object> records)
     {
+        return ObjectDictionary(json.DeserializeObject(json.Serialize(records)));
+    }
+
+    // A restore outside guided recovery replaces the uncommitted changes of this computer as well. They are copied to
+    // the local Recovery Archives first: the protected files as they are, and a review ZIP when they can be read.
+    private void SetLocalChangesAside(string systemId)
+    {
+        string workspaceRoot = LocalWorkspaceRoot(systemId);
+        LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
+        if (state == null || !state.Dirty)
+            return;
+        string archive = UniqueRecoveryPath(
+            RecoveryArchiveRoot(workspaceRoot),
+            "before-restore-" + RecoveryTimestamp()
+        );
+        Directory.CreateDirectory(archive);
+        HardenLocalWorkspaceAcl(archive);
+        foreach (
+            string path in new[] { LocalWorkspaceManifestPath(workspaceRoot), LocalWorkspaceBasePath(workspaceRoot) }
+        )
+        foreach (string file in new[] { path, path + ".sha256" })
+            if (File.Exists(file))
+                File.Copy(file, Path.Combine(archive, Path.GetFileName(file)));
+        Dictionary<string, object> local = null;
         try
         {
-            RecoverTransactions(root);
+            local = ReadLocalWorkspaceDatabase(workspaceRoot);
         }
         catch (InvalidDataException) { }
+        catch (FileNotFoundException) { }
+        if (local != null)
+            CreateLegacyWorkspaceReviewPackage(
+                systemId,
+                systemId,
+                new LegacyWorkspaceRecoveryState
+                {
+                    WorkspaceRoot = workspaceRoot,
+                    WorkspaceState = state,
+                    LocalDatabase = local,
+                }
+            );
+        AppendAudit(
+            systemId,
+            "RESTORE STARTED: the uncommitted changes on this computer were copied to "
+                + Path.GetFileName(archive)
+                + " in its local Recovery Archives before the records are replaced"
+        );
     }
 
-    // The restored records replaced whatever an interrupted save of the records left, so its journal, which would
-    // otherwise stop every later save, has nothing more to say. Journals of other files stay.
-    private void RemoveRecordsJournals(string root)
+    // The restored records are the local copy's records and its starting point, as the page shows them. Without this
+    // the next Commit is refused, and an edit to a record that the restore changed can no longer be combined. New
+    // Documents and file moves that wait stay waiting; a move the restored records overtook goes to review.
+    private void StartLocalCopyAtRestoredRecords(
+        string systemId,
+        Dictionary<string, object> written,
+        string sharedSha256
+    )
+    {
+        string workspaceRoot = LocalWorkspaceRoot(systemId);
+        LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
+        if (state == null)
+            return;
+        Dictionary<string, object> local = CopyOfRecords(written),
+            before;
+        string beforeHash;
+        if (state.PendingMoveCount != 0 && TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out before, out beforeHash))
+            try
+            {
+                ReviewShareMovesAfterRebase(systemId, before, written, local);
+            }
+            // A damaged map of local files stops the next Commit, which says so.
+            catch (InvalidDataException) { }
+        WriteLocalWorkspaceDatabase(workspaceRoot, local, sharedSha256, state.Dirty);
+        WriteLocalWorkspaceBaseDatabase(workspaceRoot, CopyOfRecords(written), sharedSha256);
+    }
+
+    // The journals in the system folder, each with what it holds, or null when it is no journal that can be read. A
+    // file error is thrown: an unread journal may be the one that shows the records are whole.
+    private IEnumerable<KeyValuePair<string, Dictionary<string, object>>> StorageJournals(string root)
     {
         foreach (
             string path in Directory
@@ -146,20 +227,117 @@ internal sealed partial class PortableStorage
                 .ToArray()
         )
         {
-            object operation;
+            string text = Encoding.UTF8.GetString(ReadAllBytesWithRetry(path, 1024 * 1024));
+            Dictionary<string, object> item = null;
             try
             {
-                Dictionary<string, object> item = ObjectDictionary(json.DeserializeObject(ReadText(path, 1024 * 1024)));
-                if (!item.TryGetValue("operation", out operation))
-                    continue;
+                item = json.DeserializeObject(text) as Dictionary<string, object>;
             }
-            catch (Exception)
-            {
-                continue;
-            }
-            if (String.Equals(operation as string, "manifest-write", StringComparison.Ordinal))
-                CompleteTransaction(path);
+            catch (ArgumentException) { }
+            catch (InvalidOperationException) { }
+            yield return new KeyValuePair<string, Dictionary<string, object>>(path, item);
         }
+    }
+
+    private static bool IsRecordsJournal(Dictionary<string, object> journal)
+    {
+        object operation;
+        return journal != null
+            && journal.TryGetValue("operation", out operation)
+            && String.Equals(operation as string, "manifest-write", StringComparison.Ordinal);
+    }
+
+    // A save that wrote its records but stopped before their checksum left whole records. It is finished before a
+    // restore looks at them.
+    private void FinishRecordsJournals(string root, string manifestPath)
+    {
+        foreach (var journal in StorageJournals(root).Where(item => IsRecordsJournal(item.Value)).ToArray())
+        {
+            object destinationHash;
+            string live = File.Exists(manifestPath)
+                ? Sha256Bytes(ReadAllBytesWithRetry(manifestPath, ManifestLimit))
+                : "";
+            if (
+                !journal.Value.TryGetValue("destinationHash", out destinationHash)
+                || !String.Equals(live, destinationHash as string, StringComparison.OrdinalIgnoreCase)
+            )
+                continue;
+            WriteManifestChecksum(manifestPath, live);
+            EnsureCatalogRecoveryHeads(root, manifestPath);
+            CompleteTransaction(journal.Key);
+        }
+    }
+
+    // The restored records replaced whatever an interrupted save of the records left, so its journal, which would
+    // otherwise stop every later save, has nothing more to say. A journal that is itself damaged is renamed and kept,
+    // as nothing could ever finish it. Journals of other files stay.
+    private void RemoveRecordsJournals(string root)
+    {
+        foreach (var journal in StorageJournals(root).ToArray())
+            if (IsRecordsJournal(journal.Value))
+                CompleteTransaction(journal.Key);
+            else if (journal.Value == null)
+            {
+                string directory = Path.GetDirectoryName(journal.Key);
+                File.Move(
+                    journal.Key,
+                    Path.Combine(directory, Path.GetFileName(journal.Key).Replace("transaction-", "unreadable-"))
+                );
+                RefreshTransactionPendingMarker(directory);
+            }
+    }
+
+    // The records Restore Earlier Records brings back. Normally the heads name the records in use as current. When
+    // they are one save behind (a save that stopped, or a restore by an older release), their current records are the
+    // earlier ones. The records in use are known by their checksum file, also when they are damaged.
+    private static bool HeadsAreBehind(string manifestPath, CatalogRecoveryHead current)
+    {
+        string inUse;
+        try
+        {
+            inUse = ReadManifestChecksumHash(manifestPath, true);
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+        return IsSha256(inUse) && !String.Equals(inUse, current.Sha256, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // The newest records the heads name, other than exceptSha256, that can still be read completely. Kept as the
+    // earlier records when a restore replaces damaged ones; null when there are none.
+    private CatalogRecoveryHead IntactEarlierHead(string root, string exceptSha256)
+    {
+        string headsPath = CatalogHeadsPath(root);
+        if (!File.Exists(headsPath))
+            return null;
+        byte[] bytes = ReadAllBytesWithRetry(headsPath, CatalogHeadsLimit);
+        foreach (string key in new[] { "current", "previous" })
+            try
+            {
+                object value;
+                Dictionary<string, object> heads = ObjectDictionary(
+                    json.DeserializeObject(Encoding.UTF8.GetString(bytes))
+                );
+                if (!heads.TryGetValue(key, out value) || value == null)
+                    continue;
+                CatalogRecoveryHead head = ParseCatalogHead(ObjectDictionary(value));
+                string path = Path.Combine(CatalogRecoveryDirectory(root), head.File),
+                    storedMinimum;
+                if (String.Equals(head.Sha256, exceptSha256, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+                    continue;
+                byte[] catalog = ReadAllBytesWithRetry(path, ManifestLimit);
+                if (!String.Equals(Sha256Bytes(catalog), head.Sha256, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                ReadDatabaseManifest(root, Encoding.UTF8.GetString(catalog), out storedMinimum);
+                return head;
+            }
+            catch (Exception error)
+            {
+                if (error is IOException || error is UnauthorizedAccessException || error is OutOfMemoryException)
+                    throw;
+            }
+        return null;
     }
 
     private Dictionary<string, object> ReadEarlierRecords(string root, byte[] bytes, out string storedMinimum)

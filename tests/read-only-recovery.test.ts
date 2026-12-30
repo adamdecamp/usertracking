@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
+import {requestRestore} from '../app/application/guided-restore.ts';
 import {readOnlyRecoveryFor} from '../app/application/read-only-recovery.ts';
 
 const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8');
@@ -129,9 +130,42 @@ test('guided recovery keeps the uncommitted changes and shows the records the ch
     page.indexOf('async function restoreBackup('),
     page.indexOf('async function verifyStorage(')
   );
-  assert.match(restore, /recovering\?'&keep=local':''/);
+  assert.match(restore, /recovering\?requestConfirmation:undefined/);
+  // The restore is in the audit log before the check after it can fail.
+  assert.ok(restore.indexOf('restoreAudit(') < restore.indexOf('verifyMappedStorageHealth('));
   // The local copy is written from the backup only outside guided recovery; there the complete check makes it.
   assert.match(restore, /if\(!recovering\)await writeSystemManifest\(/);
   assert.match(restore, /applyVerifiedSystemManifest\(systemId,verification\.manifest\)/);
   assert.match(restore, /if\(!recovering\)\{setSystems\(restoredSystems\)/);
+});
+
+test('guided recovery restores without the uncommitted changes only when the operator agrees', async () => {
+  const refusal = new Error(
+      'This backup cannot be combined with the changes on this computer that were not committed. Nothing was restored. The local copy failed its SHA-256 integrity check.'
+    ),
+    run = async (error: Error | null, answer: boolean) => {
+      const sent: string[] = [];
+      await requestRestore(
+        async action => {
+          sent.push(action);
+          if (action.endsWith('&keep=local') && error) throw error;
+          return new Response('{}');
+        },
+        'system-1',
+        'a b.json.gz',
+        async () => answer
+      );
+      return sent;
+    },
+    plain = 'restore?logical=system-1&file=a%20b.json.gz';
+  assert.deepEqual(await run(null, false), [`${plain}&keep=local`]);
+  assert.deepEqual(await run(refusal, true), [`${plain}&keep=local`, plain]);
+  await assert.rejects(run(refusal, false), /Nothing was restored/);
+  await assert.rejects(run(new Error('The system folder is unavailable.'), true), /unavailable/);
+  assert.ok(
+    readFileSync(new URL('../portable-launcher/PortableRecordsRepair.cs', import.meta.url), 'utf8').includes(
+      refusal.message.split(' Nothing')[0]!
+    ),
+    'The launcher sends the sentence the page looks for.'
+  );
 });

@@ -300,6 +300,7 @@ import {
 } from './application/sync-review-guard';
 import {commitWarningsAuditSuffix, SystemCommitPayloadCache} from './application/system-commit-service';
 import {startupCheckTimer, verificationSessionNotice} from './application/storage-verification';
+import {requestRestore, restoreAudit, restoreFailure} from './application/guided-restore';
 import {validateOperatorFullName} from './operator-identity';
 import type {
   ArchiveCandidate,
@@ -7593,7 +7594,8 @@ export default function Home() {
       root = rootFor(systemId);
     if (!root) return;
     const recovering = accessMode === 'read-only' && readOnlyRecovery?.systemId === systemId;
-    let recoveryLease = false;
+    let recoveryLease = false,
+      restored = false;
     setRestoreSaving(true);
     startProcessing('Restore Backup', 'Verifying Selected Backup', 4, 'steps');
     try {
@@ -7610,12 +7612,14 @@ export default function Home() {
       let created = restoreCandidates.find(item => item.filename === filename)?.created ?? new Date().toISOString(),
         data: {systems: SystemRecord[]; users: UserRecord[]; recognitionAliases: RecognitionAlias[]};
       if (isPortableRoot(root)) {
-        const response = await portableRequest(
-            root,
-            `restore?logical=${encodeURIComponent(systemId)}&file=${encodeURIComponent(filename)}${recovering ? '&keep=local' : ''}`,
-            {method: 'POST'}
-          ),
-          normalized = decodeTrackerManifest(await response.json());
+        const response = await requestRestore(
+          (action, init) => portableRequest(root, action, init),
+          systemId,
+          filename,
+          recovering ? requestConfirmation : undefined
+        );
+        restored = true;
+        const normalized = decodeTrackerManifest(await response.json());
         if (!normalized || normalized.systems.length !== 1 || normalized.systems[0]?.id !== systemId)
           throw new Error('The restored records are invalid.');
         data = stripDemoData(normalized);
@@ -7633,14 +7637,16 @@ export default function Home() {
           ...recognitionAliases.filter(item => item.systemId !== systemId),
           ...data.recognitionAliases
         ];
-      // In guided recovery the check below makes the local copy: it combines the changes not committed on this computer
-      // with the restored records, and it also works on a computer that has no local copy yet.
+      warnAuditFailure(await appendAudit(restoreAudit(filename, created, data.users.length, recovering), systemId));
+      let restoredCount = data.users.length;
+      // In guided recovery the check below makes the local copy, also on a computer that has none yet.
       if (!recovering)
         await writeSystemManifest(root, systemId, restoredSystems, restoredUsers, undefined, restoredAliases);
       else {
         updateProcessing('Checking the Restored Records and Audit Log', 3, 4, filename, 'steps');
         const verification = await verifyMappedStorageHealth(root, systemId, true);
-        if (verification.manifest) await applyVerifiedSystemManifest(systemId, verification.manifest);
+        if (verification.manifest)
+          restoredCount = (await applyVerifiedSystemManifest(systemId, verification.manifest)).users.length;
         recordVerificationRecovery(systemId, verification);
         setAccessMode('full');
         setReadOnlyRecovery(null);
@@ -7662,15 +7668,9 @@ export default function Home() {
         setRecognitionAliases(restoredAliases);
         setSelected(systemId);
       }
-      warnAuditFailure(
-        await appendAudit(
-          `RESTORE BACKUP: ${filename}; snapshot ${created}; restored ${data.users.length} users${recovering ? '; guided Read-Only recovery completed' : ''}`,
-          systemId
-        )
-      );
       setModal(null);
       setSyncText('Sync');
-      finishProcessing('Restore Complete', 4, 4, `${data.users.length} user records restored.`, 'steps');
+      finishProcessing('Restore Complete', 4, 4, `${restoredCount} user records in use.`, 'steps');
     } catch (error) {
       if (recovering) {
         if (recoveryLease) await releaseLease(root, sessionId).catch(() => undefined);
@@ -7679,9 +7679,9 @@ export default function Home() {
         setAccessMode('read-only');
         setSessionState('active');
       }
-      const reported = await showOperationalError('Backup restoration failed.', error, systemId);
+      const reported = await showOperationalError(restoreFailure(restored), error, systemId);
       updateHealth(systemId, {status: 'error', message: reported.detail});
-      failProcessing('Restore Failed', reported.message);
+      failProcessing(restored ? 'Backup Restored, Not Yet Checked' : 'Restore Failed', reported.message);
     } finally {
       setRestoreSaving(false);
     }
@@ -8487,6 +8487,7 @@ export default function Home() {
                 candidates={restoreCandidates}
                 loading={restoreLoading}
                 saving={restoreSaving}
+                guided={accessMode === 'read-only'}
                 drill={restoreDrill}
                 drillLoading={restoreDrillLoading}
                 onDrill={filename => void runRestoreDrill(filename)}

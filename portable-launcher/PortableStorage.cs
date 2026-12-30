@@ -2685,6 +2685,7 @@ internal sealed partial class PortableStorage : IDisposable
     }
 
     // keepLocalChanges: guided recovery, which combines this computer's uncommitted changes with the restored records.
+    // Without it they are set aside and the local copy starts again from the restored records.
     public string Restore(string systemId, string logicalSystemId, string filename, bool keepLocalChanges = false)
     {
         ValidateSystemId(logicalSystemId);
@@ -2708,20 +2709,25 @@ internal sealed partial class PortableStorage : IDisposable
             if (keepLocalChanges)
                 RequireLocalChangesFitBackup(systemId, restored);
             string manifestPath = SystemFile(Root(systemId), ManifestFilename);
-            FinishJournalsBeforeRestore(Root(systemId));
-            if (File.Exists(manifestPath))
-            {
-                Dictionary<string, object> current = RecordsBeforeRestore(Root(systemId), manifestPath);
-                if (current != null)
-                    CreateSnapshot(directory, current, true);
-            }
+            FinishRecordsJournals(Root(systemId), manifestPath);
+            Dictionary<string, object> current = File.Exists(manifestPath)
+                ? RecordsBeforeRestore(Root(systemId), manifestPath)
+                : null;
+            if (current != null)
+                CreateSnapshot(directory, current, true);
+            if (!keepLocalChanges)
+                SetLocalChangesAside(systemId);
             string now = DateTime.UtcNow.ToString("o");
             restored["updated"] = now;
             string restoredText = json.Serialize(restored);
             HashSet<string> activeShardFiles;
             byte[] restoredBytes = BuildShardedManifest(Root(systemId), restored, now, out activeShardFiles, true);
-            string destinationHash = Sha256Bytes(restoredBytes),
-                transaction = BeginTransaction(
+            string destinationHash = Sha256Bytes(restoredBytes);
+            CatalogRecoveryHead previousCatalog =
+                current != null
+                    ? CaptureCatalogRecoveryHead(Root(systemId), manifestPath)
+                    : IntactEarlierHead(Root(systemId), destinationHash);
+            string transaction = BeginTransaction(
                     Root(systemId),
                     "manifest-write",
                     manifestPath,
@@ -2729,7 +2735,7 @@ internal sealed partial class PortableStorage : IDisposable
                     TryFileHash(manifestPath),
                     destinationHash
                 );
-            CatalogRecoveryHead previousCatalog = CaptureCatalogRecoveryHead(Root(systemId), manifestPath);
+            FailAfter("restore-before-write");
             try
             {
                 AtomicWrite(manifestPath, restoredBytes);
@@ -2745,6 +2751,8 @@ internal sealed partial class PortableStorage : IDisposable
                 CompleteTransaction(transaction);
                 RemoveRecordsJournals(Root(systemId));
                 PruneManifestShardFiles(Root(systemId), activeShardFiles);
+                if (!keepLocalChanges)
+                    StartLocalCopyAtRestoredRecords(systemId, restored, destinationHash);
             }
             catch
             {
@@ -10198,17 +10206,22 @@ internal sealed partial class PortableStorage : IDisposable
                 }
                 string currentHash = Sha256Bytes(File.ReadAllBytes(destination));
                 if (
-                    (
-                        !String.IsNullOrEmpty(destinationHash)
-                        && String.Equals(currentHash, destinationHash, StringComparison.OrdinalIgnoreCase)
-                    )
-                    || (
-                        !String.IsNullOrEmpty(sourceHash)
-                        && String.Equals(currentHash, sourceHash, StringComparison.OrdinalIgnoreCase)
-                    )
+                    !String.IsNullOrEmpty(destinationHash)
+                    && String.Equals(currentHash, destinationHash, StringComparison.OrdinalIgnoreCase)
                 )
                 {
                     WriteManifestChecksum(destination, currentHash);
+                    EnsureCatalogRecoveryHeads(root, destination);
+                    CompleteTransaction(path);
+                    continue;
+                }
+                if (
+                    !String.IsNullOrEmpty(sourceHash)
+                    && String.Equals(currentHash, sourceHash, StringComparison.OrdinalIgnoreCase)
+                )
+                {
+                    // Nothing was written yet, so the checksum is still the one of before. It is not written again:
+                    // when a restore was replacing damaged records, that would make them pass as whole.
                     CompleteTransaction(path);
                     continue;
                 }

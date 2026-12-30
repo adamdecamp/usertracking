@@ -184,8 +184,8 @@ internal sealed partial class PortableStorage
         };
     }
 
-    // The section files the current and the earlier catalog name. Throws when the heads cannot be read, so that nothing
-    // is pruned that time.
+    // The section files the current and the earlier catalog name. Throws when the heads or a copy they name
+    // cannot be read, so that nothing is pruned that time.
     private HashSet<string> CatalogRecoveryShardFiles(string root)
     {
         var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -202,12 +202,13 @@ internal sealed partial class PortableStorage
                 continue;
             CatalogRecoveryHead head = ParseCatalogHead(ObjectDictionary(heads[key]));
             string path = Path.Combine(CatalogRecoveryDirectory(root), head.File);
-            if (
-                !File.Exists(path) || !String.Equals(TryFileHash(path), head.Sha256, StringComparison.OrdinalIgnoreCase)
-            )
+            if (FileIsAbsent(path))
+                continue;
+            byte[] bytes = ReadAllBytesWithRetry(path, ManifestLimit);
+            if (!String.Equals(Sha256Bytes(bytes), head.Sha256, StringComparison.OrdinalIgnoreCase))
                 continue;
             Dictionary<string, object> catalog = ObjectDictionary(
-                json.DeserializeObject(ReadText(path, ManifestLimit))
+                json.DeserializeObject(Encoding.UTF8.GetString(bytes))
             );
             if (!catalog.ContainsKey("userShards"))
                 continue;
@@ -245,6 +246,21 @@ internal sealed partial class PortableStorage
             Dictionary<string, object> value = ObjectDictionary(json.DeserializeObject(Encoding.UTF8.GetString(bytes)));
             if (Convert.ToInt32(value["version"], CultureInfo.InvariantCulture) != CatalogHeadsVersion)
                 throw new InvalidDataException("The catalog recovery heads version is unsupported.");
+            CatalogRecoveryHead current = ParseCatalogHead(ObjectDictionary(value["current"]));
+            string manifest = SystemFilePath(root, ManifestFilename);
+            if (HeadsAreBehind(manifest, current))
+            {
+                string inUse = ReadManifestChecksumHash(manifest, true);
+                value["previous"] = value["current"];
+                value["current"] = CatalogHeadObject(
+                    new CatalogRecoveryHead
+                    {
+                        File = "catalog-" + inUse + ".json",
+                        Sha256 = inUse,
+                        SavedAtUtc = Convert.ToString(value["updatedAtUtc"], CultureInfo.InvariantCulture),
+                    }
+                );
+            }
             value["available"] = true;
             value["automaticRollback"] = false;
             return json.Serialize(value);
@@ -256,37 +272,50 @@ internal sealed partial class PortableStorage
         lock (RootLock(systemId))
         {
             string root = Root(systemId),
+                manifest = SystemFile(root, ManifestFilename),
                 headsPath = CatalogHeadsPath(root);
+            FinishRecordsJournals(root, manifest);
             if (!File.Exists(headsPath))
                 throw new InvalidDataException("No catalog recovery history is available.");
             Dictionary<string, object> heads = ObjectDictionary(
                 json.DeserializeObject(ReadText(headsPath, CatalogHeadsLimit))
             );
-            if (!heads.ContainsKey("previous") || heads["previous"] == null)
+            CatalogRecoveryHead current = ParseCatalogHead(ObjectDictionary(heads["current"]));
+            bool behind = HeadsAreBehind(manifest, current);
+            if (!behind && (!heads.ContainsKey("previous") || heads["previous"] == null))
                 throw new InvalidDataException("No previous catalog is available to restore.");
-            CatalogRecoveryHead previous = ParseCatalogHead(ObjectDictionary(heads["previous"])),
-                current = ParseCatalogHead(ObjectDictionary(heads["current"]));
+            CatalogRecoveryHead previous = behind ? current : ParseCatalogHead(ObjectDictionary(heads["previous"]));
             string source = Path.Combine(CatalogRecoveryDirectory(root), previous.File);
             byte[] bytes = ReadAllBytesWithRetry(source, ManifestLimit);
             if (!String.Equals(Sha256Bytes(bytes), previous.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The previous catalog failed its SHA-256 integrity check.");
             string storedMinimum;
-            Dictionary<string, object> logical = ReadEarlierRecords(root, bytes, out storedMinimum);
-            string manifest = SystemFile(root, ManifestFilename),
-                transaction = BeginTransaction(
-                    root,
-                    "manifest-write",
-                    manifest,
-                    manifest,
-                    TryFileHash(manifest),
-                    previous.Sha256
-                );
+            Dictionary<string, object> logical = ReadEarlierRecords(root, bytes, out storedMinimum),
+                replaced = File.Exists(manifest) ? RecordsBeforeRestore(root, manifest) : null;
+            if (replaced != null)
+                CreateSnapshot(SupportDirectory(root, "backup"), replaced, true);
+            SetLocalChangesAside(systemId);
+            CatalogRecoveryHead kept =
+                replaced != null
+                    ? CaptureCatalogRecoveryHead(root, manifest)
+                    : IntactEarlierHead(root, previous.Sha256);
+            string transaction = BeginTransaction(
+                root,
+                "manifest-write",
+                manifest,
+                manifest,
+                TryFileHash(manifest),
+                previous.Sha256
+            );
+            FailAfter("restore-before-write");
             AtomicWrite(manifest, bytes);
             FailAfter("manifest-write-before-checksum");
             WriteManifestChecksum(manifest, previous.Sha256);
-            CommitCatalogRecoveryHeads(root, bytes, previous.Sha256, current);
+            CommitCatalogRecoveryHeads(root, bytes, previous.Sha256, kept);
             SaveLocalManifestCache(root, json.Serialize(logical), previous.Sha256, storedMinimum);
             CompleteTransaction(transaction);
+            RemoveRecordsJournals(root);
+            StartLocalCopyAtRestoredRecords(systemId, logical, previous.Sha256);
             return json.Serialize(
                 new Dictionary<string, object>
                 {

@@ -223,6 +223,7 @@ export function useRecoveryCenter(options: Options) {
         items: [
           `Current records: ${catalog?.current?.file ?? 'Unavailable'}`,
           `Earlier records: ${catalog?.previous?.file ?? 'Unavailable'}`,
+          'Uncommitted changes to records on this computer: replaced too; a copy is kept in Recovery Archives on this computer',
           'Evidence files: unchanged',
           'Action: recorded in the audit log'
         ],
