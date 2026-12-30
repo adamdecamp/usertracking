@@ -272,3 +272,4 @@ tests/rework-local.test.ts
 tests/rework-queue.test.ts
 tests/record-hashes.test.ts
 tests/scan-rejection.test.ts
+tests/start-checks-routes.test.ts

@@ -8813,6 +8813,7 @@ internal static partial class PortableStorageTests
         RunAuditChainContinue(Path.GetDirectoryName(root));
         RunAuditTailRead(Path.GetDirectoryName(root));
         RunCommitRecordsGate(Path.GetDirectoryName(root));
+        RunStartChecks(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
         RunNewSaarsFolder(Path.GetDirectoryName(root));
         RunNewSaarRoutes(Path.GetDirectoryName(root));
@@ -9186,6 +9187,10 @@ internal static partial class PortableStorageTests
         File.WriteAllText(Path.Combine(root, "tracker-active-session.json"), "{\"active\":true}", Encoding.UTF8);
         var storage = new PortableStorage("DOMAIN\\operator", mappingCache);
         storage.Map("mapping-key", root);
+        // The records file above was written by hand, so this launcher run has made no start-up check of it, and the
+        // backup writers below would skip their work until one passed (PortableStartChecks.cs). This test drives the
+        // storage below the launcher's complete check, so it states that the checks have passed.
+        InvokePrivate(storage, "MarkStartChecksForNewRecords", "mapping-key");
         string syncCheckpoint = Json.Serialize(
             new Dictionary<string, object>
             {

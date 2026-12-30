@@ -1497,13 +1497,18 @@ internal sealed partial class PortableStorage : IDisposable
             byte[] manifestBytes = BuildShardedManifest(root, database, now, out activeShardFiles);
             // A first save has no database to hash, and hashing a file that is not there waits out the whole network
             // retry budget (about 15 seconds).
+            bool firstRecords = !manifestFound && FileIsAbsent(manifest);
+            // The folder lists no records file, so every record in it from here on is written by this launcher run and
+            // the start-up checks have nothing older to check (PortableStartChecks.cs).
+            if (firstRecords)
+                MarkStartChecksForNewRecords(systemId);
             string destinationHash = Sha256Bytes(manifestBytes),
                 transaction = BeginTransaction(
                     root,
                     "manifest-write",
                     manifest,
                     manifest,
-                    !manifestFound && FileIsAbsent(manifest) ? "" : TryFileHash(manifest),
+                    firstRecords ? "" : TryFileHash(manifest),
                     destinationHash
                 );
             CatalogRecoveryHead previousCatalog = CaptureCatalogRecoveryHead(root, manifest);
@@ -1879,6 +1884,9 @@ internal sealed partial class PortableStorage : IDisposable
         // Save locally before touching the share. A failed publication always remains
         // resumable from the protected local database and publication journal.
         SaveSystemState(systemId, bytes);
+        // The Commit gate, first part: the start-up checks of the system folder have passed in this launcher run, or
+        // the pending ones run here. Nothing has been copied yet.
+        EnsureStartChecks(systemId, requireLease);
         lock (RootLock(systemId))
         {
             string sharedRoot = Root(systemId),
@@ -1889,8 +1897,8 @@ internal sealed partial class PortableStorage : IDisposable
             LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
             if (state == null)
                 throw new InvalidDataException("The local copy state is missing.");
-            // The Commit gate (PortableStartChecksGate.cs): the records in the system folder are read and checked before
-            // the first write to it, just below.
+            // The Commit gate, second part (PortableStartChecksGate.cs): the records in the system folder are read and
+            // checked before the first write to it, just below.
             string currentSharedHash = CheckSharedRecordsBeforeCommit(sharedRoot, sharedManifest, requireLease);
             string localOrganizations = Path.Combine(workspaceRoot, "Organizations"),
                 sharedOrganizations = Path.Combine(sharedRoot, "Organizations");
@@ -2858,6 +2866,7 @@ internal sealed partial class PortableStorage : IDisposable
             checksumInitialized = true;
         }
         clock.End("backup");
+        MarkStartChecksPassed(systemId, manifestSha256, audit);
         // Reuse this fully verified database in the browser instead of forcing a second
         // catalog-and-shard read across a slow SMB/VPN connection. Full Access also uses
         // a checksum-protected local working database so routine edits do not touch SMB.
@@ -2964,6 +2973,8 @@ internal sealed partial class PortableStorage : IDisposable
             ids = roots.Keys.ToArray();
         foreach (string id in ids)
         {
+            if (!StartChecksAllowWrites(id))
+                continue;
             lock (RootLock(id))
             {
                 string root = Root(id),
@@ -3023,6 +3034,10 @@ internal sealed partial class PortableStorage : IDisposable
                 .ToArray();
         foreach (PendingBackupState pending in due)
         {
+            // Nothing is written to a system folder whose start-up checks have not passed in this launcher run
+            // (PortableStartChecks.cs). The backup stays queued.
+            if (!StartChecksAllowWrites(pending.SystemId))
+                continue;
             try
             {
                 lock (RootLock(pending.SystemId))

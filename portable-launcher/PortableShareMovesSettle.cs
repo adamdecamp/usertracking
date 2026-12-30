@@ -308,7 +308,7 @@ internal sealed partial class PortableStorage
     // it with another file that is at the old name by then.
     private void SettleCommittedMoves(string systemId, LocalWorkspaceState state, Dictionary<string, object> shared)
     {
-        if (state == null || (state.PendingMoveCount == 0 && state.MoveReviewCount == 0))
+        if (!MovesMaySettle(systemId, state))
             return;
         Dictionary<string, Dictionary<string, object>> records;
         try

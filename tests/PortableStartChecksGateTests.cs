@@ -618,7 +618,8 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A job whose earlier run wrote its records is never ended by the gate. Run 1 stops just after the records write;
+    // A job whose earlier run wrote its records is not ended by damage found in a launcher run whose start-up checks
+    // passed. Run 1 stops just after the records write;
     // run 2 stops after it has written its journal again as "prepared", so the journal no longer says that the records
     // were written; run 3 finds a damaged records section. The job pauses, and completes when the section is back.
     private static void RunCommitJobGateAfterRecordsWritten(string parent)
@@ -668,7 +669,9 @@ internal static partial class PortableStorageTests
                         == "This run of the background Commit stopped at its check of the records in the system folder"
                             + " and copied no records or documents: A records section failed its SHA-256 integrity check."
                             + " An earlier run of this Commit may already have written its records there. Your changes"
-                            + " are kept in the local copy on this computer.",
+                            + " are kept in the local copy on this computer. If this does not clear, exit R.A.P.T.O.R."
+                            + " and open it again. If the check still fails then, this Commit ends, and Verify and the"
+                            + " repair tools can be used.",
                 "A job that wrote its records in an earlier run pauses when the gate finds a damaged section. "
                     + third.Outcome
                     + " "
