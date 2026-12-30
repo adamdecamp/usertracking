@@ -364,6 +364,10 @@ internal sealed partial class CommitJobRunner
             return "Not enough disk space: the Commit for " + SystemName(system) + " retries in " + after;
         if (error.StartsWith("This information system is busy", StringComparison.Ordinal))
             return "Commit paused: another operation is running, retrying in " + after;
+        if (error.StartsWith(PortableStorage.CommitCheckStoppedSentence, StringComparison.Ordinal))
+            return "Commit paused: a check of the system folder found a problem, retrying in "
+                + after
+                + ". Open R.A.P.T.O.R. for the details.";
         return "Commit paused: network unavailable, retrying in " + after;
     }
 

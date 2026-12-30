@@ -38,6 +38,10 @@ internal sealed partial class PortableStorage
 
     // Marks a refusal by the first part of the gate: a start-up check failed now, or an earlier failure is remembered.
     private const string StartCheckRefusalKey = "raptor-start-check-refusal";
+
+    // Starts the message of a background Commit that the gate stopped and that may have written its records before.
+    // The paused balloon (CommitJobRunner.PausedMessage) knows the refusal by it.
+    internal const string CommitCheckStoppedSentence = "This run of the background Commit stopped at ";
     private const string SelectVerifySentence = " Select Verify to run the complete check again.";
     private static readonly string[] StartCheckSubjects =
     {
@@ -324,7 +328,8 @@ internal sealed partial class PortableStorage
     // could never go on. Nothing is lost: PublishWorkspace writes the records only after every Document they name is in
     // the system folder, and the records, the Documents and the journal stay in the local copy. The next complete check
     // finds the records as this Commit wrote them, or as they were before it, and the next Commit does what is left.
-    // That complete check also comes before any further edit, because Full Access opens only through it.
+    // That complete check also comes before any further edit, because Full Access opens only through it. The one
+    // exception is a restore, which makes the system folder and the local copy hold the same records first.
     //
     // The second part of the gate fails only in a launcher run whose start-up checks passed. An open session could then
     // edit a record this job already wrote before the next complete check, which would report it as changed on both
@@ -342,9 +347,11 @@ internal sealed partial class PortableStorage
         }
         catch { }
         bool ends = error.Data.Contains(StartCheckRefusalKey);
+        if (ends)
+            StartLocalCopyAtWrittenRecords(job.SystemId);
         string found = Convert.ToString(error.Data[CommitRecordsCheckKey], CultureInfo.InvariantCulture);
         message = CleanLine(
-            "This run of the background Commit stopped at "
+            CommitCheckStoppedSentence
                 + Convert.ToString(error.Data[CommitCheckSubjectKey], CultureInfo.InvariantCulture)
                 + " and copied no records or documents: "
                 + CleanLine(found.Replace(SelectVerifySentence, ""), 500)

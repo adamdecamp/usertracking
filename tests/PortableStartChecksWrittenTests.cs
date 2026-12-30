@@ -19,7 +19,9 @@ internal static partial class PortableStorageTests
         RunWrittenJobDamage(parent, "records", false);
         RunWrittenJobRememberedFailure(parent);
         RunWrittenJobWithMove(parent);
+        RunWrittenJobOtherComputer(parent);
         RunWrittenJobShareOutage(parent);
+        RunWrittenJobBackupsUnreadable(parent);
         RunWrittenJobSecondCheck(parent);
         RunFirstRecordsWhileRecordHeld(parent);
     }
@@ -129,12 +131,19 @@ internal static partial class PortableStorageTests
     }
 
     // R.A.P.T.O.R. starts again and continues the job until the job ends.
-    private static CommitJobRunner ResumeUntilEnded(PortableStorage storage, CommitJobFixture fixture, string name)
+    private static CommitJobRunner ResumeUntilEnded(
+        PortableStorage storage,
+        CommitJobFixture fixture,
+        string name,
+        double hours = 1,
+        Action<string, bool> notify = null
+    )
     {
         var runner = new CommitJobRunner(storage)
         {
-            Options = () => CommitJobOptions(CommitJobClock.AddHours(1)),
+            Options = () => CommitJobOptions(CommitJobClock.AddHours(hours)),
             Startup = TestStartupEntry(name),
+            Notify = notify,
         };
         Assert(runner.ResumeAtStartup(), "The new launcher run continues the job.");
         WaitUntil(
@@ -143,6 +152,17 @@ internal static partial class PortableStorageTests
             "the job ends or pauses"
         );
         return runner;
+    }
+
+    // The records file the local copy starts from, by its SHA-256.
+    private static string LocalStartingPoint(PortableStorage storage, string systemId)
+    {
+        object state = InvokePrivate(
+            storage,
+            "ReadLocalWorkspaceState",
+            (string)InvokePrivate(storage, "LocalWorkspaceRoot", systemId)
+        );
+        return (string)state.GetType().GetField("BaseSharedSha256").GetValue(state);
     }
 
     private static readonly string[] RepairActions =
@@ -279,6 +299,10 @@ internal static partial class PortableStorageTests
                     && fixture.Filenames.All(name => storage.ReadWorkingManifest(fixture.SystemId).Contains(name)),
                 label + ": the refused run wrote no records, Documents or reports, and its work is in the local copy."
             );
+            Assert(
+                !written || (LocalStartingPoint(storage, fixture.SystemId) == catalog) == (damage != "records"),
+                label + ": the local copy starts from the written records only when their check passed."
+            );
 
             Assert(
                 storage.MapForFullSession(fixture.SystemId, fixture.Shared, CommitJobPageSession),
@@ -396,6 +420,11 @@ internal static partial class PortableStorageTests
                     && File.Exists(SharePath(fixture, archived)),
                 "The job ends at the damaged audit log and touches neither copy. " + run.Outcome + " " + run.Message
             );
+            Assert(
+                LocalStartingPoint(fixture.Storage, fixture.SystemId)
+                    != Sha256(File.ReadAllBytes(GateCatalog(fixture.Shared))),
+                "The old starting point is kept while a file move waits."
+            );
             File.WriteAllBytes(log, good);
             Assert(
                 fixture.Storage.MapForFullSession(fixture.SystemId, fixture.Shared, CommitJobPageSession),
@@ -414,6 +443,126 @@ internal static partial class PortableStorageTests
         finally
         {
             fixture.Storage.Dispose();
+        }
+    }
+
+    // After the job ended and the audit log was put back, another computer opens Full Access first and commits an edit
+    // to the user this Commit changed. This computer's complete check takes both, and its next Commit finishes.
+    private static void RunWrittenJobOtherComputer(string parent)
+    {
+        CommitJobFixture fixture = InterruptedJob(parent, "sw-other", true);
+        Action repair = DamageSystemFolder(fixture, "audit");
+        using (var storage = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache))
+        {
+            storage.OfflineFiles = new FakeOfflineFiles();
+            AssertJobLeftNoLock(
+                storage,
+                ResumeUntilEnded(storage, fixture, fixture.SystemId),
+                fixture,
+                "other computer"
+            );
+            repair();
+            using (
+                var other = new PortableStorage(
+                    "DOMAIN\\sw-other-second",
+                    Path.Combine(parent, "sw-other-second", "mappings.json")
+                )
+            )
+            {
+                Assert(
+                    other.MapForFullSession(fixture.SystemId, fixture.Shared, "sw-other-second-session"),
+                    "The other computer takes Full Access; the job released its lease."
+                );
+                other.VerifyLatest(fixture.SystemId, "system-1");
+                Dictionary<string, object> edited = Decode(other.ReadWorkingManifest(fixture.SystemId));
+                ((Dictionary<string, object>)((object[])edited["users"]).Single())["middle"] = "Quill";
+                other.PublishWorkspace(
+                    fixture.SystemId,
+                    Encoding.UTF8.GetBytes(
+                        Json.Serialize(
+                            new Dictionary<string, object>
+                            {
+                                { "database", edited },
+                                {
+                                    "csv",
+                                    PublicationCsvText(fixture.Filenames.Select(name => PublicationCsvRow("GOV", name)))
+                                },
+                            }
+                        )
+                    )
+                );
+                other.ReleaseLease(fixture.SystemId, "sw-other-second-session");
+            }
+            Assert(
+                storage.MapForFullSession(fixture.SystemId, fixture.Shared, CommitJobPageSession),
+                "This computer takes Full Access after the other one."
+            );
+            storage.VerifyLatest(fixture.SystemId, "system-1");
+            string working = storage.ReadWorkingManifest(fixture.SystemId);
+            Assert(
+                working.Contains("Quill") && fixture.Filenames.All(name => working.Contains(name)),
+                "The complete check takes the other computer's edit and keeps this Commit's Documents."
+            );
+            AssertCommitFinished(storage, fixture, CommitAgain(storage, fixture), "other computer");
+            Assert(
+                storage.ReadManifest(fixture.SystemId).Contains("Quill"),
+                "The other computer's edit is still in the system folder."
+            );
+        }
+    }
+
+    // The backup folder takes new files but refuses to have them read. A backup is read back when it is written
+    // (AtomicWrite), so that is a file error: the job pauses, no failure is remembered, and it finishes later.
+    private static void RunWrittenJobBackupsUnreadable(string parent)
+    {
+        CommitJobFixture fixture = InterruptedJob(parent, "sw-outage-backup", true);
+        var backups = new DirectoryInfo(Path.Combine(fixture.Shared, "System", "backup"));
+        var rule = new System.Security.AccessControl.FileSystemAccessRule(
+            System.Security.Principal.WindowsIdentity.GetCurrent().User,
+            System.Security.AccessControl.FileSystemRights.ReadData,
+            System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+            System.Security.AccessControl.PropagationFlags.InheritOnly,
+            System.Security.AccessControl.AccessControlType.Deny
+        );
+        using (var storage = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache))
+        {
+            storage.Map(fixture.SystemId, fixture.Shared);
+            System.Security.AccessControl.DirectorySecurity security = backups.GetAccessControl();
+            security.AddAccessRule(rule);
+            backups.SetAccessControl(security);
+            PortableStorage.CommitJobRunResult paused;
+            int before = backups.GetFiles("*.json.gz").Length,
+                after;
+            try
+            {
+                string refused = RefusalMessage(() => File.ReadAllBytes(backups.GetFiles("*.json.gz")[0].FullName));
+                Assert(
+                    refused != null && refused.StartsWith("UnauthorizedAccessException", StringComparison.Ordinal),
+                    "The backups cannot be read. " + refused
+                );
+                paused = storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock.AddHours(1)));
+                after = backups.GetFiles("*.json.gz").Length;
+            }
+            finally
+            {
+                security = backups.GetAccessControl();
+                security.RemoveAccessRule(rule);
+                backups.SetAccessControl(security);
+            }
+            Assert(
+                paused.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                    && after > before
+                    && storage.StartChecksSummary(fixture.SystemId).Contains(";failure=none;"),
+                "Backups that cannot be read pause the job and are not remembered as damage. "
+                    + paused.Outcome
+                    + " "
+                    + paused.Message
+            );
+            PortableStorage.CommitJobRunResult done = storage.RunCommitJobOnce(
+                fixture.SystemId,
+                CommitJobOptions(CommitJobClock.AddHours(2))
+            );
+            AssertCommitFinished(storage, fixture, done, "backup outage");
         }
     }
 
@@ -485,18 +634,48 @@ internal static partial class PortableStorageTests
             }
             AgeRecordsCheck(Path.GetDirectoryName(fixture.Cache), 11);
             repair = DamageSystemFolder(fixture, "records");
-            PortableStorage.CommitJobRunResult paused = first.RunCommitJobOnce(
-                fixture.SystemId,
-                CommitJobOptions(CommitJobClock.AddMinutes(30))
+            first.OfflineFiles = new FakeOfflineFiles();
+            var notices = new List<string>();
+            CommitJobRunner running = ResumeUntilEnded(
+                first,
+                fixture,
+                fixture.SystemId + "-first",
+                0.5,
+                (message, warning) =>
+                {
+                    lock (notices)
+                        notices.Add(message ?? "");
+                }
             );
+            WaitUntil(
+                () =>
+                {
+                    lock (notices)
+                        return notices.Any(item => item.StartsWith("Commit paused: ", StringComparison.Ordinal));
+                },
+                30,
+                "the paused balloon"
+            );
+            PortableStorage.CommitJob paused = first.LoadCommitJob(fixture.SystemId).Job;
+            string balloon;
+            lock (notices)
+                balloon = notices.Single(item => item.StartsWith("Commit paused: ", StringComparison.Ordinal));
             Assert(
-                paused.Outcome == PortableStorage.CommitJobRunOutcome.Paused
-                    && paused.Message.EndsWith(
+                balloon.StartsWith(
+                    "Commit paused: a check of the system folder found a problem, retrying in ",
+                    StringComparison.Ordinal
+                ) && balloon.EndsWith(". Open R.A.P.T.O.R. for the details.", StringComparison.Ordinal),
+                "The balloon names the check that stopped the Commit, not the network. " + balloon
+            );
+            Assert(running.StopAtCheckpoint(TimeSpan.FromSeconds(30)), "The first launcher run closes.");
+            Assert(
+                paused.Phase == "paused"
+                    && paused.LastError.EndsWith(
                         " If this does not clear, exit R.A.P.T.O.R. and open it again. If the check still fails then,"
                             + " this Commit ends, and Verify and the repair tools can be used.",
                         StringComparison.Ordinal
                     ),
-                "Damage found after the start-up checks passed pauses a job that wrote its records. " + paused.Message
+                "Damage found after the start-up checks passed pauses a job that wrote its records. " + paused.LastError
             );
         }
         using (var storage = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache))

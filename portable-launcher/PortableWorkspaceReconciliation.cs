@@ -117,6 +117,53 @@ internal sealed partial class PortableStorage
         );
     }
 
+    // A background Commit ended at a failed start-up check after an earlier run of it wrote its records (called by
+    // CommitRecordsCheckEndsJob, while the job still holds the lease). The records it wrote become the starting point
+    // of the local copy, as the next complete check would make them. Without this, an edit that another computer
+    // commits to the same records before that check would be reported as changed on both sides.
+    //
+    // Only when the records in the system folder passed their check in this launcher run and the local copy holds the
+    // same records: damaged records may be put back as they were before this Commit, and the old starting point then
+    // keeps this Commit's work. Not while a file move waits or is under review: the next complete check needs the old
+    // starting point to settle it. The local copy stays marked as changed, so the next Commit finishes the work. A
+    // failure here changes nothing. Reads and writes this computer only.
+    private void StartLocalCopyAtWrittenRecords(string systemId)
+    {
+        try
+        {
+            StartChecksRun run = StartChecksRunFor(LocalWorkspaceKeyRoot(systemId));
+            lock (startChecksGate)
+                if (run.Stages[StartCheckRecords] != StartCheckState.Passed)
+                    return;
+            lock (RootLock(systemId))
+            {
+                string workspaceRoot = LocalWorkspaceRoot(systemId);
+                LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
+                ManifestCacheRecord last = ReadLocalManifestCacheRecord(Root(systemId));
+                if (state == null || last == null || state.PendingMoveCount != 0 || state.MoveReviewCount != 0)
+                    return;
+                Dictionary<string, object> written = ValidateDatabase(last.Manifest);
+                string localHash = StateHash(ReadLocalWorkspaceDatabase(workspaceRoot)),
+                    before = state.BaseSharedSha256;
+                if (!String.Equals(StateHash(written), localHash, StringComparison.OrdinalIgnoreCase))
+                    return;
+                // The state first: stopped between the two, the next complete check finds the starting point current.
+                state.BaseSharedSha256 = last.SharedSha256.ToLowerInvariant();
+                WriteLocalWorkspaceState(workspaceRoot, state);
+                try
+                {
+                    WriteLocalWorkspaceBaseDatabase(workspaceRoot, written, last.SharedSha256);
+                }
+                catch
+                {
+                    state.BaseSharedSha256 = before;
+                    WriteLocalWorkspaceState(workspaceRoot, state);
+                }
+            }
+        }
+        catch { }
+    }
+
     private bool TryReadLocalWorkspaceBaseDatabase(
         string workspaceRoot,
         out Dictionary<string, object> database,
