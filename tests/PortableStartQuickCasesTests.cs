@@ -395,7 +395,8 @@ internal static partial class PortableStorageTests
                 goodChecksum = File.ReadAllText(checksum),
                 newest = AuditHistoryFiles(AuditDirectory(fixture)).Last();
             byte[] entries = File.ReadAllBytes(newest);
-            Func<string, bool> refused = expected =>
+            // Damage asks for the complete check at the next start too; a missing file does not.
+            Func<string, bool, bool> refused = (expected, damage) =>
             {
                 string quick = RefusalMessage(() => QuickStart(fixture)),
                     complete = RefusalMessage(() =>
@@ -407,13 +408,16 @@ internal static partial class PortableStorageTests
                         && quick.Contains(expected)
                         && StartChecksField(fixture, "Active") == null
                         && fixture.Storage.StartChecksSummary(fixture.SystemId)
-                            == QuickSummary("pending", "pending", "pending", 0),
+                            == QuickSummary("pending", "pending", "pending", 0)
+                                .Replace("needed=false", damage ? "needed=true" : "needed=false"),
                     "The start is refused as the complete check refuses it. " + quick + " / " + complete
                 );
                 return true;
             };
             File.WriteAllText(catalog, good.Replace("\"userCount\"", "\"userCOunt\""), new UTF8Encoding(false));
-            refused("The records file failed its SHA-256 integrity check.");
+            refused("The records file failed its SHA-256 integrity check.", true);
+            File.WriteAllText(catalog, good, new UTF8Encoding(false));
+            CheckAndRestart(fixture, parent);
             Action<string, string> replaceHeader = (from, to) =>
             {
                 Assert(good.Contains(from), "The catalog holds " + from);
@@ -447,24 +451,24 @@ internal static partial class PortableStorageTests
             CheckAndRestart(fixture, parent);
             int version = Convert.ToInt32(Decode(good)["version"], CultureInfo.InvariantCulture);
             replaceHeader("\"version\":" + version, "\"version\":99");
-            refused("The records catalog uses an unsupported version.");
+            refused("The records catalog uses an unsupported version.", true);
             string minimum = (string)Decode(good)["minimumApplicationVersion"];
             replaceHeader(
                 "\"minimumApplicationVersion\":\"" + minimum + "\"",
                 "\"minimumApplicationVersion\":\"99.0.0\""
             );
-            refused("99.0.0");
+            refused("99.0.0", true);
             File.WriteAllText(catalog, good, new UTF8Encoding(false));
             File.WriteAllText(checksum, goodChecksum);
             CheckAndRestart(fixture, parent);
 
             File.AppendAllText(newest, "{\"version\":1}\n");
-            refused(Path.GetFileName(newest));
+            refused(Path.GetFileName(newest), true);
             File.WriteAllBytes(newest, entries);
             CheckAndRestart(fixture, parent);
 
             File.Move(catalog, catalog + ".away");
-            refused("The current records file is missing.");
+            refused("The current records file is missing.", false);
             File.Move(catalog + ".away", catalog);
             Assert(Deferred(QuickStart(fixture)), "With everything back the start is a fast one.");
         }

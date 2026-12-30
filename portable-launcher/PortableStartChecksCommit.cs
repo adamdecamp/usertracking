@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 
 // The first part of the Commit gate (PortableStartChecksGate.cs): Commit copies nothing to the system folder unless
 // the start-up checks of that folder have all passed in this launcher run.
@@ -34,9 +35,11 @@ internal sealed partial class PortableStorage
     private void FinishStartChecksForCommit(string systemId, string sessionId, Action requireLease)
     {
         if (StartChecksPassed(systemId))
+        {
+            RemoveStartChecksProgress(systemId);
             return;
-        string workspaceRoot = LocalWorkspaceRoot(systemId);
-        ShowStartChecksProgress(workspaceRoot);
+        }
+        ShowStartChecksProgress(LocalWorkspaceRoot(systemId));
         try
         {
             if (sessionId == null)
@@ -54,7 +57,7 @@ internal sealed partial class PortableStorage
         }
         finally
         {
-            TryDelete(LocalWorkspaceSystemPath(workspaceRoot, LocalWorkspacePublicationLiveFilename));
+            RemoveStartChecksProgress(systemId);
         }
         if (sessionId != null)
             RequireCommitSession(systemId, sessionId);
@@ -83,6 +86,30 @@ internal sealed partial class PortableStorage
             WriteLiveProgress(workspaceRoot, StartChecksProgressPhase, "", 0, 0, null);
         }
         catch { }
+    }
+
+    // The page and the job's status may be reading the file, and a file that is read cannot be deleted, so the delete is
+    // tried a few times. One that stays, or that a launcher left when it ended during the wait, is removed when the next
+    // Commit begins. The progress of any other phase is left alone.
+    private void RemoveStartChecksProgress(string systemId)
+    {
+        string path = LocalWorkspaceSystemPath(LocalWorkspaceRoot(systemId), LocalWorkspacePublicationLiveFilename);
+        for (int attempt = 1; File.Exists(path); attempt++)
+            try
+            {
+                Dictionary<string, object> shown = ObjectDictionary(
+                    json.DeserializeObject(ReadWorkspacePublicationProgress(systemId))
+                );
+                if (!String.Equals(shown["phase"] as string, StartChecksProgressPhase, StringComparison.Ordinal))
+                    return;
+                File.Delete(path);
+            }
+            catch (Exception)
+            {
+                if (attempt == 5)
+                    return;
+                Thread.Sleep(50 * attempt);
+            }
     }
 
     private void EnsureStartChecks(string systemId, Action requireLease)

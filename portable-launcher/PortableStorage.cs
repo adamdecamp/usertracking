@@ -232,6 +232,9 @@ internal sealed partial class PortableStorage : IDisposable
         public int LegacyFiles;
         public string HeadHash = AuditGenesisHash;
 
+        // Set by TailAuditCheckpoint: entries added since the checkpoint was saved were read.
+        public bool AddedEntriesRead;
+
         // Set by ContinueAuditChain: the hash of the entry whose number the caller put in MarkedEntry.
         public long MarkedEntry;
         public string MarkedHash;
@@ -1911,7 +1914,7 @@ internal sealed partial class PortableStorage : IDisposable
                 throw new InvalidDataException("The local copy state is missing.");
             // The Commit gate, second part (PortableStartChecksGate.cs): the records in the system folder are read and
             // checked before the first write to it, just below.
-            string currentSharedHash = CheckSharedRecordsBeforeCommit(sharedRoot, sharedManifest, requireLease);
+            string currentSharedHash = CheckSharedRecordsBeforeCommit(systemId, sessionId, requireLease);
             string localOrganizations = Path.Combine(workspaceRoot, "Organizations"),
                 sharedOrganizations = Path.Combine(sharedRoot, "Organizations");
             Directory.CreateDirectory(sharedOrganizations);
@@ -2825,7 +2828,23 @@ internal sealed partial class PortableStorage : IDisposable
     private const string BackupRebuiltSentence =
         "The backup set contained no usable snapshot. A new checked backup was made from the checked records after the audit log passed its check.";
 
+    /// <summary>The complete check. When it finds damage, the next start makes the complete check too.</summary>
     public string VerifyLatest(string systemId, string logicalSystemId, bool startup = false)
+    {
+        try
+        {
+            return MakeCompleteCheck(systemId, logicalSystemId, startup);
+        }
+        catch (Exception error)
+        {
+            // A system folder that stopped answering can look like damage.
+            if (IsStartCheckDamage(error) && StartCheckFolderAnswers(SystemFilePath(Root(systemId), ManifestFilename)))
+                RequireCompleteCheckNext(systemId);
+            throw;
+        }
+    }
+
+    private string MakeCompleteCheck(string systemId, string logicalSystemId, bool startup)
     {
         ValidateSystemId(logicalSystemId);
         string manifestPath = SystemFile(Root(systemId), ManifestFilename),
@@ -4796,7 +4815,7 @@ internal sealed partial class PortableStorage : IDisposable
                     return CompletedArchiveResult(alreadyArchived, waiting);
                 throw;
             }
-            RecoverTransactions(root);
+            RecoverTransactionsForChange(systemId, root);
             string normalized = Relative(root, source);
             if (IsLocalWorkspaceRoot(systemId, root))
             {
@@ -5774,7 +5793,7 @@ internal sealed partial class PortableStorage : IDisposable
             RefuseWaitingShareMove(systemId, relative);
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
-            RecoverTransactions(root);
+            RecoverTransactionsForChange(systemId, root);
             string normalized = Relative(root, source);
             if (ContainsManagedStorageDirectory(normalized))
                 throw new InvalidDataException(ReworkManagedRefusal);
@@ -5871,7 +5890,9 @@ internal sealed partial class PortableStorage : IDisposable
         lock (RootLock(systemId))
         {
             string root = Root(systemId);
-            RecoverTransactions(root);
+            // As for the scan: the list only reads the system folder until the start-up checks have passed.
+            if (StartChecksAllowWrites(systemId))
+                RecoverTransactions(root);
             if (selectedPaths == null || selectedPaths.Length == 0 || selectedPaths.Length > 10000)
                 throw new InvalidDataException(
                     "Select between one and 10,000 ZIP files or one folder beneath the mapped system folder."
@@ -5931,7 +5952,7 @@ internal sealed partial class PortableStorage : IDisposable
                 return local;
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
-            RecoverTransactions(root);
+            RecoverTransactionsForChange(systemId, root);
             if (!File.Exists(source))
                 throw new FileNotFoundException("The selected ZIP evidence no longer exists.");
             if (!source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
@@ -6073,7 +6094,7 @@ internal sealed partial class PortableStorage : IDisposable
                 return waitingMove;
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
-            RecoverTransactions(root);
+            RecoverTransactionsForChange(systemId, root);
             if (IsLocalWorkspaceRoot(systemId, root))
                 RefuseWaitingUnderRecordedName(systemId, relative, source);
             string normalized = Relative(root, source),
@@ -6205,7 +6226,7 @@ internal sealed partial class PortableStorage : IDisposable
                 return waitingMove;
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
-            RecoverTransactions(root);
+            RecoverTransactionsForChange(systemId, root);
             if (IsLocalWorkspaceRoot(systemId, root))
                 RefuseWaitingUnderRecordedName(systemId, relative, source);
             string normalized = Relative(root, source);
@@ -6353,7 +6374,7 @@ internal sealed partial class PortableStorage : IDisposable
             {
                 return json.Serialize(new Dictionary<string, object> { { "path", relative }, { "missing", true } });
             }
-            RecoverTransactions(root);
+            RecoverTransactionsForChange(systemId, root);
             if (IsLocalWorkspaceRoot(systemId, root))
                 RefuseWaitingUnderRecordedName(systemId, relative, source, expectedSha256);
             string normalized = Relative(root, source);

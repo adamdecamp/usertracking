@@ -250,7 +250,7 @@ internal static partial class PortableStorageTests
                     started
                         && fixture.Storage.StartChecksPassed(fixture.SystemId)
                         && fixture.Storage.StartChecksSummary(fixture.SystemId)
-                            == StartChecksState("passed", "passed", "passed", "none") + ";unfinished=0;unreadable=false"
+                            == StartChecksState("passed", "passed", "passed", "none") + ";unfinished=0;needed=false"
                         && !File.Exists(path),
                     "A background run passes every stage and leaves no record. "
                         + fixture.Storage.StartChecksSummary(fixture.SystemId)
@@ -445,7 +445,7 @@ internal static partial class PortableStorageTests
             fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
             Assert(
                 fixture.Storage.StartChecksSummary(fixture.SystemId)
-                    == StartChecksState("failed", "passed", "passed", "records") + ";unfinished=0;unreadable=false"
+                    == StartChecksState("failed", "passed", "passed", "records") + ";unfinished=0;needed=false"
                     && File.Exists(StartChecksRecordFile(fixture.Storage, fixture.Shared)),
                 "A failure found while a complete check was running stays. "
                     + fixture.Storage.StartChecksSummary(fixture.SystemId)
@@ -542,8 +542,7 @@ internal static partial class PortableStorageTests
                 Assert(
                     reads.All.Last() == "free " + section
                         && fixture.Storage.StartChecksSummary(fixture.SystemId)
-                            == StartChecksState("pending", "pending", "pending", "none")
-                                + ";unfinished=1;unreadable=false",
+                            == StartChecksState("pending", "pending", "pending", "none") + ";unfinished=1;needed=false",
                     "A run stops at the file it would open next once Full Access is released. "
                         + fixture.Storage.StartChecksSummary(fixture.SystemId)
                         + " "

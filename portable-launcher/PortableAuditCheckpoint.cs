@@ -384,7 +384,8 @@ internal sealed partial class PortableStorage
     private AuditState TailAuditCheckpoint(AuditState state, string[] current, AuditFileStamp changed)
     {
         int newest = state.FileStamps.Count - 1;
-        long covered = state.FileStamps[newest].Length;
+        long covered = state.FileStamps[newest].Length,
+            entries = state.Entries;
         if (covered <= 0)
             return null;
         try
@@ -407,6 +408,7 @@ internal sealed partial class PortableStorage
         {
             return null;
         }
+        state.AddedEntriesRead = state.Entries != entries;
         // The earlier part of the newest remembered file was not read again, so a complete verification is owed.
         state.HistoryDueSinceUtc =
             state.HistoryDueSinceUtc ?? DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);

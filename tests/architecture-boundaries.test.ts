@@ -108,6 +108,7 @@ test('architectural size budgets prevent silent monolith growth', () => {
     'PortableStartChecksStages.cs',
     'PortableStartChecksAudit.cs',
     'PortableStartChecksCommit.cs',
+    'PortableStartChecksGuard.cs',
     'PortableStartQuick.cs',
     'PortableRecordsRepair.cs',
     'PortableSaarForm.cs',

@@ -137,7 +137,7 @@ internal static partial class PortableStorageTests
             Assert(
                 String.Equals(MappedRoot(later, fixture.SystemId), unc, StringComparison.OrdinalIgnoreCase)
                     && later.StartChecksSummary(fixture.SystemId)
-                        == StartChecksState("pending", "pending", "pending", "none") + ";unfinished=0;unreadable=false"
+                        == StartChecksState("pending", "pending", "pending", "none") + ";unfinished=0;needed=false"
                     && later.StartChecksRefusalText(fixture.SystemId) == StartChecksPendingText,
                 "A later run through the UNC path finds no failure remembered. "
                     + later.StartChecksSummary(fixture.SystemId)
@@ -356,6 +356,7 @@ internal static partial class PortableStorageTests
                     "RunStartCheck",
                     stage.Shared,
                     GateCatalog(stage.Shared),
+                    (Action)(() => { }),
                     InvokePrivate(stage.Storage, "StartChecksRunFor", stage.Shared),
                     2,
                     (Action)(
@@ -565,11 +566,11 @@ internal static partial class PortableStorageTests
                     + " "
                     + restarted.StartChecksSummary("sc-legacy")
             );
-            foreach (string action in new[] { "workspace-recovery-export", "workspace-recovery-reset" })
-                Assert(
-                    LauncherPolicy.StartChecksGated(action, "POST"),
-                    action + " is one of the requests the choke point asks about."
-                );
+            Assert(
+                LauncherPolicy.StartChecksGated("workspace-recovery-reset", "POST")
+                    && !LauncherPolicy.StartChecksGated("workspace-recovery-export", "POST"),
+                "The reset is one of the requests the choke point asks about. The export changes no record or file there."
+            );
             var review = Decode(
                 restarted.ExportLegacyWorkspaceRecovery(
                     "sc-legacy",

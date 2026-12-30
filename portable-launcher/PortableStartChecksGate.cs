@@ -3,9 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Net.Sockets;
-using System.Text;
-using System.Threading.Tasks;
 
 // The Commit gate. Before Commit's first write to the system folder (PublishWorkspace, inside the system's lock), the
 // records in the system folder are read and checked: the bytes of the records catalog against its checksum file, and
@@ -60,24 +57,32 @@ internal sealed partial class PortableStorage
     // A system folder that stops answering can look like damage: File.Exists answers false for a checksum file or a
     // records section it cannot reach. So a failed check is not believed at once. The system folder must list its
     // records file (a folder that does not answer throws here), the check runs a second time, and after a second
-    // failure the folder must list the file again. Only then is the Commit refused for the records.
-    private string CheckSharedRecordsBeforeCommit(string sharedRoot, string sharedManifest, Action requireLease)
+    // failure the folder must list the file again. Only then is the Commit refused for the records. The next start then
+    // makes the complete check. No failure of a stage is remembered, because that would end a background Commit job
+    // that may have written its records (CommitRecordsCheckEndsJob).
+    private string CheckSharedRecordsBeforeCommit(string systemId, string sessionId, Action requireLease)
     {
+        string sharedRoot = Root(systemId),
+            sharedManifest = SystemFilePath(sharedRoot, ManifestFilename);
         requireLease();
         if (!File.Exists(sharedManifest))
             return AbsentSharedManifestHash;
         string checkedSha256 = null;
         Exception damage = ConfirmedStartCheckDamage(
             sharedManifest,
+            sessionId == null ? requireLease : () => RequireCommitSession(systemId, sessionId),
             () => checkedSha256 = ReadCheckedSharedRecords(sharedRoot, sharedManifest)
         );
         if (damage != null)
+        {
+            RequireCompleteCheckNext(systemId);
             throw CommitCheckRefusal(
                 StartCheckDamageText(damage),
                 StartCheckSubjects[StartCheckRecords],
                 false,
                 damage
             );
+        }
         return checkedSha256;
     }
 
@@ -120,6 +125,7 @@ internal sealed partial class PortableStorage
         RunStartCheck(
             keyRoot,
             manifest,
+            requireLease,
             run,
             StartCheckRecords,
             () => records = StartCheckOfRecords(systemId, root, manifest, out catalogSha256)
@@ -127,6 +133,7 @@ internal sealed partial class PortableStorage
         RunStartCheck(
             keyRoot,
             manifest,
+            requireLease,
             run,
             StartCheckAudit,
             () => audit = VerifyAuditChainForStartup(SupportDirectoryPath(root, "Audit Logs"))
@@ -134,6 +141,7 @@ internal sealed partial class PortableStorage
         RunStartCheck(
             keyRoot,
             manifest,
+            requireLease,
             run,
             StartCheckBackup,
             () =>
@@ -155,7 +163,14 @@ internal sealed partial class PortableStorage
     }
 
     // Runs one stage unless it already passed in this launcher run. keyRoot names the record a failure is saved in.
-    private void RunStartCheck(string keyRoot, string manifest, StartChecksRun run, int stage, Action check)
+    private void RunStartCheck(
+        string keyRoot,
+        string manifest,
+        Action beforeWrite,
+        StartChecksRun run,
+        int stage,
+        Action check
+    )
     {
         lock (startChecksGate)
         {
@@ -164,7 +179,7 @@ internal sealed partial class PortableStorage
             if (run.Active != null)
                 run.Active.Stage = stage;
         }
-        Exception damage = ConfirmedStartCheckDamage(manifest, check);
+        Exception damage = ConfirmedStartCheckDamage(manifest, beforeWrite, check);
         if (damage != null)
         {
             string found = StartCheckDamageText(damage);
@@ -358,21 +373,5 @@ internal sealed partial class PortableStorage
         string lastHash = StateHash(ValidateDatabase(last.Manifest));
         return !String.Equals(lastHash, job.RequestedStateHash, StringComparison.OrdinalIgnoreCase)
             && !String.Equals(lastHash, target, StringComparison.OrdinalIgnoreCase);
-    }
-}
-
-internal sealed partial class TrackerContext
-{
-    // The start-checks choke point (LauncherPolicy.StartChecksGated), asked once a request holds the system's queue
-    // slot and its Full Access was checked. True when it answered 409: the request then did nothing.
-    private async Task<bool> RefuseForStartChecks(NetworkStream stream, string systemId, string action, string method)
-    {
-        string refusal = LauncherPolicy.StartChecksGated(action, method)
-            ? storage.StartChecksRefusalText(systemId)
-            : null;
-        if (refusal == null)
-            return false;
-        await Respond(stream, 409, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(refusal), false, "no-store");
-        return true;
     }
 }

@@ -95,7 +95,7 @@ internal static partial class PortableStorageTests
         return StartChecksState(records, audit, backup, "none")
             + ";unfinished="
             + unfinished.ToString(CultureInfo.InvariantCulture)
-            + ";unreadable=false";
+            + ";needed=false";
     }
 
     // The records sections, the backups and every audit file but the newest are held open so that nobody can read them:
@@ -164,7 +164,7 @@ internal static partial class PortableStorageTests
                 (bool)answer["healthy"]
                     && (bool)answer["auditHealthy"]
                     && Convert.ToInt64(answer["auditEntries"]) == Convert.ToInt64(complete["auditEntries"]) + 1
-                    && (string)answer["auditVerification"] == "verified-checkpoint"
+                    && (string)answer["auditVerification"] == "new-lines"
                     && !(bool)answer["workspaceResumed"]
                     && Json.Serialize(answer["manifest"]) == Json.Serialize(complete["manifest"])
                     && complete
@@ -251,6 +251,7 @@ internal static partial class PortableStorageTests
                 Deferred(answer)
                     && (bool)answer["workspaceResumed"]
                     && !(bool)answer["workspaceRebased"]
+                    && (string)answer["auditVerification"] == "verified-checkpoint"
                     && Json.Serialize(answer["manifest"]).Contains("\"R41\"")
                     && LocalFiles(fixture, parent) == local,
                 "A fast start continues the unsaved changes of the local copy and changes no file of it."

@@ -218,6 +218,7 @@ internal sealed partial class PortableStorage
                             {
                                 Failure = run.Record.Failure,
                                 UnfinishedStarts = run.Record.UnfinishedStarts,
+                                CompleteCheckNeeded = run.Record.CompleteCheckNeeded,
                             };
                 SaveStartChecksRecord(root, record);
             }

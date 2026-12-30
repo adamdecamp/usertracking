@@ -952,7 +952,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                         );
                         return;
                     }
-                    if (await RefuseForStartChecks(stream, systemId, action, parts[0]))
+                    if (await RefuseForStartChecks(stream, systemId, action, parts[0], target))
                         return;
                     string response;
                     if (
@@ -1444,6 +1444,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                 }
                 catch (Exception ex)
                 {
+                    if (AnswerStartChecksRefusal(stream, systemId, action, recoveryRunId, ex))
+                        return;
                     Program.WriteLocalError("Windows launcher storage operation " + CleanError(storageAction), ex);
                     if (!String.IsNullOrWhiteSpace(recoveryRunId))
                         try
@@ -1459,8 +1461,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                             );
                         }
                         catch { }
-                    // commit-start's answers given before any job state existed keep their text and answer 409.
-                    bool conflict = ex is CommitStartConflictException;
+                    bool conflict = ex is CommitStartConflictException; // keeps its text and is answered 409
                     string message =
                         (conflict ? ex.Message : StorageError(ex, storageAction))
                         + (

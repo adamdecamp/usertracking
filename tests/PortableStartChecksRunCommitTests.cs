@@ -209,7 +209,7 @@ internal static partial class PortableStorageTests
             Publish(fixture);
             Assert(
                 fixture.Storage.StartChecksSummary(fixture.SystemId)
-                    == StartChecksState("passed", "passed", "passed", "none") + ";unfinished=0;unreadable=false"
+                    == StartChecksState("passed", "passed", "passed", "none") + ";unfinished=0;needed=false"
                     && File.Exists(SharePath(fixture, (string)fixture.Artifacts[0]["path"])),
                 "The Commit runs the missing stages itself and publishes. "
                     + fixture.Storage.StartChecksSummary(fixture.SystemId)

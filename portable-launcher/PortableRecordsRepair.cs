@@ -24,6 +24,7 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> records = null;
         Exception damage = ConfirmedStartCheckDamage(
             manifestPath,
+            null,
             () =>
             {
                 string catalogHash;

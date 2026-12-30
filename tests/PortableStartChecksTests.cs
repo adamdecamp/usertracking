@@ -29,12 +29,16 @@ internal static partial class PortableStorageTests
         RunStartChecksJobCases(parent);
         RunStartChecksWrittenJobCases(parent);
         RunRecordsRepairCases(parent);
+        RunStartChecksGuard(parent);
     }
 
     // Every action of the launcher's storage router with each method it answers, and its class:
     //   share   refused until the start-up checks have passed (LauncherPolicy.StartChecksGated): it writes the system
     //           folder, or it has not been shown to write only the local copy;
-    //   exempt  let through by name (LauncherPolicy.StartChecksExempt);
+    //   rescan  refused as "share" is, except when the request says that it is no Full Rescan;
+    //   guarded let through by name, and the handler refuses a file it would change in the system folder at once
+    //           (LauncherPolicy.StartChecksGuardedInHandler);
+    //   exempt  let through by name for another reason (LauncherPolicy.StartChecksExempt);
     //   local   not refused: it writes only the local copy, it only reads, or it needs no Full Access hold (choosing
     //           and mapping a folder).
     // tests/start-checks-routes.test.ts compares this table with the router's source, so an action added to the router
@@ -44,9 +48,9 @@ internal static partial class PortableStorageTests
         "select|POST|local",
         "select-readonly|POST|local",
         "select-confirm|POST|local",
-        "unarchive-select-folder|POST|share",
-        "unarchive-select-files|POST|share",
-        "unarchive|POST|share",
+        "unarchive-select-folder|POST|guarded",
+        "unarchive-select-files|POST|guarded",
+        "unarchive|POST|guarded",
         "manifest|GET|local",
         "local-manifest|GET|local",
         "manifest|POST|share",
@@ -55,7 +59,7 @@ internal static partial class PortableStorageTests
         "workspace-status|POST|local",
         "workspace-progress|GET|local",
         "workspace-recovery|GET|local",
-        "workspace-recovery-export|POST|share",
+        "workspace-recovery-export|POST|exempt",
         "workspace-recovery-reset|POST|share",
         "sync-job|GET|local",
         "sync-job|POST|local",
@@ -65,7 +69,7 @@ internal static partial class PortableStorageTests
         "last-results|DELETE|local",
         "operation-status|GET|local",
         "recovery|GET|local",
-        "recovery-defer|POST|share",
+        "recovery-defer|POST|exempt",
         "share-move-review|GET|local",
         "share-move-review|POST|local",
         "catalog-recovery|GET|local",
@@ -73,46 +77,46 @@ internal static partial class PortableStorageTests
         "workspace-publish|POST|exempt",
         "commit-start|POST|exempt",
         "commit-status|GET|local",
-        "workspace-open|POST|share",
+        "workspace-open|POST|exempt",
         "backups|GET|local",
         "restore|POST|exempt",
         "restore-drill|POST|exempt",
         "verify|GET|exempt",
-        "sync-cache-clear|POST|share",
-        "sync-pipeline|POST|share",
+        "sync-cache-clear|POST|exempt",
+        "sync-pipeline|POST|rescan",
         "scan|GET|local",
         "locations|GET|local",
-        "sync-commit|POST|share",
+        "sync-commit|POST|exempt",
         "renamer-queue|GET|local",
         "renamer-queue|POST|local",
         "renamer-queue|DELETE|local",
         "file|GET|local",
         "evidence-exists|GET|local",
-        "file-location|POST|share",
-        "archive|POST|share",
-        "rework|POST|share",
-        "rework-retention|POST|share",
-        "compress|POST|share",
-        "organize|POST|share",
-        "organize-batch|POST|share",
-        "normalize-batch|POST|share",
-        "evidence-batch|POST|share",
+        "file-location|POST|exempt",
+        "archive|POST|guarded",
+        "rework|POST|guarded",
+        "rework-retention|POST|rescan",
+        "compress|POST|exempt",
+        "organize|POST|guarded",
+        "organize-batch|POST|guarded",
+        "normalize-batch|POST|guarded",
+        "evidence-batch|POST|guarded",
         "restore-active|POST|share",
-        "normalize-date|POST|share",
-        "relabel-user-evidence|POST|share",
+        "normalize-date|POST|guarded",
+        "relabel-user-evidence|POST|guarded",
         "organizations|GET|local",
         "organizations|POST|local",
-        "evidence|POST|share",
-        "evidence-pdf|POST|share",
+        "evidence|POST|exempt",
+        "evidence-pdf|POST|exempt",
         "evidence-status|GET|local",
         "evidence-pdf-status|GET|local",
-        "outlook-draft|POST|share",
-        "outlook-folder|POST|share",
-        "outlook-intake|POST|share",
+        "outlook-draft|POST|exempt",
+        "outlook-folder|POST|exempt",
+        "outlook-intake|POST|exempt",
         "outlook-sender|GET|local",
-        "outlook-sender|POST|share",
+        "outlook-sender|POST|exempt",
         "outlook-held|GET|local",
-        "outlook-held|POST|share",
+        "outlook-held|POST|exempt",
         "saar-form|GET|local",
         "saar-form|POST|share",
         "saar-file|GET|local",
@@ -155,11 +159,19 @@ internal static partial class PortableStorageTests
                 row + " is one line of the table, and no action and method is listed twice."
             );
             bool gated = LauncherPolicy.StartChecksGated(action, method),
-                exempt = LauncherPolicy.StartChecksExempt(action);
+                exempt = LauncherPolicy.StartChecksExempt(action),
+                guarded = LauncherPolicy.StartChecksGuardedInHandler(action),
+                daily = LauncherPolicy.StartChecksGated(action, method, "0");
             Assert(
-                kind == "share" ? gated && !exempt
-                    : kind == "exempt" ? exempt && !gated
-                    : kind == "local" && !gated && !exempt,
+                (
+                    kind == "share" ? gated && daily && !exempt
+                    : kind == "rescan" ? gated && !daily && !exempt
+                    : kind == "guarded" ? guarded && exempt && !gated
+                    : kind == "exempt" ? exempt && !gated && !guarded
+                    // Reading the setting or the list that the same name changes is no change.
+                    : kind == "local" && !gated && (method == "GET" || !exempt)
+                )
+                    && LauncherPolicy.StartChecksGated(action, method, "1") == gated,
                 row + " is classified as the table says. Refused: " + gated + ", exempt: " + exempt
             );
             // A "local" line is local for a reason the launcher's own rules give.
@@ -170,8 +182,34 @@ internal static partial class PortableStorageTests
                         || LauncherPolicy.StorageActionWritesOnlyLocalCopy(action, method),
                     row + " reads, needs no Full Access hold, or is on the list of local-copy-only actions."
                 );
-            // A "share" line is a change made under Full Access whose lease check reads the fence.
-            if (kind == "share")
+            // A "share" line is a change made under Full Access whose lease check reads the fence. So is every line that
+            // was one until its handler was followed: the fence is still read for it.
+            if (
+                kind == "share"
+                || kind == "rescan"
+                || kind == "guarded"
+                || (
+                    kind == "exempt"
+                    && StartChecksActionTable
+                        .SkipWhile(item => item != "workspace-recovery-export|POST|exempt")
+                        .Contains(row)
+                    && !new[]
+                    {
+                        "catalog-restore-previous",
+                        "workspace-publish",
+                        "commit-start",
+                        "restore",
+                        "restore-drill",
+                        "verify",
+                        "error-report",
+                        "audit",
+                        "audit-batch",
+                        "lease-acquire",
+                        "lease-renew",
+                        "lease-release",
+                    }.Contains(action)
+                )
+            )
                 Assert(
                     (method == "POST" || method == "DELETE")
                         && LauncherPolicy.StorageActionRequiresLease(action, method)
@@ -185,6 +223,19 @@ internal static partial class PortableStorageTests
                 && !LauncherPolicy.StartChecksGated("an-action-added-later", "GET")
                 && !LauncherPolicy.StartChecksExempt("an-action-added-later"),
             "An action nobody listed is refused by default when it changes something."
+        );
+        foreach (string action in new[] { "sync-pipeline", "rework-retention" })
+            Assert(
+                LauncherPolicy.StartChecksGated(action, "POST", null)
+                    && LauncherPolicy.StartChecksGated(action, "POST", "1")
+                    && !LauncherPolicy.StartChecksGated(action, "POST", "")
+                    && !LauncherPolicy.StartChecksGated(action, "POST", "true"),
+                action + " is refused when it is a Full Rescan, as its handler reads the value, or does not say."
+            );
+        Assert(
+            LauncherPolicy.StartChecksGated("restore-active", "POST", "0")
+                && LauncherPolicy.StartChecksGated("an-action-added-later", "POST", "0"),
+            "The value decides for no other action."
         );
     }
 
@@ -230,7 +281,7 @@ internal static partial class PortableStorageTests
     }
 
     // The record on this computer: what is saved, that it is read by the next launcher run, that an unreadable file is
-    // deleted, and that only a complete check that passes removes a failure.
+    // replaced by one that asks for the complete check, and that only a complete check that passes removes a failure.
     private static void RunStartChecksRecord(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "sc-record");
@@ -240,7 +291,7 @@ internal static partial class PortableStorageTests
             Assert(
                 fixture.Storage.StartChecksPassed(fixture.SystemId)
                     && fixture.Storage.StartChecksSummary(fixture.SystemId)
-                        == StartChecksState("passed", "passed", "passed", "none") + ";unfinished=0;unreadable=false"
+                        == StartChecksState("passed", "passed", "passed", "none") + ";unfinished=0;needed=false"
                     && !File.Exists(path),
                 "A system folder whose first records this launcher run wrote has nothing left to check, and no record is saved. "
                     + fixture.Storage.StartChecksSummary(fixture.SystemId)
@@ -301,7 +352,7 @@ internal static partial class PortableStorageTests
             RestartLauncher(fixture, parent);
             Assert(
                 fixture.Storage.StartChecksSummary(fixture.SystemId)
-                    == StartChecksState("pending", "pending", "pending", "audit") + ";unfinished=0;unreadable=false"
+                    == StartChecksState("pending", "pending", "pending", "audit") + ";unfinished=0;needed=false"
                     && fixture.Storage.StartChecksRefusalText(fixture.SystemId) == told
                     && File.ReadAllBytes(path).SequenceEqual(saved),
                 "The next launcher run reads the failure from the record and leaves the file as it was. "
@@ -313,7 +364,7 @@ internal static partial class PortableStorageTests
             Assert(
                 fixture.Storage.StartChecksPassed(fixture.SystemId)
                     && fixture.Storage.StartChecksSummary(fixture.SystemId)
-                        == StartChecksState("passed", "passed", "passed", "none") + ";unfinished=0;unreadable=false"
+                        == StartChecksState("passed", "passed", "passed", "none") + ";unfinished=0;needed=false"
                     && !File.Exists(path),
                 "A complete check that passes marks every stage passed and removes the record. "
                     + fixture.Storage.StartChecksSummary(fixture.SystemId)
@@ -327,7 +378,7 @@ internal static partial class PortableStorageTests
             RestartLauncher(fixture, parent);
             Assert(
                 fixture.Storage.StartChecksSummary(fixture.SystemId)
-                    == StartChecksState("pending", "pending", "pending", "none") + ";unfinished=2;unreadable=false"
+                    == StartChecksState("pending", "pending", "pending", "none") + ";unfinished=2;needed=false"
                     && File.Exists(path),
                 "A record with a count and no failure is read and kept. "
                     + fixture.Storage.StartChecksSummary(fixture.SystemId)
@@ -336,7 +387,7 @@ internal static partial class PortableStorageTests
             Assert(!File.Exists(path), "A complete check that passes sets the count to nothing: the file is removed.");
 
             // A file that cannot be decrypted, is not the record's JSON, has another version or names no known stage is
-            // deleted, and nothing is remembered from it.
+            // replaced by one that asks for the complete check, also in the launcher run after it.
             foreach (
                 byte[] unreadable in new[]
                 {
@@ -355,10 +406,17 @@ internal static partial class PortableStorageTests
                 RestartLauncher(fixture, parent);
                 Assert(
                     fixture.Storage.StartChecksSummary(fixture.SystemId)
-                        == StartChecksState("pending", "pending", "pending", "none") + ";unfinished=0;unreadable=true"
-                        && !File.Exists(path)
+                        == StartChecksState("pending", "pending", "pending", "none") + ";unfinished=0;needed=true"
+                        && !File.ReadAllBytes(path).SequenceEqual(unreadable)
                         && fixture.Storage.StartChecksRefusalText(fixture.SystemId) == StartChecksPendingText,
-                    "A record that cannot be read is deleted and nothing is remembered from it. "
+                    "A record that cannot be read asks for the complete check and nothing else is remembered from it. "
+                        + fixture.Storage.StartChecksSummary(fixture.SystemId)
+                );
+                RestartLauncher(fixture, parent);
+                Assert(
+                    fixture.Storage.StartChecksSummary(fixture.SystemId)
+                        == StartChecksState("pending", "pending", "pending", "none") + ";unfinished=0;needed=true",
+                    "The launcher run after it still asks for the complete check. "
                         + fixture.Storage.StartChecksSummary(fixture.SystemId)
                 );
             }
@@ -552,8 +610,7 @@ internal static partial class PortableStorageTests
             Assert(
                 refusal.Contains("A records section failed its SHA-256 integrity check.")
                     && fixture.Storage.StartChecksSummary(fixture.SystemId)
-                        == StartChecksState("failed", "pending", "pending", "records")
-                            + ";unfinished=0;unreadable=false"
+                        == StartChecksState("failed", "pending", "pending", "records") + ";unfinished=0;needed=false"
                     && File.Exists(path)
                     && !File.Exists(document),
                 "The failed records stage is remembered, saved, and no Document was copied. "
@@ -594,8 +651,7 @@ internal static partial class PortableStorageTests
             Assert(
                 again.Contains("A check of the system folder found a problem on ")
                     && fixture.Storage.StartChecksSummary(fixture.SystemId)
-                        == StartChecksState("pending", "pending", "pending", "records")
-                            + ";unfinished=0;unreadable=false"
+                        == StartChecksState("pending", "pending", "pending", "records") + ";unfinished=0;needed=false"
                     && !File.Exists(document),
                 "The next launcher run refuses the Commit for the saved failure and runs no stage. "
                     + fixture.Storage.StartChecksSummary(fixture.SystemId)
@@ -650,7 +706,7 @@ internal static partial class PortableStorageTests
             string refusal = RefusedCommit(fixture, "A changed audit entry with the checks pending");
             Assert(
                 fixture.Storage.StartChecksSummary(fixture.SystemId)
-                    == StartChecksState("passed", "failed", "pending", "audit") + ";unfinished=0;unreadable=false"
+                    == StartChecksState("passed", "failed", "pending", "audit") + ";unfinished=0;needed=false"
                     && !File.Exists(document)
                     && fixture
                         .Storage.StartChecksRefusalText(fixture.SystemId)
@@ -696,7 +752,7 @@ internal static partial class PortableStorageTests
                 catalog = GateCatalog(fixture.Shared),
                 path = StartChecksRecordFile(fixture.Storage, fixture.Shared),
                 document = SharePath(fixture, (string)fixture.Artifacts[0]["path"]),
-                pending = StartChecksState("pending", "pending", "pending", "none") + ";unfinished=0;unreadable=false";
+                pending = StartChecksState("pending", "pending", "pending", "none") + ";unfinished=0;needed=false";
             string unreadable = WhileUnreadable(section, () => Publish(fixture));
             Assert(
                 unreadable != null
@@ -993,6 +1049,7 @@ internal static partial class PortableStorageTests
             Func<string, string, byte[], string> send = (method, target, body) =>
                 RawLauncherRequest(context, method, "/api/storage/e2e-system/" + target, body, true, true);
             Func<string, byte[]> records = email => Encoding.UTF8.GetBytes(Database(email));
+            const string older = "User Evidence/GOV/Sample_Older_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf";
             var writers = new Dictionary<string, Func<string>>
             {
                 { "manifest", () => send("POST", "manifest", records("second@example.test")) },
@@ -1001,17 +1058,19 @@ internal static partial class PortableStorageTests
                     "report-direct",
                     () => send("POST", "report-direct?filename=Synthetic_Report.csv", Encoding.UTF8.GetBytes("a,b"))
                 },
+                { "restore-active", () => send("POST", "restore-active", Encoding.UTF8.GetBytes("[]")) },
+                { "saar-form", () => send("POST", "saar-form", Encoding.UTF8.GetBytes("{}")) },
+                { "sync-pipeline, full", () => send("POST", "sync-pipeline?rules=start-checks&full=1", null) },
+                { "sync-pipeline, not said", () => send("POST", "sync-pipeline?rules=start-checks", null) },
+                { "rework-retention, full", () => send("POST", "rework-retention?rules=start-checks&full=1", null) },
+                // Refused by the handler: the file is in an older layout and would be archived at once.
                 {
-                    "evidence",
-                    () =>
-                        send(
-                            "POST",
-                            "evidence?organization=GOV&kind=SAAR&filename=Shaw_Vivian_(GOV)_GEN_SAAR_25SEP2026.pdf",
-                            TaggedPdf("start checks route")
-                        )
+                    "archive",
+                    () => send("POST", "archive?path=" + Uri.EscapeDataString(older) + "&operation=op-guarded", null)
                 },
-                { "organize-batch", () => send("POST", "organize-batch", Encoding.UTF8.GetBytes("{\"items\":[]}")) },
             };
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(mapped, older)));
+            File.WriteAllBytes(Path.Combine(mapped, older), TaggedPdf("start checks older layout"));
             Assert(
                 !storage.StartChecksPassed("e2e-system") && !storage.StartChecksAllowWrites("e2e-system"),
                 "The new launcher run has made no start-up check, and the system folder has records to check."
@@ -1041,6 +1100,24 @@ internal static partial class PortableStorageTests
                     + String.Join("; ", GateShareWrites(touches))
             );
 
+            Dictionary<string, object> recovery = Decode(ResponseBody(send("GET", "recovery", null))),
+                lastRun = (Dictionary<string, object>)recovery["recoveryRun"];
+            Assert(
+                Convert.ToInt32(recovery["pendingRetries"], CultureInfo.InvariantCulture) == 0
+                    && (string)lastRun["action"] == "archive"
+                    && (string)lastRun["stage"] == "refused"
+                    && !(bool)lastRun["recoverable"]
+                    && !Directory
+                        .GetFiles(
+                            storage.LocalWorkspacePath("e2e-system"),
+                            "error-report-*",
+                            SearchOption.AllDirectories
+                        )
+                        .Any(),
+                "A refusal by the handler is no failed operation: nothing to retry and no error report. "
+                    + Json.Serialize(recovery)
+            );
+
             // Local-copy actions and the exempt actions are answered while the checks are pending.
             string backup = Path.GetFileName(
                 Directory.GetFiles(Path.Combine(mapped, "System", "backup"), "user-tracker-*.json.gz").First()
@@ -1065,6 +1142,19 @@ internal static partial class PortableStorageTests
                     )
                 },
                 { "lease-renew", send("POST", "lease-renew?session=e2e-session", null) },
+                {
+                    "evidence-pdf",
+                    send(
+                        "POST",
+                        "evidence-pdf?organization=GOV&kind=SAAR&filename=Shaw_Vivian_(GOV)_GEN_SAAR_25SEP2026.pdf.zip",
+                        TaggedPdf("start checks route")
+                    )
+                },
+                { "sync-pipeline, daily", send("POST", "sync-pipeline?rules=start-checks&full=0", null) },
+                { "rework-retention, daily", send("POST", "rework-retention?rules=start-checks&full=0", null) },
+                { "sync-commit", send("POST", "sync-commit?run=" + Guid.NewGuid().ToString("D"), null) },
+                { "sync-cache-clear", send("POST", "sync-cache-clear", null) },
+                { "recovery-defer", send("POST", "recovery-defer?key=" + new string('a', 64), null) },
                 { "restore-drill", send("POST", "restore-drill?logical=system-1&file=" + backup, null) },
                 { "manifest (read)", send("GET", "manifest", null) },
             };

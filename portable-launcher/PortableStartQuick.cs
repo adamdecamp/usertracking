@@ -8,8 +8,9 @@ using System.Text;
 // The fast start (audit=quick of the verify request). Full Access opens after the records catalog was checked against
 // its checksum file and the audit entries added since this computer's last check were checked. The records sections,
 // the backup and the audit history are left to the background run (PortableStartChecksRun.cs). Until they have passed
-// no request that changes the records or documents in the system folder is carried out, except a restore
-// (PortableStartChecks.cs, LauncherPolicy.StartChecksGated).
+// nothing changes the records or documents in the system folder, except a restore: Commit waits, a Full Rescan and
+// other direct changes are refused, and the rest goes on in the local copy (PortableStartChecks.cs,
+// LauncherPolicy.StartChecksGated, PortableStartChecksGuard.cs).
 //
 // It is taken only on positive proof on this computer. QuickOpen answers null for anything that is missing, that
 // differs or that cannot be read, and the complete check then runs as for audit=startup. So every refusal (a catalog
@@ -17,7 +18,10 @@ using System.Text;
 //
 // The complete check is made when
 // - the catalog has no checksum file yet;
-// - the start-checks record cannot be read, holds a failure or counts three starts whose checks did not finish;
+// - the start-checks record cannot be read, holds a failure or counts three starts whose checks did not finish, or
+//   damage was found since the last complete check that passed (CompleteCheckNeeded);
+// - a backup that an earlier Commit could not write still waits: with the checks pending again the write at log off would
+//   be skipped, and the backup lost;
 // - a file move or the review of one waits in the local copy: settling it can retire files in the system folder;
 // - the last complete check of the audit history on this computer is 30 days old or older;
 // - the records this computer last read in full, the base of its local copy or the local copy itself is missing or is
@@ -74,7 +78,7 @@ internal sealed partial class PortableStorage
             keyRoot = LocalWorkspaceKeyRoot(systemId),
             manifest = SystemFilePath(root, ManifestFilename);
         // Without Full Access the checks left for later could not run.
-        if (!StartChecksMayRun(systemId, root) || !QuickStartRemembersNoProblem(keyRoot))
+        if (!StartChecksMayRun(systemId, root) || !QuickStartRemembersNoProblem(keyRoot) || BackupWaits(systemId))
             return null;
         var clock = new StageClock();
         QuickLocalCopy local = ReadQuickLocalCopy(systemId, logicalSystemId, root);
@@ -106,7 +110,7 @@ internal sealed partial class PortableStorage
                 { "auditHealthy", true },
                 { "auditEntries", audit.Entries },
                 { "auditHeadHash", audit.HeadHash },
-                { "auditVerification", "verified-checkpoint" },
+                { "auditVerification", audit.AddedEntriesRead ? "new-lines" : "verified-checkpoint" },
                 { "stageMilliseconds", clock.Stages },
                 { "lastLogon", LastLogonResult(audit) },
                 { "manifestSha256", expected },
@@ -134,8 +138,14 @@ internal sealed partial class PortableStorage
             return run.Failure == null
                 && (
                     run.Record == null
-                    || (!run.Record.Unreadable && run.Record.UnfinishedStarts < StartChecksUnfinishedLimit)
+                    || (!run.Record.CompleteCheckNeeded && run.Record.UnfinishedStarts < StartChecksUnfinishedLimit)
                 );
+    }
+
+    private bool BackupWaits(string systemId)
+    {
+        lock (backupGate)
+            return pendingBackups.ContainsKey(systemId);
     }
 
     // Every start runs the checks again, also a second one in the same launcher run. A run that is active is joined and

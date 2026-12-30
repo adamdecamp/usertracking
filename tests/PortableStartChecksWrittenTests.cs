@@ -733,7 +733,7 @@ internal static partial class PortableStorageTests
                 Assert(
                     storage.StartChecksSummary(systemId)
                         == StartChecksState("passed", "passed", "passed", failed ? "audit" : "none")
-                            + ";unfinished=2;unreadable=false"
+                            + ";unfinished=2;needed=false"
                         && storage.StartChecksPassed(systemId) == !failed
                         && storage.StartChecksAllowWrites(systemId) == !failed,
                     "The first records mark the stages as passed although the record was held open, and a failure in the record still refuses. "
