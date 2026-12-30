@@ -108,7 +108,7 @@ export function RestoreModal({
           disabled={!chosen || saving || drillLoading}
           onClick={() => chosen && onRestore(chosen.filename)}
         >
-          {saving ? 'Backing Up Current Data and Restoring…' : 'Restore Selected Backup'}
+          {saving ? 'Restoring…' : 'Restore Selected Backup'}
         </button>
       </div>
     </>

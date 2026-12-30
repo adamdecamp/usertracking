@@ -28,6 +28,7 @@ internal static partial class PortableStorageTests
         RunStartChecksRoutes(parent);
         RunStartChecksJobCases(parent);
         RunStartChecksWrittenJobCases(parent);
+        RunRecordsRepairCases(parent);
     }
 
     // Every action of the launcher's storage router with each method it answers, and its class:

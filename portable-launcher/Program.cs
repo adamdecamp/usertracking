@@ -1165,7 +1165,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                     else if (action == "backups" && parts[0] == "GET")
                         response = storage.ListBackups(systemId, QueryValue(target, "logical"));
                     else if (action == "restore" && parts[0] == "POST")
-                        response = storage.Restore(systemId, QueryValue(target, "logical"), QueryValue(target, "file"));
+                        response = RestoreRecords(systemId, target);
                     else if (action == "restore-drill" && parts[0] == "POST")
                         response = storage.RestoreDrill(
                             systemId,

@@ -7612,7 +7612,7 @@ export default function Home() {
       if (isPortableRoot(root)) {
         const response = await portableRequest(
             root,
-            `restore?logical=${encodeURIComponent(systemId)}&file=${encodeURIComponent(filename)}`,
+            `restore?logical=${encodeURIComponent(systemId)}&file=${encodeURIComponent(filename)}${recovering ? '&keep=local' : ''}`,
             {method: 'POST'}
           ),
           normalized = decodeTrackerManifest(await response.json());
@@ -7633,16 +7633,22 @@ export default function Home() {
           ...recognitionAliases.filter(item => item.systemId !== systemId),
           ...data.recognitionAliases
         ];
-      await writeSystemManifest(root, systemId, restoredSystems, restoredUsers, undefined, restoredAliases);
-      if (recovering) {
+      // In guided recovery the check below makes the local copy: it combines the changes not committed on this computer
+      // with the restored records, and it also works on a computer that has no local copy yet.
+      if (!recovering)
+        await writeSystemManifest(root, systemId, restoredSystems, restoredUsers, undefined, restoredAliases);
+      else {
         updateProcessing('Checking the Restored Records and Audit Log', 3, 4, filename, 'steps');
         const verification = await verifyMappedStorageHealth(root, systemId, true);
+        if (verification.manifest) await applyVerifiedSystemManifest(systemId, verification.manifest);
         recordVerificationRecovery(systemId, verification);
         setAccessMode('full');
         setReadOnlyRecovery(null);
         lastActivity.current = Date.now();
         setSessionState('active');
-        setSessionMessage('Full Access reopened after restoring a verified backup.');
+        setSessionMessage(
+          `Full Access reopened after restoring a verified backup. ${verificationSessionNotice(verification)}`.trim()
+        );
         updateHealth(systemId, {
           status: 'healthy',
           lastSaved: verification.saved,
@@ -7650,10 +7656,12 @@ export default function Home() {
           message: 'The restored records, backup and audit log were checked.'
         });
       }
-      setSystems(restoredSystems);
-      setUsers(restoredUsers);
-      setRecognitionAliases(restoredAliases);
-      setSelected(systemId);
+      if (!recovering) {
+        setSystems(restoredSystems);
+        setUsers(restoredUsers);
+        setRecognitionAliases(restoredAliases);
+        setSelected(systemId);
+      }
       warnAuditFailure(
         await appendAudit(
           `RESTORE BACKUP: ${filename}; snapshot ${created}; restored ${data.users.length} users${recovering ? '; guided Read-Only recovery completed' : ''}`,

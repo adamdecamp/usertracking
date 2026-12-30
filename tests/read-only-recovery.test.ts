@@ -123,3 +123,15 @@ test('a missing records checksum is an integrity problem, not a stale Sync refer
   assert.match(launcher, /throw new InvalidDataException\(\s*"The selected folder does not contain/);
   assert.doesNotMatch(launcher, /throw new FileNotFoundException\("The records file integrity checksum is missing/);
 });
+
+test('guided recovery keeps the uncommitted changes and shows the records the check returns', () => {
+  const restore = page.slice(
+    page.indexOf('async function restoreBackup('),
+    page.indexOf('async function verifyStorage(')
+  );
+  assert.match(restore, /recovering\?'&keep=local':''/);
+  // The local copy is written from the backup only outside guided recovery; there the complete check makes it.
+  assert.match(restore, /if\(!recovering\)await writeSystemManifest\(/);
+  assert.match(restore, /applyVerifiedSystemManifest\(systemId,verification\.manifest\)/);
+  assert.match(restore, /if\(!recovering\)\{setSystems\(restoredSystems\)/);
+});

@@ -184,43 +184,43 @@ internal sealed partial class PortableStorage
         };
     }
 
+    // The section files the current and the earlier catalog name. Throws when the heads cannot be read, so that nothing
+    // is pruned that time.
     private HashSet<string> CatalogRecoveryShardFiles(string root)
     {
         var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string headsPath = CatalogHeadsPath(root);
         if (!File.Exists(headsPath))
             return result;
-        try
+        const string folder = ManifestShardDirectoryName + "/";
+        Dictionary<string, object> heads = ObjectDictionary(
+            json.DeserializeObject(ReadText(headsPath, CatalogHeadsLimit))
+        );
+        foreach (string key in new[] { "current", "previous" })
         {
-            Dictionary<string, object> heads = ObjectDictionary(
-                json.DeserializeObject(ReadText(headsPath, CatalogHeadsLimit))
+            if (!heads.ContainsKey(key) || heads[key] == null)
+                continue;
+            CatalogRecoveryHead head = ParseCatalogHead(ObjectDictionary(heads[key]));
+            string path = Path.Combine(CatalogRecoveryDirectory(root), head.File);
+            if (
+                !File.Exists(path) || !String.Equals(TryFileHash(path), head.Sha256, StringComparison.OrdinalIgnoreCase)
+            )
+                continue;
+            Dictionary<string, object> catalog = ObjectDictionary(
+                json.DeserializeObject(ReadText(path, ManifestLimit))
             );
-            foreach (string key in new[] { "current", "previous" })
+            if (!catalog.ContainsKey("userShards"))
+                continue;
+            foreach (object shardValue in ObjectArray(catalog["userShards"]))
             {
-                if (!heads.ContainsKey(key) || heads[key] == null)
-                    continue;
-                CatalogRecoveryHead head = ParseCatalogHead(ObjectDictionary(heads[key]));
-                string path = Path.Combine(CatalogRecoveryDirectory(root), head.File);
-                if (
-                    !File.Exists(path)
-                    || !String.Equals(TryFileHash(path), head.Sha256, StringComparison.OrdinalIgnoreCase)
-                )
-                    continue;
-                Dictionary<string, object> catalog = ObjectDictionary(
-                    json.DeserializeObject(ReadText(path, ManifestLimit))
-                );
-                if (!catalog.ContainsKey("userShards"))
-                    continue;
-                foreach (object shardValue in ObjectArray(catalog["userShards"]))
-                {
-                    Dictionary<string, object> shard = ObjectDictionary(shardValue);
-                    string file = Convert.ToString(shard["file"], CultureInfo.InvariantCulture);
-                    if (Path.GetFileName(file) == file)
-                        result.Add(file);
-                }
+                Dictionary<string, object> shard = ObjectDictionary(shardValue);
+                string file = Convert.ToString(shard["file"], CultureInfo.InvariantCulture);
+                if (file.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+                    file = file.Substring(folder.Length);
+                if (Path.GetFileName(file) == file)
+                    result.Add(file);
             }
         }
-        catch { }
         return result;
     }
 
@@ -271,16 +271,22 @@ internal sealed partial class PortableStorage
             if (!String.Equals(Sha256Bytes(bytes), previous.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The previous catalog failed its SHA-256 integrity check.");
             string storedMinimum;
-            Dictionary<string, object> logical = ReadDatabaseManifest(
-                root,
-                Encoding.UTF8.GetString(bytes),
-                out storedMinimum
-            );
-            string manifest = SystemFile(root, ManifestFilename);
+            Dictionary<string, object> logical = ReadEarlierRecords(root, bytes, out storedMinimum);
+            string manifest = SystemFile(root, ManifestFilename),
+                transaction = BeginTransaction(
+                    root,
+                    "manifest-write",
+                    manifest,
+                    manifest,
+                    TryFileHash(manifest),
+                    previous.Sha256
+                );
             AtomicWrite(manifest, bytes);
+            FailAfter("manifest-write-before-checksum");
             WriteManifestChecksum(manifest, previous.Sha256);
             CommitCatalogRecoveryHeads(root, bytes, previous.Sha256, current);
             SaveLocalManifestCache(root, json.Serialize(logical), previous.Sha256, storedMinimum);
+            CompleteTransaction(transaction);
             return json.Serialize(
                 new Dictionary<string, object>
                 {

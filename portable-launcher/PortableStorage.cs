@@ -1271,11 +1271,14 @@ internal sealed partial class PortableStorage : IDisposable
             : "";
     }
 
+    // replaceDamaged is for a restore only: a section file whose content is not what its name says is written again. A
+    // save refuses it.
     private byte[] BuildShardedManifest(
         string root,
         Dictionary<string, object> database,
         string updated,
-        out HashSet<string> activeShardFiles
+        out HashSet<string> activeShardFiles,
+        bool replaceDamaged = false
     )
     {
         string systemDirectory = Path.Combine(root, SystemDirectoryName),
@@ -1323,12 +1326,11 @@ internal sealed partial class PortableStorage : IDisposable
                     + ".json",
                 path = Path.Combine(shardDirectory, filename);
             activeShardFiles.Add(filename);
-            if (File.Exists(path))
-            {
-                if (!String.Equals(TryFileHash(path), hash, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("An existing records section failed its SHA-256 integrity check.");
-            }
-            else
+            bool found = File.Exists(path),
+                intact = found && String.Equals(TryFileHash(path), hash, StringComparison.OrdinalIgnoreCase);
+            if (found && !intact && !replaceDamaged)
+                throw new InvalidDataException("An existing records section failed its SHA-256 integrity check.");
+            if (!intact)
             {
                 AtomicWrite(path, bytes);
                 if (!String.Equals(TryFileHash(path), hash, StringComparison.OrdinalIgnoreCase))
@@ -2682,7 +2684,8 @@ internal sealed partial class PortableStorage : IDisposable
         return json.Serialize(output);
     }
 
-    public string Restore(string systemId, string logicalSystemId, string filename)
+    // keepLocalChanges: guided recovery, which combines this computer's uncommitted changes with the restored records.
+    public string Restore(string systemId, string logicalSystemId, string filename, bool keepLocalChanges = false)
     {
         ValidateSystemId(logicalSystemId);
         string directory = SupportDirectory(Root(systemId), "backup"),
@@ -2702,23 +2705,21 @@ internal sealed partial class PortableStorage : IDisposable
                 )
             )
                 throw new InvalidDataException("The backup does not match the selected information system.");
+            if (keepLocalChanges)
+                RequireLocalChangesFitBackup(systemId, restored);
             string manifestPath = SystemFile(Root(systemId), ManifestFilename);
+            FinishJournalsBeforeRestore(Root(systemId));
             if (File.Exists(manifestPath))
             {
-                string catalogHash;
-                Dictionary<string, object> current = ReadManifestFullyVerified(
-                    Root(systemId),
-                    manifestPath,
-                    true,
-                    out catalogHash
-                );
-                CreateSnapshot(directory, current, true);
+                Dictionary<string, object> current = RecordsBeforeRestore(Root(systemId), manifestPath);
+                if (current != null)
+                    CreateSnapshot(directory, current, true);
             }
             string now = DateTime.UtcNow.ToString("o");
             restored["updated"] = now;
             string restoredText = json.Serialize(restored);
             HashSet<string> activeShardFiles;
-            byte[] restoredBytes = BuildShardedManifest(Root(systemId), restored, now, out activeShardFiles);
+            byte[] restoredBytes = BuildShardedManifest(Root(systemId), restored, now, out activeShardFiles, true);
             string destinationHash = Sha256Bytes(restoredBytes),
                 transaction = BeginTransaction(
                     Root(systemId),
@@ -2728,6 +2729,7 @@ internal sealed partial class PortableStorage : IDisposable
                     TryFileHash(manifestPath),
                     destinationHash
                 );
+            CatalogRecoveryHead previousCatalog = CaptureCatalogRecoveryHead(Root(systemId), manifestPath);
             try
             {
                 AtomicWrite(manifestPath, restoredBytes);
@@ -2739,7 +2741,9 @@ internal sealed partial class PortableStorage : IDisposable
                     destinationHash,
                     RecordsMinimumApplicationVersion(restored)
                 );
+                CommitCatalogRecoveryHeads(Root(systemId), restoredBytes, destinationHash, previousCatalog);
                 CompleteTransaction(transaction);
+                RemoveRecordsJournals(Root(systemId));
                 PruneManifestShardFiles(Root(systemId), activeShardFiles);
             }
             catch
