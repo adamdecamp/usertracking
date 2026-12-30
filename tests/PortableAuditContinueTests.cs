@@ -383,7 +383,8 @@ internal static partial class PortableStorageTests
     }
 
     // The complete check of a generated history returns exactly the expected values, and reads the share in the same
-    // order as before: the list, then each file's length and time before the file itself.
+    // order as before: the list, then each file's length and time, in file order. That a file's length and time are
+    // read before the file itself is proved by RunAuditStatBeforeRead.
     private static List<AuditLine> CheckGeneratedAuditHistory(
         PortableStorage storage,
         string directory,
@@ -420,6 +421,54 @@ internal static partial class PortableStorageTests
             "The audit check of " + history + " leaves the checkpoint and anchor values as a new state has them."
         );
         return lines;
+    }
+
+    // The check reads a file's length and time before it reads the file. The probe is called just before the length
+    // and time are read, and here it appends one more valid entry to the newest file at that moment. So the remembered
+    // length covers the new entry, and the check must have read it too: were the file read first, the remembered
+    // length would cover an entry that was never checked.
+    private static void RunAuditStatBeforeRead(PortableStorage storage, string directory)
+    {
+        List<AuditLine> lines = GenerateAuditHistory(directory, 43, 40, 3 * 60 * 60);
+        string[] files = AuditHistoryFiles(directory);
+        AuditLine last = lines[lines.Count - 1];
+        AuditLine added = NextAuditLine(last, last.Instant.AddSeconds(1), "DOMAIN\\operator-one", "sync check");
+        Assert(
+            files.Length >= 2 && added.File == last.File && added.File == Path.GetFileName(files[files.Length - 1]),
+            "The appended entry should belong to the newest of at least 2 day files."
+        );
+        long lengthBefore = new FileInfo(files[files.Length - 1]).Length;
+        int appends = 0;
+        object state = null;
+        PortableStorage.AuditShareProbeForTests = delegate(string probe)
+        {
+            if (probe != "stat:" + added.File)
+                return;
+            appends++;
+            File.AppendAllText(Path.Combine(directory, added.File), AuditLineText(added), new UTF8Encoding(false));
+        };
+        try
+        {
+            state = InvokePrivate(storage, "VerifyAuditChain", directory);
+        }
+        finally
+        {
+            PortableStorage.AuditShareProbeForTests = null;
+        }
+        Assert(appends == 1, "The newest audit file's length and time are read once, and were read " + appends + ".");
+        lines.Add(added);
+        List<string> expected = ExpectedAuditState(directory, lines, 0);
+        Assert(
+            new FileInfo(files[files.Length - 1]).Length > lengthBefore
+                && expected.Contains("entries=41")
+                && expected.Contains("head=" + added.EntryHash.ToLowerInvariant()),
+            "The entry appended as the length was about to be read is in the file and in the expected values."
+        );
+        AssertSameAuditState(
+            expected,
+            ActualAuditState(state),
+            "a history whose newest file grew just before its length was read"
+        );
     }
 
     // Writes a damaged history into a new folder and returns the complete check's refusal, or null.
@@ -486,6 +535,20 @@ internal static partial class PortableStorageTests
             refusal("empty", directory => File.WriteAllBytes(at(directory, "audit-2021-04-03.jsonl"), new byte[0])),
             "audit-2021-04-03.jsonl is empty or exceeds the audit-log size limit."
         );
+        // One byte over the 100 MB limit. The file is given its length without being written, and the length refuses
+        // it before any of it is read.
+        AssertAuditRefusal(
+            refusal(
+                "too-large",
+                directory =>
+                {
+                    using (var large = new FileStream(at(directory, "audit-2021-04-03.jsonl"), FileMode.CreateNew))
+                        large.SetLength(100L * 1024 * 1024 + 1);
+                }
+            ),
+            "audit-2021-04-03.jsonl is empty or exceeds the audit-log size limit."
+        );
+        File.Delete(at(at(parent, "too-large"), "audit-2021-04-03.jsonl"));
         AssertAuditRefusal(
             refusal(
                 "no-entries",
@@ -643,6 +706,7 @@ internal static partial class PortableStorageTests
         CheckGeneratedAuditHistory(storage, Path.Combine(parent, "thousand"), 23, 1000, 300, 0, 2);
         CheckGeneratedAuditHistory(storage, Path.Combine(parent, "thousand-one"), 29, 1001, 300, 0, 2);
         CheckGeneratedAuditHistory(storage, Path.Combine(parent, "long"), 37, 2350, 240, 1, 3);
+        RunAuditStatBeforeRead(storage, Path.Combine(parent, "grown"));
         RunAuditChainRefusals(storage, Path.Combine(parent, "refusals"));
     }
 
