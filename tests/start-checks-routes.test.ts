@@ -30,6 +30,18 @@ function conditions(source: string): string[] {
 
 const names = (text: string): string[] => [...text.matchAll(/\baction == "([^"]+)"/g)].map(match => match[1] ?? '');
 
+/**
+ * The other ways C# can compare the action with a name, which names() does not read: String.Equals, .Equals, the name
+ * written first, a switch and a pattern. The router uses none of them, so an action cannot be added in one unseen.
+ */
+function unreadComparisons(source: string): string[] {
+  return [
+    ...source.matchAll(
+      /String\.Equals\(\s*action\s*,|\baction\s*\.Equals\(|"\s*[=!]=\s*action\b|\bswitch \(\s*action\b|\baction is\b|\baction != "/g
+    )
+  ].map(match => match[0]);
+}
+
 /** "action|METHOD" for every action and method the router's conditions name. */
 function routed(): string[] {
   const routes: string[] = [];
@@ -49,6 +61,7 @@ function routed(): string[] {
     [],
     'every action the router compares is in the condition of an if'
   );
+  assert.deepEqual(unreadComparisons(program), [], 'the router compares the action only as action == "name"');
   assert.equal(
     [...program.matchAll(/action\.StartsWith\("([^"]+)"/g)].filter(match => match[1] !== 'lease-').length,
     1,
@@ -57,6 +70,11 @@ function routed(): string[] {
 
   const newSaars = read('portable-launcher/PortableNewSaarFiles.cs');
   const handedOn = new Set<string>();
+  assert.deepEqual(
+    unreadComparisons(newSaars),
+    [],
+    'the New SAARs router compares the action only as action == "name"'
+  );
   for (const condition of conditions(newSaars)) {
     const actions = names(condition);
     if (actions.length === 0) continue;
@@ -100,6 +118,20 @@ test('every action of the launcher is classified for the start-up checks', () =>
     'StartChecksActionTable lists an action the launcher no longer answers'
   );
   for (const row of rows) assert.match(row, /\|(share|exempt|local)$/, `${row} has one of the three classes`);
+});
+
+test('a comparison of the action that the route reader cannot read is found', () => {
+  for (const shape of [
+    'if (String.Equals(action, "added-later", StringComparison.Ordinal))',
+    'if (String.Equals(\n    action,\n    "added-later"))',
+    'if (action.Equals("added-later"))',
+    'if ("added-later" == action)',
+    'switch (action) { case "added-later": break; }',
+    'if (action is "added-later")',
+    'if (action != "added-later")'
+  ])
+    assert.equal(unreadComparisons(shape).length, 1, shape);
+  assert.deepEqual(unreadComparisons('if (action == "select" && parts[0] == "POST")'), []);
 });
 
 test('the start-up checks refuse a request before the launcher carries it out', () => {

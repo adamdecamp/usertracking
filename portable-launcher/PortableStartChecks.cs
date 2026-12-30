@@ -21,7 +21,9 @@ using System.Text;
 // no records file yet: there is nothing to check until the first Commit writes the first records, which marks the
 // stages as passed (MarkStartChecksForNewRecords).
 //
-// The state is kept by folder, not by system id, so a system mapped to another folder starts as pending.
+// The state is kept by folder, not by system id, so a system mapped to another folder starts as pending. The folder is
+// the one that names the system's local copy (LocalWorkspaceKeyRoot): a background Commit that reaches the system
+// folder through a UNC path while its mapped drive does not answer keeps the state and the record of the mapped folder.
 //
 // The record (Start Checks/start-checks.bin, protected for this Windows user) holds a failure a stage ran into, so
 // that it is still known after R.A.P.T.O.R. is closed, and a count of starts whose checks did not finish. No file
@@ -92,16 +94,23 @@ internal sealed partial class PortableStorage
         return Encoding.UTF8.GetBytes("RAPTOR start checks record v1");
     }
 
+    // root, in the functions of this file that take one, is the folder that names the state and the record
+    // (LocalWorkspaceKeyRoot): the mapped folder, or the stored folder of a job that maps a UNC stand-in.
     private string StartChecksRecordPath(string root)
     {
         return Path.Combine(PerformanceCachePath(root), "Start Checks", "start-checks.bin");
+    }
+
+    private static string StartChecksKey(string root)
+    {
+        return Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
     }
 
     // The state of one system folder in this launcher run. The saved record is read the first time, from this
     // computer only. A record that cannot be read just now throws, and is read again the next time.
     private StartChecksRun StartChecksRunFor(string root)
     {
-        string key = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
+        string key = StartChecksKey(root);
         lock (startChecksGate)
         {
             StartChecksRun run;
@@ -213,7 +222,7 @@ internal sealed partial class PortableStorage
     {
         try
         {
-            StartChecksRun run = StartChecksRunFor(Root(systemId));
+            StartChecksRun run = StartChecksRunFor(LocalWorkspaceKeyRoot(systemId));
             lock (startChecksGate)
                 return run.Failure == null && run.Passed;
         }
@@ -240,11 +249,22 @@ internal sealed partial class PortableStorage
     // failure always refuses. With the stages pending, a system folder that lists no records file has nothing for them
     // to check (the complete check cannot run there, and Commit's stages skip it the same way), so the request is let
     // through; a folder that cannot be listed is not taken as having none. That one look at the system folder is made
-    // only while the stages are pending.
+    // only while the stages are pending, and it creates nothing there. A record on this computer that cannot be read
+    // just now (the file is held open) refuses too, and is read again at the next request.
     internal string StartChecksRefusalText(string systemId)
     {
-        string root = Root(systemId);
-        StartChecksRun run = StartChecksRunFor(root);
+        StartChecksRun run;
+        try
+        {
+            run = StartChecksRunFor(LocalWorkspaceKeyRoot(systemId));
+        }
+        catch (Exception error)
+        {
+            if (!(error is IOException || error is UnauthorizedAccessException))
+                throw;
+            return "The record of the start-up checks kept on this computer could not be read just now, so this"
+                + " change to the system folder was not made. Try again.";
+        }
         lock (startChecksGate)
         {
             if (run.Failure != null)
@@ -253,7 +273,7 @@ internal sealed partial class PortableStorage
             if (run.Passed)
                 return null;
         }
-        return FileIsAbsent(SystemFile(root, ManifestFilename))
+        return FileIsAbsent(SystemFilePath(Root(systemId), ManifestFilename))
             ? null
             : "The start-up checks of the system folder have not finished, so this change to the system folder"
                 + " was not made. Select Verify to run the complete check, then try again.";
@@ -277,8 +297,8 @@ internal sealed partial class PortableStorage
     // with any failure it holds, is removed. When the file cannot be deleted the next launcher run still finds it.
     private void MarkStartChecksPassed(string systemId, string catalogSha256, AuditState audit)
     {
-        string root = Root(systemId),
-            key = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
+        string root = LocalWorkspaceKeyRoot(systemId),
+            key = StartChecksKey(root);
         lock (startChecksGate)
         {
             StartChecksRun run;
@@ -307,7 +327,7 @@ internal sealed partial class PortableStorage
     {
         try
         {
-            StartChecksRun run = StartChecksRunFor(Root(systemId));
+            StartChecksRun run = StartChecksRunFor(LocalWorkspaceKeyRoot(systemId));
             lock (startChecksGate)
             {
                 for (int stage = 0; stage < run.Stages.Length; stage++)
@@ -345,8 +365,6 @@ internal sealed partial class PortableStorage
         catch { }
     }
 
-    // For tests and for the answer a later version gives the page: each stage's state, the remembered failure's
-    // stage, the count of unfinished starts and whether the saved record had to be deleted as unreadable.
     // Whether SettleCommittedMoves (PortableShareMovesSettle.cs) has anything to do and may do it. Settling can retire
     // files in the system folder, so like every other writer it waits for the start-up checks. The checks are asked
     // last: with no move waiting nothing is looked up.
@@ -357,9 +375,11 @@ internal sealed partial class PortableStorage
             && StartChecksAllowWrites(systemId);
     }
 
+    // For tests and for the answer a later version gives the page: each stage's state, the remembered failure's
+    // stage, the count of unfinished starts and whether the saved record had to be deleted as unreadable.
     internal string StartChecksSummary(string systemId)
     {
-        StartChecksRun run = StartChecksRunFor(Root(systemId));
+        StartChecksRun run = StartChecksRunFor(LocalWorkspaceKeyRoot(systemId));
         lock (startChecksGate)
             return String.Join(
                     ";",

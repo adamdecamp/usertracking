@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -25,6 +26,7 @@ internal static partial class PortableStorageTests
         RunStartChecksBackupFlush(parent);
         RunStartChecksResumedJob(parent);
         RunStartChecksRoutes(parent);
+        RunStartChecksJobCases(parent);
     }
 
     // Every action of the launcher's storage router with each method it answers, and its class:
@@ -454,12 +456,50 @@ internal static partial class PortableStorageTests
                     + String.Join("; ", auditReads)
             );
 
-            // With no usable backup the stage makes a new one from the checked records, as the complete check does.
+            // With no usable backup the stage makes a new one from the checked records in the system folder, as the
+            // complete check does, before the Commit copies its first Document.
             RestartLauncher(fixture, parent);
             foreach (string snapshot in Directory.GetFiles(backups, "user-tracker-*"))
                 File.WriteAllText(snapshot, "not a backup");
             int before = Directory.GetFiles(backups, "user-tracker-*").Length;
-            Publish(fixture);
+            string committed = "\"R" + (fixture.Revision - 1).ToString(CultureInfo.InvariantCulture) + "\"",
+                requested = "\"R" + fixture.Revision.ToString(CultureInfo.InvariantCulture) + "\"";
+            AddWaitingDocument(fixture, "Rebuilt");
+            ShareTouchProbe.Start();
+            try
+            {
+                Publish(fixture);
+            }
+            finally
+            {
+                touches = ShareTouchProbe.Stop(fixture.Shared);
+            }
+            string[] writes = GateShareWrites(touches);
+            string made = writes
+                .Select(touch => touch.Substring(touch.IndexOf(' ') + 1))
+                .FirstOrDefault(path =>
+                    path.StartsWith(backups, StringComparison.OrdinalIgnoreCase)
+                    && path.EndsWith(".json.gz", StringComparison.OrdinalIgnoreCase)
+                );
+            int madeAt = Array.FindIndex(touches, touch => made != null && touch == "write " + made),
+                documentAt = Array.FindIndex(
+                    touches,
+                    touch =>
+                        touch.IndexOf(Path.Combine(fixture.Shared, "Organizations"), StringComparison.OrdinalIgnoreCase)
+                        >= 0
+                );
+            string holds = made == null ? "" : GunzipText(made);
+            Assert(
+                made != null
+                    && madeAt >= 0
+                    && documentAt > madeAt
+                    && holds.Contains(committed)
+                    && !holds.Contains(requested)
+                    && fixture.Storage.ReadManifest(fixture.SystemId).Contains(requested)
+                    && File.Exists(SharePath(fixture, (string)fixture.Artifacts.Last()["path"])),
+                "The backup stage's new backup is written before the Commit touches the first Document's place in the system folder, and holds the records the system folder held, not the ones being committed. "
+                    + String.Join("; ", touches)
+            );
             Assert(
                 Directory.GetFiles(backups, "user-tracker-*").Length > before
                     && fixture.Storage.StartChecksPassed(fixture.SystemId)
@@ -472,6 +512,14 @@ internal static partial class PortableStorageTests
         {
             fixture.Storage.Dispose();
         }
+    }
+
+    private static string GunzipText(string path)
+    {
+        using (var file = File.OpenRead(path))
+        using (var gzip = new GZipStream(file, CompressionMode.Decompress))
+        using (var reader = new StreamReader(gzip, Encoding.UTF8))
+            return reader.ReadToEnd();
     }
 
     // Runs the action and returns what it read from and wrote to the system folder, and its refusal when it threw.

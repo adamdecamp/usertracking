@@ -111,8 +111,9 @@ internal sealed partial class PortableStorage
     // it; the Commit then creates the records (MarkStartChecksForNewRecords).
     private void EnsureStartChecks(string systemId, Action requireLease)
     {
-        string root = Root(systemId);
-        StartChecksRun run = StartChecksRunFor(root);
+        string root = Root(systemId),
+            keyRoot = LocalWorkspaceKeyRoot(systemId);
+        StartChecksRun run = StartChecksRunFor(keyRoot);
         StartCheckFailure remembered;
         bool passed;
         lock (startChecksGate)
@@ -136,21 +137,21 @@ internal sealed partial class PortableStorage
         string catalogSha256 = null;
         AuditState audit = null;
         RunStartCheck(
-            root,
+            keyRoot,
             manifest,
             run,
             StartCheckRecords,
             () => records = StartCheckOfRecords(systemId, root, manifest, out catalogSha256)
         );
         RunStartCheck(
-            root,
+            keyRoot,
             manifest,
             run,
             StartCheckAudit,
             () => audit = VerifyAuditChainForStartup(SupportDirectoryPath(root, "Audit Logs"))
         );
         RunStartCheck(
-            root,
+            keyRoot,
             manifest,
             run,
             StartCheckBackup,
@@ -167,8 +168,8 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // Runs one stage unless it already passed in this launcher run.
-    private void RunStartCheck(string root, string manifest, StartChecksRun run, int stage, Action check)
+    // Runs one stage unless it already passed in this launcher run. keyRoot names the record a failure is saved in.
+    private void RunStartCheck(string keyRoot, string manifest, StartChecksRun run, int stage, Action check)
     {
         lock (startChecksGate)
             if (run.Stages[stage] == StartCheckState.Passed)
@@ -189,7 +190,7 @@ internal sealed partial class PortableStorage
         {
             RequireSystemFolderAnswers(manifest);
             string found = error.Message.Replace(FullAccessBlockedSentence, "");
-            RecordStartCheckFailure(root, stage, found, null);
+            RecordStartCheckFailure(keyRoot, stage, found, null);
             throw CommitCheckRefusal(found, StartCheckSubjects[stage], error);
         }
         lock (startChecksGate)
@@ -302,9 +303,10 @@ internal sealed partial class PortableStorage
     }
 
     // For the background Commit job (CommitJobFailure). True when a refusal of the gate ends the job as failed: running
-    // it again cannot repair the system folder, and a failed job is kept and releases its lease for the operator. That holds only for a job known not to have written its records (CommitJobRecordsNotWritten). For any
-    // other job the answer is false, the message says that an earlier run may have written the records, and
-    // CommitJobFailure decides as it does for any other error (CommitJobRecordsMayBeCommitted).
+    // it again cannot repair the system folder, and a failed job is kept and releases its lease for the operator. That
+    // holds only for a job known not to have written its records (CommitJobRecordsNotWritten). For any other job the
+    // answer is false, the message says that an earlier run may have written the records, and CommitJobFailure decides
+    // as it does for any other error (CommitJobRecordsMayBeCommitted).
     private bool CommitRecordsCheckEndsJob(CommitJob job, Exception error, ref string message)
     {
         if (!IsCommitRecordsCheckFailed(error))
