@@ -57,7 +57,58 @@ export const decodePendingPublicationStatus: RuntimeDecoder<PendingPublicationSt
     pendingPublication: decodePendingPublication(record.pendingPublication, context, '$.pendingPublication')
   };
 };
-export type LeaseAcquireResponse = {
+/** The launcher's own stages of taking Full Access, in milliseconds and in order (PortableLeaseTimes.cs). */
+export const leaseAcquireStages = [
+  'preparation',
+  'open',
+  'marker',
+  'readRecord',
+  'write',
+  'replace',
+  'readBack',
+  'tidyUp',
+  'lockDetails'
+] as const;
+export type LeaseAcquireStageMilliseconds = Record<(typeof leaseAcquireStages)[number], number>;
+/** Sent by the launcher when this request took the lock; they are shown and never decide anything. */
+export type LeaseAcquireTimes = {
+  stageMilliseconds?: LeaseAcquireStageMilliseconds | undefined;
+  /** Which try of writing the lock record succeeded, when it was not the first. */
+  writeAttempt?: number | undefined;
+  /** The launcher had to copy the new lock record over the old one in at least one try. */
+  copyFallback?: boolean | undefined;
+};
+/**
+ * Reads the times with the limits of the storage check's times (a day a stage). They only inform, so a missing or
+ * malformed value is left out and never refuses the answer: Full Access was taken, and the page must know it. Without
+ * all nine stages none is kept, and the counters are kept only with the stages they belong to.
+ */
+function decodeLeaseAcquireTimes(record: Record<string, unknown>, context: string): LeaseAcquireTimes {
+  const known = <T>(read: () => T) => {
+      try {
+        return read();
+      } catch {
+        return undefined;
+      }
+    },
+    stageMilliseconds = known(() => {
+      const stages = objectValue(record.stageMilliseconds, context, '$.stageMilliseconds');
+      return Object.fromEntries(
+        leaseAcquireStages.map(key => [
+          key,
+          numberValue(stages[key], context, `$.stageMilliseconds.${key}`, 0, 24 * 60 * 60 * 1000)
+        ])
+      ) as LeaseAcquireStageMilliseconds;
+    });
+  if (!stageMilliseconds) return {};
+  const writeAttempt = known(() => numberValue(record.writeAttempt, context, '$.writeAttempt', 2, 100));
+  return {
+    stageMilliseconds,
+    ...(writeAttempt === undefined ? {} : {writeAttempt}),
+    ...(record.copyFallback === true ? {copyFallback: true} : {})
+  };
+}
+export type LeaseAcquireResponse = LeaseAcquireTimes & {
   acquired: boolean;
   holder?: LeaseHolder | undefined;
   /** Set when a background Commit's marker refused the lease. */
@@ -93,7 +144,8 @@ export const decodeLeaseAcquireResponse: RuntimeDecoder<LeaseAcquireResponse> = 
     throw new Error(`${context} returned a holder for an acquired lease.`);
   if (!acquired && takenOver) throw new Error(`${context} returned a taken-over Commit for a refused lease.`);
   if (pendingPublication) return {acquired, holder, pendingPublication};
-  return takenOver ? {acquired, holder, takenOver} : {acquired, holder};
+  const times = acquired ? decodeLeaseAcquireTimes(record, context) : {};
+  return takenOver ? {acquired, holder, takenOver, ...times} : {acquired, holder, ...times};
 };
 
 /**

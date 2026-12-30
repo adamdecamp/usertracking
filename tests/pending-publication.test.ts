@@ -251,7 +251,7 @@ test('the take-over is wired from both Full Access acquires to the launcher', ()
   );
   assert.match(
     program,
-    /response = storage\.LeaseAcquireJson\(systemId, QueryValue\(target, "session"\), OptionalQueryValue\(target, "override"\), requestBody\);/
+    /response = storage\.LeaseAcquireJson\(systemId, QueryValue\(target, "session"\), OptionalQueryValue\(target, "override"\), requestBody, requestStart\);/
   );
   assert.match(
     program,

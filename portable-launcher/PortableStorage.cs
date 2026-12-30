@@ -12482,6 +12482,7 @@ internal sealed partial class PortableStorage : IDisposable
         string expectedHash = Sha256Bytes(bytes);
         for (int attempt = 0; ; attempt++)
         {
+            FenceWriteAttempt(attempt + 1);
             string directory = Path.GetDirectoryName(path);
             Directory.CreateDirectory(directory);
             string operationId = Guid.NewGuid().ToString("N"),
@@ -12502,6 +12503,7 @@ internal sealed partial class PortableStorage : IDisposable
                     stream.Write(bytes, 0, bytes.Length);
                     FlushCompatible(stream);
                 }
+                FenceWriteStage("replace");
                 if (File.Exists(path))
                 {
                     TryDelete(previous);
@@ -12520,6 +12522,7 @@ internal sealed partial class PortableStorage : IDisposable
                 }
                 else
                     File.Move(temporary, path);
+                FenceWriteStage("readBack");
                 if (
                     !String.Equals(
                         Sha256Bytes(ReadAllBytesWithRetry(path, Math.Max(ManifestLimit, bytes.LongLength))),
@@ -12528,11 +12531,13 @@ internal sealed partial class PortableStorage : IDisposable
                     )
                 )
                     throw new IOException("The write completed but failed its SHA-256 verification.");
+                FenceWriteStage("tidyUp");
                 TryDelete(previous);
                 return;
             }
             catch (IOException error)
             {
+                FenceWriteStage(null);
                 if (attempt + 1 >= NetworkWriteAttempts)
                     throw new IOException(
                         "Compatible write failed for "
@@ -12545,6 +12550,7 @@ internal sealed partial class PortableStorage : IDisposable
             }
             finally
             {
+                FenceWriteStage("tidyUp");
                 TryDelete(temporary);
             }
         }
@@ -12552,6 +12558,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static void VerifiedCopyReplace(string temporary, string path, string previous, byte[] expected)
     {
+        FenceCopyFallback();
         File.Copy(path, previous, true);
         try
         {

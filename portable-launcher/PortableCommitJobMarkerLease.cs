@@ -201,6 +201,7 @@ internal sealed partial class PortableStorage
             }
             string path = Path.Combine(Root(systemId), "tracker-exclusive-session.lock");
             FileStream stream;
+            LeaseStage("open");
             try
             {
                 stream = OpenCompatibleFileStream(
@@ -221,11 +222,13 @@ internal sealed partial class PortableStorage
             }
             // Only now, with the lock file held, is the marker read (see the top of this file).
             PendingPublicationAction action;
+            LeaseStage("marker");
             try
             {
                 if (AfterLeaseLockOpenedForTests != null)
                     AfterLeaseLockOpenedForTests(systemId);
                 action = DecidePendingPublication(systemId, sessionId, takeover, mayClear, out marker);
+                LeaseStage(null);
             }
             catch
             {
@@ -263,7 +266,9 @@ internal sealed partial class PortableStorage
         try
         {
             InitializeLeaseFence(systemId, held);
+            LeaseStage("lockDetails");
             WriteLeaseMetadata(held, false);
+            LeaseStagesComplete();
             lock (mapGate)
                 heldLeases[systemId] = held;
             StartFullAccessWatch();

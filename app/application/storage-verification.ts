@@ -1,4 +1,9 @@
-import type {StorageVerificationResponse} from '../infrastructure/portable-contracts.ts';
+import {
+  leaseAcquireStages,
+  type LeaseAcquireTimes,
+  type StorageVerificationResponse
+} from '../infrastructure/portable-contracts.ts';
+import {auditEntryLimit} from './audit-entry.ts';
 
 export function verificationSessionNotice(result: StorageVerificationResponse) {
   return [
@@ -14,7 +19,52 @@ export function verificationSessionNotice(result: StorageVerificationResponse) {
     .join(' ');
 }
 
-const seconds = (milliseconds: number) => `${(Math.max(0, milliseconds) / 1000).toFixed(1)} s`;
+const secondsNumber = (milliseconds: number) => (Math.max(0, milliseconds) / 1000).toFixed(1);
+const seconds = (milliseconds: number) => `${secondsNumber(milliseconds)} s`;
+
+// Each stage of taking Full Access: its words on the storage status line, and in the shorter audit form.
+const lockStageWords: Record<(typeof leaseAcquireStages)[number], readonly [string, string]> = {
+  preparation: ['local preparation', 'preparation'],
+  open: ['opening the lock', 'open'],
+  marker: ['Commit marker', 'marker'],
+  readRecord: ['reading the lock record', 'read'],
+  write: ['writing', 'write'],
+  replace: ['replacing', 'replace'],
+  readBack: ['reading back', 'read back'],
+  tidyUp: ['tidying up', 'tidy up'],
+  lockDetails: ['lock details', 'details']
+};
+
+/**
+ * The launcher's stages of taking Full Access as " (...)", or nothing when it did not send them. Without room every
+ * stage is named in full. With room, the most characters it may take, the short words are used and the shortest stages
+ * are added up as "rest" until it fits, so the stages that took the time are always named; when even that does not fit,
+ * nothing is said.
+ */
+function lockStageTimes(times: LeaseAcquireTimes, room?: number) {
+  const stages = times.stageMilliseconds;
+  if (!stages) return '';
+  if (room === undefined)
+    return ` (${[
+      ...leaseAcquireStages.map(key => `${lockStageWords[key][0]} ${seconds(stages[key])}`),
+      ...(times.writeAttempt ? [`written on attempt ${times.writeAttempt}`] : []),
+      ...(times.copyFallback ? ['copy fallback used'] : [])
+    ].join('; ')})`;
+  const shortestFirst = [...leaseAcquireStages].sort((a, b) => stages[a] - stages[b]);
+  for (let added = 0; added < leaseAcquireStages.length; added++) {
+    const rest = shortestFirst.slice(0, added),
+      text = ` (${[
+        ...leaseAcquireStages
+          .filter(key => !rest.includes(key))
+          .map(key => `${lockStageWords[key][1]} ${secondsNumber(stages[key])}`),
+        ...(added ? [`rest ${secondsNumber(rest.reduce((total, key) => total + stages[key], 0))}`] : []),
+        ...(times.writeAttempt ? [`attempt ${times.writeAttempt}`] : []),
+        ...(times.copyFallback ? ['copy fallback'] : [])
+      ].join(', ')})`;
+    if (text.length <= room) return text;
+  }
+  return '';
+}
 
 /**
  * The start-up waits as one phrase, for the session-start audit line and the storage status line, for example
@@ -22,7 +72,11 @@ const seconds = (milliseconds: number) => `${(Math.max(0, milliseconds) / 1000).
  * 30.4 s; local copy 3.0 s)".
  *
  * - taking Full Access: from asking for Full Access until it was given, as the page saw it. A question about taking
- *   over a waiting Commit, and the operator's answer, are inside it.
+ *   over a waiting Commit, and the operator's answer, are inside this total, but in none of its parts.
+ * - Its parts are the launcher's own stages of the request that took the lock (PortableLeaseTimes.cs says what each
+ *   one holds). They do not add up to the total, which also has the transfer, the waits between two tries of writing
+ *   the lock record, and this computer's own records of the mapping and the request. They are left out when the
+ *   launcher sent none: an earlier launcher, a folder opened through the browser, or Full Access already held.
  * - system folder check: the whole check request as the page saw it, with any wait for the launcher and the answer's
  *   transfer.
  * - The parts are the launcher's own stages. "complete history" means every audit file was read; "file sizes and
@@ -31,7 +85,9 @@ const seconds = (milliseconds: number) => `${(Math.max(0, milliseconds) / 1000).
 export function startupCheckTimes(
   fullAccessMs: number | undefined,
   checkMs: number | undefined,
-  result: Pick<StorageVerificationResponse, 'auditVerification' | 'stageMilliseconds'>
+  result: Pick<StorageVerificationResponse, 'auditVerification' | 'stageMilliseconds'>,
+  lock: LeaseAcquireTimes = {},
+  limit?: number
 ) {
   const stages = result.stageMilliseconds,
     auditKind =
@@ -42,36 +98,49 @@ export function startupCheckTimes(
           : '',
     parts = stages
       ? `records ${seconds(stages.records)}; audit log ${seconds(stages.audit)}${auditKind}; backup ${seconds(stages.backup)}; local copy ${seconds(stages.localCopy)}`
-      : '';
-  return [
-    fullAccessMs === undefined ? '' : `taking Full Access ${seconds(fullAccessMs)}`,
-    checkMs === undefined
-      ? parts && `system folder check: ${parts}`
-      : `system folder check ${seconds(checkMs)}${parts && ` (${parts})`}`
-  ]
-    .filter(Boolean)
-    .join('; ');
+      : '',
+    check =
+      checkMs === undefined
+        ? parts && `system folder check: ${parts}`
+        : `system folder check ${seconds(checkMs)}${parts && ` (${parts})`}`;
+  if (fullAccessMs === undefined) return check;
+  const total = `taking Full Access ${seconds(fullAccessMs)}`,
+    end = check && `; ${check}`;
+  return total + lockStageTimes(lock, limit === undefined ? undefined : limit - total.length - end.length) + end;
 }
 
 /**
+ * The length of the session-start audit line before its times: its words in app/page.tsx and a SHA-256. The line stays
+ * one audit entry, because a second one would count as an action of the session in the next logon notice.
+ */
+export const sessionStartLineLength = 173;
+const auditLead = '; STARTUP CHECK TIMES: ';
+
+/**
  * Measures the two start-up waits and words them: `auditSuffix` ends the session-start audit line and `statusNote`
- * ends the storage status line. Both are empty when nothing was measured.
+ * ends the storage status line. Both are empty when nothing was measured. The audit line has room for the short words
+ * of the parts of taking Full Access only; the status line has them in full.
  */
 export function startupCheckTimer(now: () => number = () => performance.now()) {
-  let fullAccessMs: number | undefined, checkMs: number | undefined;
+  let fullAccessMs: number | undefined, checkMs: number | undefined, lock: LeaseAcquireTimes | undefined;
   const timed = async <T>(work: Promise<T>, record: (milliseconds: number) => void) => {
     const started = now(),
       value = await work;
     record(now() - started);
     return value;
   };
-  const text = (result: Parameters<typeof startupCheckTimes>[2]) => startupCheckTimes(fullAccessMs, checkMs, result);
+  const text = (result: Parameters<typeof startupCheckTimes>[2], limit?: number) =>
+    startupCheckTimes(fullAccessMs, checkMs, result, lock, limit);
   return {
-    fullAccess: <T>(work: Promise<T>) => timed(work, milliseconds => (fullAccessMs = milliseconds)),
+    fullAccess: async <T extends LeaseAcquireTimes>(work: Promise<T>) => {
+      const lease = await timed(work, milliseconds => (fullAccessMs = milliseconds));
+      lock = lease;
+      return lease;
+    },
     check: <T>(work: Promise<T>) => timed(work, milliseconds => (checkMs = milliseconds)),
     auditSuffix: (result: Parameters<typeof startupCheckTimes>[2]) => {
-      const times = text(result);
-      return times && `; STARTUP CHECK TIMES: ${times}`;
+      const times = text(result, auditEntryLimit - sessionStartLineLength - auditLead.length);
+      return times && auditLead + times;
     },
     statusNote: (result: Parameters<typeof startupCheckTimes>[2]) => {
       const times = text(result);
