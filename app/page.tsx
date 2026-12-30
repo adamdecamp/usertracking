@@ -321,6 +321,7 @@ import {
   verificationSessionNotice,
   withQuickOpenText
 } from './application/storage-verification';
+import {verifyBrowserAudit} from './browser-audit';
 import {useStorageHealth} from './components/useStorageHealth';
 import {
   requestRestore,
@@ -521,7 +522,6 @@ import {
   shutdownPublicationTimeoutMs,
   systemRoots,
   trackerWindow,
-  verifyBrowserAudit,
   waitForPortableStorageIdle
 } from './storage-session';
 import {

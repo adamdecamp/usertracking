@@ -1,5 +1,6 @@
 // The information system's database, backups, Sync index and job checkpoints, Document Renamer queue,
 // and startup storage verification, for both launcher and browser folders. Moved unchanged from app/page.tsx.
+import {verifyBrowserAudit} from './browser-audit';
 import {notify} from './components/NotificationCenter';
 import type {RestoreCandidate} from './components/RecoveryPanel';
 import {
@@ -67,7 +68,6 @@ import {
   requireActiveLease,
   rootFor,
   trackerWindow,
-  verifyBrowserAudit,
   writeErrorReport,
   writeLease
 } from './storage-session';
