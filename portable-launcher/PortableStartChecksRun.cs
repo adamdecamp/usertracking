@@ -141,6 +141,8 @@ internal sealed partial class PortableStorage
             startChecksFileOpening = null;
             EndStartChecks(checks.SystemId, checks.KeyRoot, checks.Run, active, nothingToCheck);
         }
+        // After the run has ended, so that a Commit does not wait for it.
+        AppendLeftWorkAudit(checks.SystemId, checks.Root, checks.AskedUtc);
     }
 
     private static void WriteStartChecksError(string context, Exception error)

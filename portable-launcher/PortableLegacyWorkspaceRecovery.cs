@@ -62,9 +62,13 @@ internal sealed partial class PortableStorage
                 RecoveryArchiveRoot(state.WorkspaceRoot),
                 "legacy-workspace-" + RecoveryTimestamp()
             );
-            AppendAudit(
+            AppendStartedWithWaitingAudit(
                 systemId,
-                "LEGACY WORKSPACE RECOVERY STARTED: protected review package created; stale local workspace will be archived and rebuilt from the verified shared master; shared evidence unchanged"
+                state.WorkspaceRoot,
+                "a reset of the local copy started",
+                others =>
+                    "LEGACY WORKSPACE RECOVERY STARTED: protected review package created; stale local workspace will be archived and rebuilt from the verified shared master; shared evidence unchanged"
+                    + ArchivedAuditLinesNote(others)
             );
             Directory.CreateDirectory(Path.GetDirectoryName(archivedWorkspace));
             try

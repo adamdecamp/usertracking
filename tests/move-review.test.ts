@@ -95,14 +95,20 @@ test('Try Again points only its own Document at the move, never another Document
 });
 
 test('the launcher owns the file move audit lines, so no Commit caller in the page carries them', () => {
-  const launcher = readFileSync(new URL('../portable-launcher/PortableShareMovesAudit.cs', import.meta.url), 'utf8'),
+  const launcher = readFileSync(new URL('../portable-launcher/PortableWaitingAudit.cs', import.meta.url), 'utf8'),
+    moves = readFileSync(new URL('../portable-launcher/PortableShareMovesAudit.cs', import.meta.url), 'utf8'),
     storage = readFileSync(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8'),
     job = readFileSync(new URL('../portable-launcher/PortableCommitJobAudit.cs', import.meta.url), 'utf8');
   // Both ends of PublishWorkspace (nothing to publish, and published) append them for every foreground caller.
   assert.equal(storage.split('leaseHeld == null ? TryAppendWaitingShareMoveAudit(systemId) : null').length - 1, 2);
   assert.match(job, /AppendWaitingShareMoveAudit\(job\.SystemId\);[^]*?job\.AuditRecorded = true;/);
-  // The file goes only after the append.
-  assert.match(launcher, /AppendAuditBatch\(systemId, [^]*?TryDelete\(ShareMoveAuditPath\(workspaceRoot\)\);/);
+  // The lines are forgotten only after the append, in one place, and only that place deletes the file.
+  assert.match(
+    launcher,
+    /void AppendWaitingLines\([^]*?AppendLoggedLines\(systemId, directory, missing[^]*?;\s*ForgetWaitingLines\(systemId, workspaceRoot, stored, lines\);\s*\}/
+  );
+  assert.match(launcher, /void ForgetWaitingLines\([^]*?TryDelete\(ShareMoveAuditPath\(workspaceRoot\)\);/);
+  assert.equal((launcher + moves + storage).split('TryDelete(ShareMoveAuditPath(').length - 1, 1);
   assert.doesNotMatch(readSource('app/page.tsx', 'utf8'), /(?<!SESSION )COMMIT FILE MOVE|result\.moves/);
 });
 

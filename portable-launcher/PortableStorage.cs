@@ -1836,38 +1836,43 @@ internal sealed partial class PortableStorage : IDisposable
         if (!databaseChangePending && evidenceFastPath && PendingCommitFileCount(initialWorkspaceRoot) == 0)
         {
             CompleteLocalWorkspaceReview(workspaceReview);
-            // File move lines an earlier Commit could not append. The background job appends them in S4.
+            // Audit lines that wait for Commit. The background job appends them in S4.
+            bool auditLinesWaited = File.Exists(ShareMoveAuditPath(initialWorkspaceRoot));
             string moveAuditWarning = leaseHeld == null ? TryAppendWaitingShareMoveAudit(systemId) : null;
             string unchangedAt =
                 initialState == null || String.IsNullOrWhiteSpace(initialState.SavedAtUtc)
                     ? DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture)
                     : initialState.SavedAtUtc;
             return json.Serialize(
-                new Dictionary<string, object>
-                {
-                    { "saved", unchangedAt },
-                    { "backup", initialState == null ? unchangedAt : initialState.PulledAtUtc ?? unchangedAt },
-                    { "unchanged", true },
-                    { "noChanges", true },
-                    { "evidenceFastPath", true },
-                    { "stateHash", requestedStateHash },
-                    { "localWorkspace", true },
-                    { "sharedPublished", false },
-                    { "publishedFiles", 0 },
-                    { "completedFiles", 0 },
-                    { "publishedReports", 0 },
-                    { "publishedErrorReports", 0 },
-                    { "compressedForPublication", 0 },
-                    { "deferredLocalPdfs", 0 },
-                    { "reusedFiles", 0 },
-                    { "archivedConflicts", 0 },
-                    { "completionErrors", new[] { moveAuditWarning }.Where(item => item != null).ToArray() },
-                    { "manifest", requestedDatabase },
+                WithWaitingAuditResult(
+                    new Dictionary<string, object>
                     {
-                        "manifestSha256",
-                        initialState == null ? AbsentSharedManifestHash : initialState.BaseSharedSha256
+                        { "saved", unchangedAt },
+                        { "backup", initialState == null ? unchangedAt : initialState.PulledAtUtc ?? unchangedAt },
+                        { "unchanged", true },
+                        { "noChanges", true },
+                        { "evidenceFastPath", true },
+                        { "stateHash", requestedStateHash },
+                        { "localWorkspace", true },
+                        { "sharedPublished", false },
+                        { "publishedFiles", 0 },
+                        { "completedFiles", 0 },
+                        { "publishedReports", 0 },
+                        { "publishedErrorReports", 0 },
+                        { "compressedForPublication", 0 },
+                        { "deferredLocalPdfs", 0 },
+                        { "reusedFiles", 0 },
+                        { "archivedConflicts", 0 },
+                        { "completionErrors", new[] { moveAuditWarning }.Where(item => item != null).ToArray() },
+                        { "manifest", requestedDatabase },
+                        {
+                            "manifestSha256",
+                            initialState == null ? AbsentSharedManifestHash : initialState.BaseSharedSha256
+                        },
                     },
-                }
+                    leaseHeld == null && auditLinesWaited,
+                    moveAuditWarning
+                )
             );
         }
         // Stops here, before the request is saved locally, when the names of earlier moves are damaged or were found
@@ -2254,6 +2259,8 @@ internal sealed partial class PortableStorage : IDisposable
                 copied
             );
             FailAfter("publication-evidence-verified");
+            // The operator's audit lines go before the records they explain (PortableWaitingAudit.cs).
+            bool auditLinesWaited = TryAppendWaitingWorkAudit(systemId, workspaceRoot);
             // The last lease check before the records file; the write itself follows without another fence read.
             requireLease();
             var commitFileWarnings = new List<string>();
@@ -2497,10 +2504,15 @@ internal sealed partial class PortableStorage : IDisposable
             DeletePublicationJournal(workspaceRoot);
             CompleteLocalWorkspaceReview(workspaceReview);
             // This Commit's file move lines. The background job appends them in S4, next to its COMMIT line.
+            auditLinesWaited |= File.Exists(ShareMoveAuditPath(workspaceRoot));
             string moveAuditWarning = leaseHeld == null ? TryAppendWaitingShareMoveAudit(systemId) : null;
             if (moveAuditWarning != null)
                 completionErrors.Add(moveAuditWarning);
-            Dictionary<string, object> result = ObjectDictionary(json.DeserializeObject(resultText));
+            Dictionary<string, object> result = WithWaitingAuditResult(
+                ObjectDictionary(json.DeserializeObject(resultText)),
+                leaseHeld == null && auditLinesWaited,
+                moveAuditWarning
+            );
             result["localWorkspace"] = true;
             result["sharedPublished"] = true;
             result["evidenceFastPath"] = evidenceFastPath;
@@ -7330,22 +7342,22 @@ internal sealed partial class PortableStorage : IDisposable
             if (state.Recent.Count > 500)
                 state.Recent.RemoveRange(0, state.Recent.Count - 500);
             state.Recent.Reverse();
-            return json.Serialize(
-                new Dictionary<string, object>
-                {
-                    { "healthy", true },
-                    { "entries", state.Entries },
-                    { "files", state.Files },
-                    { "legacyFiles", state.LegacyFiles },
-                    { "firstTimestamp", state.FirstTimestamp },
-                    { "lastTimestamp", state.LastTimestamp },
-                    { "headHash", state.HeadHash },
-                    { "anchorHash", state.AnchorHash },
-                    { "anchoredEntries", state.AnchoredEntries },
-                    { "anchorAlgorithm", "RSA-SHA256" },
-                    { "recent", state.Recent },
-                }
-            );
+            var view = new Dictionary<string, object>
+            {
+                { "healthy", true },
+                { "entries", state.Entries },
+                { "files", state.Files },
+                { "legacyFiles", state.LegacyFiles },
+                { "firstTimestamp", state.FirstTimestamp },
+                { "lastTimestamp", state.LastTimestamp },
+                { "headHash", state.HeadHash },
+                { "anchorHash", state.AnchorHash },
+                { "anchoredEntries", state.AnchoredEntries },
+                { "anchorAlgorithm", "RSA-SHA256" },
+                { "recent", state.Recent },
+            };
+            AddWaitingAudit(systemId, view);
+            return json.Serialize(view);
         }
     }
 
@@ -7354,17 +7366,26 @@ internal sealed partial class PortableStorage : IDisposable
         AppendAuditBatch(systemId, new[] { action });
     }
 
+    // A JSON array is written to the shared audit log now. A JSON object holds lines to keep for the next Commit
+    // (KeepAuditLines).
     public void AppendAuditBatchJson(string systemId, string body)
     {
-        object[] values;
+        object batch;
         try
         {
-            values = json.DeserializeObject(body) as object[];
+            batch = json.DeserializeObject(body);
         }
         catch (Exception)
         {
             throw new InvalidDataException("The audit batch is not valid JSON.");
         }
+        var keep = batch as Dictionary<string, object>;
+        if (keep != null)
+        {
+            KeepAuditLines(systemId, keep);
+            return;
+        }
+        var values = batch as object[];
         if (values == null)
             throw new InvalidDataException("The audit batch must be a JSON array.");
         var actions = new string[values.Length];
@@ -7374,7 +7395,7 @@ internal sealed partial class PortableStorage : IDisposable
             if (actions[index] == null)
                 throw new InvalidDataException("Every audit batch item must be text.");
         }
-        AppendAuditBatch(systemId, actions);
+        AppendAuditBatch(systemId, WithWaitingAuditCount(systemId, actions));
     }
 
     public void AppendAuditBatch(string systemId, string[] actions)
@@ -7384,7 +7405,8 @@ internal sealed partial class PortableStorage : IDisposable
 
     // present, when given, is asked under RootLock and the audit file lock, once the chain is verified; when it answers
     // true nothing is appended and the result is false. The background Commit's AppendAuditBatchIfAbsent uses it.
-    private bool AppendAuditBatch(string systemId, string[] actions, Func<string, bool> present)
+    // actors, when given, names the operator of each action; null there, as without it, is the operator now.
+    private bool AppendAuditBatch(string systemId, string[] actions, Func<string, bool> present, string[] actors = null)
     {
         if (actions == null || actions.Length == 0 || actions.Length > 10000)
             throw new InvalidDataException("The audit batch must contain between 1 and 10,000 actions.");
@@ -7409,13 +7431,14 @@ internal sealed partial class PortableStorage : IDisposable
                     if (index > 0)
                         now = now.AddTicks(1);
                     string timestamp = now.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture),
-                        cleanAction = CleanLine(actions[index], 500);
+                        cleanAction = CleanLine(actions[index], 500),
+                        entryActor = (actors == null ? null : actors[index]) ?? actor;
                     long sequence = checked(state.Entries + 1);
                     string entryHash = AuditEntryHash(
                         AuditVersion,
                         sequence,
                         timestamp,
-                        actor,
+                        entryActor,
                         cleanAction,
                         state.HeadHash
                     );
@@ -7424,7 +7447,7 @@ internal sealed partial class PortableStorage : IDisposable
                         { "version", AuditVersion },
                         { "sequence", sequence },
                         { "timestampUtc", timestamp },
-                        { "actor", actor },
+                        { "actor", entryActor },
                         { "action", cleanAction },
                         { "previousHash", state.HeadHash },
                         { "entryHash", entryHash },
@@ -7447,7 +7470,7 @@ internal sealed partial class PortableStorage : IDisposable
                     state.LastInstant = now;
                     state.LastTimestamp = timestamp;
                     state.FirstTimestamp = state.FirstTimestamp ?? timestamp;
-                    TrackLogonActivity(state, actor, timestamp, cleanAction);
+                    TrackLogonActivity(state, entryActor, timestamp, cleanAction);
                 }
                 if (currentPath != null)
                     AppendAuditEntries(state, currentPath, Encoding.UTF8.GetBytes(buffer.ToString()));

@@ -55,11 +55,20 @@ internal sealed partial class PortableStorage
             {
                 // The complete check below reads the same files again and says what is wrong with them.
             }
-        return VerifyLatest(
-            systemId,
-            logicalSystemId,
-            quick || String.Equals(audit, "startup", StringComparison.Ordinal)
-        );
+        try
+        {
+            return VerifyLatest(
+                systemId,
+                logicalSystemId,
+                quick || String.Equals(audit, "startup", StringComparison.Ordinal)
+            );
+        }
+        finally
+        {
+            // A fast start leaves this to its background run. After a check that failed it writes nothing.
+            if (quick || String.Equals(audit, "startup", StringComparison.Ordinal))
+                ScheduleLeftWorkAudit(systemId);
+        }
     }
 
     // What this computer holds of the records: the working records, their base and the last complete read.

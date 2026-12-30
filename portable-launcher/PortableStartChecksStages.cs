@@ -24,6 +24,7 @@ internal sealed partial class PortableStorage
         public string KeyRoot;
         public string Manifest;
         public StartChecksRun Run;
+        public readonly DateTime AskedUtc = DateTime.UtcNow;
 
         // The stage a failure belongs to when it is not the one being run: the records, read to make a new backup.
         public int? FailingStage;

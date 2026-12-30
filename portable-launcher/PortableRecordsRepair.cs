@@ -215,9 +215,12 @@ internal sealed partial class PortableStorage
                     File.Copy(file, Path.Combine(archive, Path.GetFileName(file)));
             kept = Path.GetFileName(archive);
         }
-        AppendAudit(
+        AppendStartedWithWaitingAudit(
             systemId,
-            "RESTORE STARTED: the uncommitted changes to records on this computer were copied to "
+            workspaceRoot,
+            "a restore started",
+            others =>
+                "RESTORE STARTED: the uncommitted changes to records on this computer were copied to "
                 + kept
                 + " in its Recovery Archives folder before the records are replaced"
         );
