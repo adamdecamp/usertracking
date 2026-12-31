@@ -97,7 +97,7 @@ test('Commit publishes after the conflict check and before the records, and clea
     'public string PublishWorkspace(',
     'private PublicationEvidence PreparePublicationDestination('
   );
-  const conflict = publish.indexOf('changed during this session'),
+  const conflict = publish.indexOf('PublicationBaseMoved(RecordsChangedInSession)'),
     plan = publish.indexOf('PlanSaarCopyPublication('),
     copy = publish.indexOf('PublishSaarCopiesAtCommit('),
     records = publish.indexOf('SaveSharedSystemState(systemId, bytes, commitFileWarnings, beside)'),

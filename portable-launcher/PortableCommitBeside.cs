@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 
@@ -12,9 +13,12 @@ using System.Threading;
 //   Commit     the thread of the Commit goes on with the SAAR copies, the audit lines, the journal of the records write
 //              and the copy of the records that are replaced, in their old order
 //
-// None of them reads or names what another one writes. Before the records file is replaced, every one of them must have
-// ended, with each file read back and compared (AtomicWrite), and Full Access is asked for once more. So a stop or a
-// failure of any of them leaves the records of before in use:
+// None of them reads or names what another one writes. Before the records file is replaced, or left as it is because the
+// records did not change, every one of them must have ended, with each file read back and compared (AtomicWrite). That
+// wait can be long, and another computer may have taken Full Access over in it. So a background Commit then asks for
+// Full Access once more. A foreground Commit has no such question: it looks whether its journal is still there, or
+// whether the unchanged records are still in place. So a stop or a failure of any of them leaves the records of before
+// in use:
 //   receipts   as a stop at the same file always left them; the next Commit finds what fits (PortableReceiptList.cs).
 //   sections   files that no records name; the next Commit uses them, or the next one that ends removes them.
 //   journal    it names the records in place as those of before, so the next one to finish journals only removes it.
@@ -27,12 +31,15 @@ using System.Threading;
 // stop point: FailAfter runs on the thread of the Commit, after the others have ended.
 internal sealed partial class PortableStorage
 {
-    // The switch. Set to false, a Commit writes every file one after another again. No const: with false the compiler
-    // would refuse the code that is then never reached.
+    // The switch. Set to false, a Commit writes every file one after another again; nothing else in the code or the tests
+    // has to change. In README.md (the paragraph about COMMIT TIMES) these sentences then go: "Between the Documents and
+    // the records file, Session Commit writes ..." to "... only the preparation and the wait for the last file.", and
+    // what it says about files written side by side and `added up`. No const: with false the compiler would refuse the
+    // code that is then never reached.
     private static readonly bool CommitSideBySideReleased = true;
 
-    // Tests only: runs the switched-off path with the switch on.
-    internal static bool CommitSideBySideDisabledForTests { get; set; }
+    // Tests only: true or false in place of the switch, so that both ways are tested whatever it says.
+    internal static bool? CommitSideBySideForTests { get; set; }
 
     private sealed class CommitBeside : IDisposable
     {
@@ -62,6 +69,7 @@ internal sealed partial class PortableStorage
         [ThreadStatic]
         private static CommitBeside current;
 
+        // Null for a foreground Commit.
         private readonly Action requireLease;
         private readonly List<Work> works = new List<Work>();
 
@@ -73,7 +81,7 @@ internal sealed partial class PortableStorage
         // Null when everything is to be written one after another.
         internal static CommitBeside Open(bool allowed, Action requireLease)
         {
-            return CommitSideBySideReleased && !CommitSideBySideDisabledForTests && allowed
+            return (CommitSideBySideForTests ?? CommitSideBySideReleased) && allowed
                 ? current = new CommitBeside(requireLease)
                 : null;
         }
@@ -156,29 +164,31 @@ internal sealed partial class PortableStorage
                 Join();
         }
 
-        // The last step before the records file. When it fails, the journal of the write goes: nothing was written.
-        // Left behind, it would stop every save once another computer had saved. The error of the Commit counts, not
-        // that of the removal.
-        internal void JoinBeforeRecords(string journal)
+        // The last step before the records file, or, without a journal, before the unchanged records are taken as those of
+        // this Commit. requireUntouched is asked when there is no question for Full Access. When this fails, the journal
+        // of the write goes: nothing was written. Left behind, it would stop every save once another computer had saved.
+        // The error of the Commit counts, not that of the removal.
+        internal void JoinBeforeRecords(string journal, Action requireUntouched)
         {
             try
             {
                 Join();
-                requireLease();
+                (requireLease ?? requireUntouched)();
             }
             catch
             {
                 try
                 {
-                    CompleteTransaction(journal);
+                    if (journal != null)
+                        CompleteTransaction(journal);
                 }
                 catch (Exception) { }
                 throw;
             }
         }
 
-        // Full Access is gone: no other file is begun. The list of added files still gets its checksum when the list
-        // itself was written, as one without the other would have to be checked file by file.
+        // Full Access is gone for certain: no other file is begun. The list of added files still gets its checksum when
+        // the list itself was written, as one without the other would have to be checked file by file.
         internal static void LeaseLost()
         {
             if (current != null)
@@ -212,6 +222,48 @@ internal sealed partial class PortableStorage
             }
             works.Clear();
         }
+    }
+
+    // After a question for Full Access was answered no. True when the record in the system folder only could not be read:
+    // this computer may well still hold it. The receipts that were begun are then finished, as after any other error, or
+    // the next run would have to check every file that their list names.
+    private bool FullAccessUnknown(string systemId)
+    {
+        HeldLease held;
+        lock (mapGate)
+            return heldLeases.TryGetValue(systemId, out held) && held.Watch.State == "unknown";
+    }
+
+    // For a foreground Commit after the wait for the other threads: the journal of its write must still be there
+    // (RequireWriteUnsettled says why). A folder that cannot be listed is asked again, as each try of a write is.
+    private static void RequireJournalAfterWait(string journal)
+    {
+        for (int attempt = 0; ; attempt++)
+            try
+            {
+                RequireWriteUnsettled(journal);
+                return;
+            }
+            catch (IOException error)
+            {
+                if (error is WriteSettledException || attempt + 1 >= NetworkWriteAttempts)
+                    throw;
+                Thread.Sleep(NetworkRetryDelay(attempt));
+            }
+    }
+
+    // For a foreground Commit whose records are those in the system folder: they must still be there after the wait. If
+    // not, the local copy would take the newer ones for its own, and the next Commit would write over them.
+    private static void RequireRecordsAfterWait(string manifestPath, string checkedHash)
+    {
+        if (
+            !String.Equals(
+                ReadManifestChecksumHash(manifestPath, true),
+                checkedHash,
+                StringComparison.OrdinalIgnoreCase
+            )
+        )
+            throw PublicationBaseMoved(RecordsChangedInSession);
     }
 
     private static bool StopPointAsked(string stage)

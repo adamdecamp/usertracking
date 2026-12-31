@@ -12,16 +12,29 @@ internal static partial class PortableStorageTests
 {
     private static readonly string[] BesideReceipts = { "receipt section", "receipt list", "receipt checksum" };
 
+    // Whatever the switch says (CommitSideBySideReleased).
     private static void RunCommitBeside(string parent)
     {
-        RunBesideTogether(parent);
-        RunBesideFailed(parent);
-        RunBesideLeaseLost(parent);
-        RunBesideStopped(parent);
-        RunBesideStopPoints(parent);
-        RunBesideDocumentFailed(parent);
-        RunBesideJob(parent);
-        RunBesideClosing(parent);
+        PortableStorage.CommitSideBySideForTests = true;
+        try
+        {
+            RunBesideTogether(parent);
+            RunBesideLocks(parent);
+            RunBesideFailed(parent);
+            RunBesideOtherSections(parent);
+            RunBesideLeaseLost(parent);
+            RunBesideLeaseUnknown(parent);
+            RunBesideTakenOver(parent);
+            RunBesideStopped(parent);
+            RunBesideStopPoints(parent);
+            RunBesideDocumentFailed(parent);
+            RunBesideJob(parent);
+            RunBesideClosing(parent);
+        }
+        finally
+        {
+            PortableStorage.CommitSideBySideForTests = null;
+        }
     }
 
     private static string BesideFile(string path)
@@ -44,15 +57,19 @@ internal static partial class PortableStorageTests
                             : "other";
     }
 
-    // Runs work and tells begin of every small file just before it is written in the system folder, on its own thread.
-    // Answers those files in order. Every thread that wrote one must have ended when work has.
-    private static string[] BesideWrites(string shared, Action<string> begin, Action work)
+    // Runs work and tells begin of every small file just before it is written in the system folder, on its own thread, and
+    // read of every one that is about to be read there, which is how each write ends.
+    // Answers the written files in order. Every thread that wrote one must have ended when work has.
+    private static string[] BesideWrites(string shared, Action<string> begin, Action work, Action<string> read = null)
     {
         var files = new List<string>();
         var threads = new HashSet<Thread>();
-        string prefix = "write " + Path.GetFullPath(shared) + "\\";
+        string prefix = "write " + Path.GetFullPath(shared) + "\\",
+            reads = "read " + Path.GetFullPath(shared) + "\\";
         ShareTouchProbe.TouchForTests = touch =>
         {
+            if (read != null && touch.StartsWith(reads, StringComparison.OrdinalIgnoreCase))
+                read(BesideFile(touch));
             if (!touch.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 return;
             string file = BesideFile(touch);
@@ -75,6 +92,21 @@ internal static partial class PortableStorageTests
             Assert(threads.All(thread => !thread.IsAlive), "No thread of the Commit is left behind.");
         }
         return files.ToArray();
+    }
+
+    // Until the thread of the Commit waits for the other threads: for a quarter of a second it does nothing but wait.
+    private static void WaitForJoin(Thread commit, string name)
+    {
+        int waiting = 0;
+        WaitUntil(
+            () =>
+            {
+                waiting = (commit.ThreadState & ThreadState.WaitSleepJoin) != 0 ? waiting + 1 : 0;
+                return waiting == 5;
+            },
+            20,
+            name + ": the Commit waits for the other threads"
+        );
     }
 
     private static Exception BesideError(Action work)
@@ -111,14 +143,12 @@ internal static partial class PortableStorageTests
         UploadFixture fixture = NewUploadFixture(parent, "beside-together");
         try
         {
-            object mapGate = typeof(PortableStorage)
-                .GetField("mapGate", BindingFlags.NonPublic | BindingFlags.Instance)
-                .GetValue(fixture.Storage);
+            Thread commit = Thread.CurrentThread;
             foreach (bool off in new[] { false, true })
             foreach (string tag in new[] { "One", "Slow", null })
             {
                 string name = "Side by side " + (off ? "off " : "") + (tag ?? "records only");
-                PortableStorage.CommitSideBySideDisabledForTests = off;
+                PortableStorage.CommitSideBySideForTests = !off;
                 fixture.User("user-1")["first"] = name;
                 SendUserWithDocuments(
                     fixture,
@@ -127,9 +157,8 @@ internal static partial class PortableStorageTests
                     tag == null ? new string[0] : new[] { tag + (off ? "Off" : "") }
                 );
                 byte[] records = fixture.Records();
-                var began = new HashSet<string>();
-                var seen = new HashSet<string>();
-                bool met = true;
+                bool met = true,
+                    listBegun = false;
                 string[] together =
                     tag == null ? new[] { "section", "journal" } : new[] { "receipt section", "section", "journal" };
                 var gate = new Barrier(together.Length);
@@ -143,25 +172,22 @@ internal static partial class PortableStorageTests
                             // Each waits for the others: they can only all be there when they overlap.
                             if (!off && together.Contains(file))
                                 met &= gate.SignalAndWait(20000);
-                            if (tag == "Slow" && file == "receipt list")
-                                Thread.Sleep(1500);
-                            // Neither helper thread may need the launcher's own lock.
-                            if (!off && (file == "receipt list" || file == "section"))
-                            {
-                                var locked = new ManualResetEvent(false);
-                                var holder = new Thread(() =>
-                                {
-                                    lock (mapGate)
-                                    {
-                                        locked.Set();
-                                        Thread.Sleep(200);
-                                    }
-                                });
-                                holder.Start();
-                                locked.WaitOne();
-                            }
+                            if (tag != "Slow" || file != "receipt list")
+                                return;
+                            // The slow part begins when the Commit has nothing left to do but to wait for it.
+                            if (!off)
+                                WaitForJoin(commit, name);
+                            Thread.Sleep(1500);
+                            listBegun = true;
                         },
-                        () => answer = fixture.Storage.PublishForSession(UploadSystem, records, "e2e-session")
+                        () => answer = fixture.Storage.PublishForSession(UploadSystem, records, "e2e-session"),
+                        file =>
+                        {
+                            if (!listBegun || file != "receipt list")
+                                return;
+                            listBegun = false;
+                            Thread.Sleep(1200);
+                        }
                     );
                 Assert(met, name + ": the files that do not depend on each other are written at the same time.");
                 string[] before =
@@ -204,18 +230,159 @@ internal static partial class PortableStorageTests
                                 <= CommitSeconds(times.Groups["total"].Value) + 0.1,
                             name + ": none of them took longer than the Commit. " + text
                         );
+                // 1.5 s in the write of the list and 1.2 s in its read back.
                 if (tag == "Slow")
                     Assert(
-                        CommitTimesSteps(times)["receipts"] >= 1
-                            && (off || CommitSeconds(times.Groups["beside"].Value.Split(' ', ',')[1]) >= 1.5),
-                        name + ": the wait for the slower side is told as its step. " + text
+                        CommitTimesSteps(times)["receipts"] >= 2.6
+                            && (off || CommitSeconds(times.Groups["beside"].Value.Split(' ', ',')[1]) >= 2.6)
+                            && CommitSeconds(times.Groups["time"].Value) >= 2.6
+                            && CommitSeconds(times.Groups["read"].Value) >= 1.1,
+                        name
+                            + ": the wait for the slower side is told as its step, and the time of its files is with that "
+                            + "of the others. "
+                            + text
                     );
             }
             AssertReceipts(fixture, "Side by side", "One", "Slow", "OneOff", "SlowOff");
         }
         finally
         {
-            PortableStorage.CommitSideBySideDisabledForTests = false;
+            PortableStorage.CommitSideBySideForTests = true;
+            fixture.Context.StopE2E();
+        }
+    }
+
+    // user-2 is of another organization, so a Commit that changes both users writes two sections.
+    private static UploadFixture NewTwoSectionFixture(string parent, string name)
+    {
+        UploadFixture fixture = NewUploadFixture(parent, name);
+        SendUserWithDocuments(fixture, "user-2", "ADD USER: second");
+        fixture.User("user-2")["organization"] = "LM";
+        SendUserWithDocuments(fixture, "user-2", "MODIFY USER: second");
+        fixture.Storage.PublishWorkspace(UploadSystem, fixture.Records());
+        return fixture;
+    }
+
+    private static void ChangeTwoSections(UploadFixture fixture, string name, params string[] tags)
+    {
+        fixture.User("user-2")["first"] = name;
+        fixture.User("user-1")["first"] = name;
+        SendUserWithDocuments(fixture, "user-1", "MODIFY USER: " + name, tags);
+    }
+
+    // The other threads need no lock of the launcher. The Commit's own thread, which holds RootLock, stands still at the
+    // journal, and mapGate is held by this test, from before the first file of each of them until their last one is
+    // written.
+    private static void RunBesideLocks(string parent)
+    {
+        UploadFixture fixture = NewTwoSectionFixture(parent, "beside-locks");
+        try
+        {
+            ChangeTwoSections(fixture, "Locks", "K");
+            byte[] records = fixture.Records();
+            object mapGate = typeof(PortableStorage)
+                .GetField("mapGate", BindingFlags.NonPublic | BindingFlags.Instance)
+                .GetValue(fixture.Storage);
+            Thread commit = Thread.CurrentThread;
+            bool finished = false;
+            using (var held = new ManualResetEvent(false))
+            using (var ended = new CountdownEvent(BesideReceipts.Length + 2))
+            {
+                string[] files = BesideWrites(
+                    fixture.Shared,
+                    file =>
+                    {
+                        if (Thread.CurrentThread != commit)
+                            held.WaitOne(60000);
+                        if (file != "journal")
+                            return;
+                        using (var release = new ManualResetEvent(false))
+                        {
+                            var holder = new Thread(() =>
+                            {
+                                lock (mapGate)
+                                {
+                                    held.Set();
+                                    release.WaitOne();
+                                }
+                            });
+                            holder.Start();
+                            finished = ended.Wait(20000);
+                            release.Set();
+                            holder.Join();
+                        }
+                    },
+                    () => fixture.Storage.PublishWorkspace(UploadSystem, records),
+                    file =>
+                    {
+                        if (Thread.CurrentThread != commit)
+                            ended.Signal();
+                    }
+                );
+                Assert(
+                    finished && files.Count(file => file == "section") == 2,
+                    "The other threads write all their files without a lock of the launcher. "
+                        + String.Join(", ", files)
+                );
+            }
+            AssertBesideWhole(fixture, "Locks", new List<string> { "K" });
+        }
+        finally
+        {
+            fixture.Context.StopE2E();
+        }
+    }
+
+    // The Commit fails while the first of two sections is written: the second one is not begun.
+    private static void RunBesideOtherSections(string parent)
+    {
+        UploadFixture fixture = NewTwoSectionFixture(parent, "beside-sections");
+        try
+        {
+            ChangeTwoSections(fixture, "Sections");
+            byte[] records = fixture.Records();
+            string before = BesideRecords(fixture);
+            Thread commit = Thread.CurrentThread;
+            var thrown = new InvalidDataException("Synthetic damage.");
+            Exception error = null;
+            using (var section = new ManualResetEvent(false))
+            using (var failed = new ManualResetEvent(false))
+            {
+                string[] files = BesideWrites(
+                    fixture.Shared,
+                    file =>
+                    {
+                        if (file == "journal")
+                        {
+                            section.WaitOne(20000);
+                            failed.Set();
+                            throw thrown;
+                        }
+                        if (file != "section")
+                            return;
+                        section.Set();
+                        failed.WaitOne(20000);
+                        WaitForJoin(commit, "Two sections");
+                    },
+                    () => error = BesideError(() => fixture.Storage.PublishWorkspace(UploadSystem, records))
+                );
+                Assert(
+                    Object.ReferenceEquals(error, thrown)
+                        && files.Count(file => file == "section") == 1
+                        && !files.Contains("records")
+                        && BesideRecords(fixture) == before
+                        && RecordsJournals(fixture.Shared) == 0,
+                    "After an error no other section is begun. " + error + String.Join(", ", files)
+                );
+            }
+            fixture.Storage.PublishWorkspace(UploadSystem, records);
+            Assert(
+                fixture.Storage.VerifyLatest(UploadSystem, "system-1").Contains("\"Sections\""),
+                "The same Commit then writes both."
+            );
+        }
+        finally
+        {
             fixture.Context.StopE2E();
         }
     }
@@ -355,6 +522,200 @@ internal static partial class PortableStorageTests
         finally
         {
             fixture.Context.StopE2E();
+        }
+    }
+
+    // The question for Full Access is answered no while the receipt section is written. When the Full Access record only
+    // cannot be read, the list and its checksum are finished, so the next Commit has nothing to repair. When the lock is
+    // gone, no other file is begun.
+    private static void RunBesideLeaseUnknown(string parent)
+    {
+        foreach (bool gone in new[] { false, true })
+        {
+            string name = gone ? "The lock is gone" : "The Full Access record cannot be read";
+            UploadFixture fixture = NewUploadFixture(parent, "beside-unknown-" + (gone ? "gone" : "busy"));
+            try
+            {
+                SendUserWithDocuments(fixture, "user-1", "MODIFY USER: first", "U0", "U1");
+                fixture.Storage.PublishWorkspace(UploadSystem, fixture.Records());
+                SendUserWithDocuments(fixture, "user-1", "MODIFY USER: next", "U2");
+                byte[] records = fixture.Records();
+                string before = BesideRecords(fixture),
+                    placed = Path.Combine(fixture.Shared, UploadFolder.Replace('/', '\\'), UploadName("U2")),
+                    fence = Path.Combine(fixture.Shared, "System", "exclusive-editor-fence.json");
+                Thread commit = Thread.CurrentThread;
+                Exception error = null;
+                using (var began = new ManualResetEvent(false))
+                using (var refused = new ManualResetEvent(false))
+                {
+                    int asked = 0;
+                    string[] files = BesideWrites(
+                        fixture.Shared,
+                        file =>
+                        {
+                            if (file != "receipt section")
+                                return;
+                            if (gone)
+                                DropLeaseLock(fixture.Storage, UploadSystem);
+                            using (gone ? null : new FileStream(fence, FileMode.Open, FileAccess.Read, FileShare.None))
+                            {
+                                began.Set();
+                                refused.WaitOne(60000);
+                            }
+                            WaitForJoin(commit, name);
+                        },
+                        () =>
+                            error = BesideError(() =>
+                                fixture.Storage.PublishWorkspace(
+                                    UploadSystem,
+                                    records,
+                                    () =>
+                                    {
+                                        // The first question once the Document is there comes before the receipts.
+                                        if (File.Exists(placed) && ++asked > 1)
+                                            Assert(began.WaitOne(20000), name + ": the receipts are being written.");
+                                        bool owns = fixture.Storage.OwnsLease(UploadSystem, "e2e-session");
+                                        if (!owns)
+                                            refused.Set();
+                                        return owns;
+                                    }
+                                )
+                            )
+                    );
+                    Assert(
+                        error != null
+                            && error.GetType().Name == "PublicationLeaseLostException"
+                            && fixture.Storage.OwnsLease(UploadSystem, "e2e-session") == !gone
+                            && BesideRecords(fixture) == before
+                            && files
+                                .Where(BesideReceipts.Contains)
+                                .SequenceEqual(gone ? BesideReceipts.Take(1) : BesideReceipts)
+                            && !files.Contains("records"),
+                        name
+                            + ": the Commit stops, and the receipts end as they should. "
+                            + error
+                            + String.Join(", ", files)
+                    );
+                }
+                string answer = fixture.Storage.PublishWorkspace(UploadSystem, records);
+                Assert(
+                    answer.Contains(ReceiptWarning) == gone,
+                    name + ": the next Commit makes the list again only when it does not fit. " + answer
+                );
+                AssertBesideWhole(fixture, name + ", again", new List<string> { "U0", "U1", "U2" });
+            }
+            finally
+            {
+                fixture.Context.StopE2E();
+            }
+        }
+    }
+
+    // While the Commit waits for the last file of the receipts, this computer loses its lock, and another one opens the
+    // folder with Full Access and saves. Its records stay: a background Commit asks for Full Access after the wait, and a
+    // foreground Commit finds its journal gone. The same when the records of the Commit are those in the system folder,
+    // and only a Document waited: the local copy must not take the other records for its own.
+    private static void RunBesideTakenOver(string parent)
+    {
+        foreach (bool background in new[] { false, true })
+        foreach (bool unchanged in new[] { false, true })
+        {
+            string name = (background ? "background" : "foreground") + (unchanged ? "-same" : "-new");
+            UploadFixture fixture = NewUploadFixture(parent, "beside-taken-" + name);
+            try
+            {
+                SendUserWithDocuments(fixture, "user-1", "MODIFY USER: first", "A");
+                fixture.Storage.PublishWorkspace(UploadSystem, fixture.Records());
+                if (unchanged)
+                {
+                    string document = UploadName("B");
+                    AssertAnswered(
+                        fixture.Send(
+                            "POST",
+                            "evidence?organization=GOV&kind=DoD%20Cyber%20Cert&filename=" + document,
+                            EvidenceZip(document.Substring(0, document.Length - 4), TaggedPdf("taken over " + name))
+                        ),
+                        name + ": storing the Document"
+                    );
+                }
+                else
+                    SendUserWithDocuments(fixture, "user-1", "MODIFY USER: next", "B");
+                byte[] records = fixture.Records();
+                Func<string> local = () =>
+                    (string)Decode(fixture.Storage.LocalWorkspaceInfo(UploadSystem))["baseSharedSha256"];
+                string localBefore = local(),
+                    others = null;
+                Thread commit = Thread.CurrentThread;
+                Exception error = null;
+                string[] files = BesideWrites(
+                    fixture.Shared,
+                    file =>
+                    {
+                        if (file != "receipt checksum" || others != null)
+                            return;
+                        WaitForJoin(commit, name);
+                        Action<string> told = ShareTouchProbe.TouchForTests;
+                        ShareTouchProbe.TouchForTests = null;
+                        DropLeaseLock(fixture.Storage, UploadSystem);
+                        using (
+                            var other = new PortableStorage(
+                                "DOMAIN\\other",
+                                Path.Combine(parent, "beside-taken-" + name + "-cache", "m.json")
+                            )
+                        )
+                        {
+                            Assert(
+                                other.MapForFullSession(UploadSystem, fixture.Shared, "session-other-0001"),
+                                name + ": another computer opens the folder."
+                            );
+                            other.SaveManifest(UploadSystem, MultiOrganizationDatabase("other@example.mil"));
+                            other.ReleaseLease(UploadSystem, "session-other-0001");
+                        }
+                        others = BesideRecords(fixture);
+                        ShareTouchProbe.TouchForTests = told;
+                    },
+                    () =>
+                        error = BesideError(() =>
+                            fixture.Storage.PublishWorkspace(
+                                UploadSystem,
+                                records,
+                                background
+                                    ? () => fixture.Storage.OwnsLease(UploadSystem, "e2e-session")
+                                    : (Func<bool>)null
+                            )
+                        )
+                );
+                Assert(
+                    error != null
+                        && (
+                            background ? error.GetType().Name == "PublicationLeaseLostException"
+                            : unchanged ? error.Message.Contains("changed during this session")
+                            : error.GetType().Name == "WriteSettledException"
+                        ),
+                    name + ": the Commit stops. " + error
+                );
+                Assert(
+                    others != null
+                        && BesideRecords(fixture) == others
+                        && !files.Contains("records")
+                        && files.Contains("journal") == !unchanged
+                        && RecordsJournals(fixture.Shared) == 0
+                        && local() == localBefore,
+                    name + ": the records of the other computer stay. " + String.Join(", ", files)
+                );
+                fixture.User("user-1")["last"] = "Later";
+                error = BesideError(() => fixture.Storage.PublishWorkspace(UploadSystem, fixture.Records()));
+                Assert(
+                    error != null
+                        && error.Message.Contains("changed during this session")
+                        && BesideRecords(fixture) == others,
+                    name + ": the next Commit does not write over them either. " + error
+                );
+            }
+            finally
+            {
+                fixture.Context.StopE2E();
+            }
         }
     }
 

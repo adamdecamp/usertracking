@@ -1510,7 +1510,7 @@ internal sealed partial class PortableStorage : IDisposable
                 if (String.Equals(StateHash(existing), requestedStateHash, StringComparison.OrdinalIgnoreCase))
                 {
                     if (beside != null)
-                        beside.Join();
+                        beside.JoinBeforeRecords(null, () => RequireRecordsAfterWait(manifest, checkedHash));
                     CommitStep("catalog");
                     EnsureCatalogRecoveryHeads(root, manifest);
                     string existingSaved = existing.ContainsKey("updated")
@@ -1560,7 +1560,7 @@ internal sealed partial class PortableStorage : IDisposable
             CommitStep("catalog");
             CatalogRecoveryHead previousCatalog = CaptureCatalogRecoveryHead(root, manifest, inPlace, checkedHash);
             if (beside != null)
-                beside.JoinBeforeRecords(transaction);
+                beside.JoinBeforeRecords(transaction, () => RequireJournalAfterWait(transaction));
             CommitStep("records");
             try
             {
@@ -1799,10 +1799,10 @@ internal sealed partial class PortableStorage : IDisposable
     // leaseHeld, when given, is asked before the records in the system folder are checked (the Commit gate), before
     // each evidence file is copied to the system folder, before the evidence
     // receipts, before the SAAR copies, before the records are written and, when files were written at the same time,
-    // once more just before the records file. A false answer throws
-    // PublicationLeaseLostException, so nothing more is written to the system folder and the records file is not
-    // written. The foreground Commit has none: the route checked the lease once after queueing, and it is checked again
-    // when Commit had to wait for the start-up checks or make them (sessionId, PortableStartChecksCommit.cs).
+    // once more when all of them are there. A false answer throws PublicationLeaseLostException, so nothing more is
+    // written to the system folder, but for receipts begun on another thread (CommitBeside.LeaseLost), and the records
+    // file is not written. The foreground Commit has none: the route checked the lease once after queueing, and it is
+    // checked again when Commit had to wait for the start-up checks or make them (sessionId, PortableStartChecksCommit.cs).
     internal string PublishWorkspace(string systemId, byte[] bytes, Func<bool> leaseHeld)
     {
         return PublishWorkspace(systemId, bytes, leaseHeld, null);
@@ -1818,7 +1818,8 @@ internal sealed partial class PortableStorage : IDisposable
             string step = CommitStep("lock");
             if (leaseHeld != null && !leaseHeld())
             {
-                CommitBeside.LeaseLost();
+                if (!FullAccessUnknown(systemId))
+                    CommitBeside.LeaseLost();
                 throw new PublicationLeaseLostException();
             }
             CommitStep(step);
@@ -2229,9 +2230,7 @@ internal sealed partial class PortableStorage : IDisposable
                         StringComparison.OrdinalIgnoreCase
                     );
                 if (!manifestAlreadyCommitted)
-                    throw PublicationBaseMoved(
-                        "The records file in the system folder changed during this session. No local records were committed. Reopen the system and reconcile the newer records in the system folder before retrying."
-                    );
+                    throw PublicationBaseMoved(RecordsChangedInSession);
                 CommitStep("preparation");
             }
             // SAAR copies of requests open in these records whose local copy waits for Commit; read locally only.
@@ -2298,7 +2297,7 @@ internal sealed partial class PortableStorage : IDisposable
             using (
                 CommitBeside beside = CommitBeside.Open(
                     publicationFailures.Count == 0 && !manifestAlreadyCommitted,
-                    requireLease
+                    leaseHeld == null ? null : requireLease
                 )
             )
             {

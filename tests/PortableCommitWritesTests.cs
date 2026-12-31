@@ -29,7 +29,7 @@ internal static partial class PortableStorageTests
             foreach (bool off in new[] { true, false })
             foreach (bool document in new[] { false, true })
             {
-                PortableStorage.CommitSideBySideDisabledForTests = off;
+                PortableStorage.CommitSideBySideForTests = !off;
                 string what =
                     (document ? "A Commit with a Document" : "A Commit of records only")
                     + (off ? "" : ", side by side,");
@@ -162,7 +162,7 @@ internal static partial class PortableStorageTests
         }
         finally
         {
-            PortableStorage.CommitSideBySideDisabledForTests = false;
+            PortableStorage.CommitSideBySideForTests = null;
             fixture.Context.StopE2E();
         }
     }
