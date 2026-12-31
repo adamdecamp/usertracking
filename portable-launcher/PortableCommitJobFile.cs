@@ -17,6 +17,9 @@ using System.Threading;
 internal sealed partial class PortableStorage
 {
     private const int CommitJobReplaceAttempts = 6;
+
+    // Marks the error of a save that failed after the new file was in place.
+    private const string CommitJobPlacedKey = "raptor-commit-job-placed";
     private readonly object commitJobGate = new object();
 #if RAPTOR_E2E
     // Called with the job file's path when a save has put it in place, before it is read back.
@@ -316,13 +319,25 @@ internal sealed partial class PortableStorage
         {
             TryDelete(temporary);
         }
+        try
+        {
 #if RAPTOR_E2E
-        if (CommitJobFilePlacedForTests != null)
-            CommitJobFilePlacedForTests(path);
+            if (CommitJobFilePlacedForTests != null)
+                CommitJobFilePlacedForTests(path);
 #endif
-        if (
-            !String.Equals(Sha256Bytes(ReadCommitJobFile(path)), Sha256Bytes(bytes), StringComparison.OrdinalIgnoreCase)
-        )
-            throw new IOException("The background Commit job was saved but failed its SHA-256 verification.");
+            if (
+                !String.Equals(
+                    Sha256Bytes(ReadCommitJobFile(path)),
+                    Sha256Bytes(bytes),
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+                throw new IOException("The background Commit job was saved but failed its SHA-256 verification.");
+        }
+        catch (Exception error)
+        {
+            error.Data[CommitJobPlacedKey] = true;
+            throw;
+        }
     }
 }

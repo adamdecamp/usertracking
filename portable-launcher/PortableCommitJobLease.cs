@@ -35,7 +35,13 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> database = ObjectDictionary(
             ObjectDictionary(json.DeserializeObject(new UTF8Encoding(false, true).GetString(envelope)))["database"]
         );
-        LocalWorkspaceState state = ReadLocalWorkspaceState(LocalWorkspaceRoot(systemId));
+        // Without them the job could not be told later from one whose local copy changed.
+        CommitJobLocalCopy local = ReadCommitJobLocalCopy(systemId);
+        if (local.Busy)
+            throw new CommitStartConflictException(
+                LauncherPolicy.CommitStartRefusedPrefix
+                    + "the local copy on this computer could not be read. R.A.P.T.O.R. commits in the foreground instead."
+            );
         string now = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
         var job = new CommitJob
         {
@@ -46,8 +52,9 @@ internal sealed partial class PortableStorage
             CreatedUtc = now,
             StartedUtc = now,
             RequestedStateHash = StateHash(database),
-            LocalStateHash = LocalRecordsHash(systemId),
-            BaseSharedSha256 = state != null && IsSha256(state.BaseSharedSha256) ? state.BaseSharedSha256 : "",
+            LocalStateHash = local.Records,
+            BaseSharedSha256 =
+                local.State != null && IsSha256(local.State.BaseSharedSha256) ? local.State.BaseSharedSha256 : "",
             Envelope = envelope,
         };
         // The stored folder and, for a mapped drive, the UNC path behind it (BG-6, PortableCommitJobShare.cs).
@@ -56,9 +63,11 @@ internal sealed partial class PortableStorage
         {
             SaveCommitJob(job);
         }
-        catch
+        catch (Exception error)
         {
-            DeleteUnstartedCommitJob(systemId, job.JobId);
+            // Before that, the file there is an earlier, ended job's, and it stays.
+            if (error.Data.Contains(CommitJobPlacedKey))
+                RemoveFailedCommitJob(systemId, job.JobId, 3, null);
             throw;
         }
         return job;
@@ -141,8 +150,11 @@ internal sealed partial class PortableStorage
             }
             if (!CommitJobHasFence(job, owner, generation))
             {
-                reason = CommitJobNeverHadLease(job)
-                    ? "R.A.P.T.O.R. stopped before this Commit had Full Access, so it was not started."
+                reason =
+                    CommitJobNeverHadLease(job)
+                        ? "R.A.P.T.O.R. stopped before this Commit had Full Access, so it was not started."
+                    : owner == WithdrawnCommitJobName(job.JobId)
+                        ? "This Commit could not start, and R.A.P.T.O.R. gave Full Access up, so it was not published."
                     : "Another Full Access session took the system folder after this Commit paused.";
                 return CommitJobLeaseState.Lost;
             }
@@ -297,11 +309,15 @@ internal sealed partial class PortableStorage
     // Reads who the fence names without holding the lease. False when the fence is missing or cannot be read or parsed.
     private bool TryReadLeaseFenceOwner(string systemId, out string sessionId, out long generation)
     {
+        return TryReadLeaseFenceOwnerAt(LeaseFencePath(systemId), out sessionId, out generation);
+    }
+
+    private bool TryReadLeaseFenceOwnerAt(string path, out string sessionId, out long generation)
+    {
         sessionId = null;
         generation = 0;
         try
         {
-            string path = LeaseFencePath(systemId);
             ShareTouchProbe.Record("fence-read", path);
             if (!File.Exists(path))
                 return false;

@@ -424,7 +424,9 @@ test('only a commit-start refusal the launcher marked falls back to the foregrou
   assert.doesNotMatch(tray + policy, /Commit Session again/);
   // A job file that cannot be saved as handed over fails the hand-over, and one that then cannot be deleted is answered
   // without the mark. A receipt that cannot be written after commit-start is logged, not answered as a failure.
-  assert.match(tray, /storage\.RequireNoLeftCommit\(systemId\);\s*throw new CommitStartConflictException/);
+  assert.match(start, /catch \{ RequireNoLeftCommitJobAtStart\(systemId\);\s*throw;/);
+  assert.match(start, /RequireNoLeftCommitJobAtStart\(systemId\);\s*throw new CommitStartConflictException/);
+  assert.match(leaseSource, /if \(refusal != null\)\s*throw new CommitStartConflictException\(refusal\);/);
   assert.match(
     leaseSource,
     /job\.Phase = "lease";\s*try\s*\{\s*SaveCommitJob\(job\);\s*\}\s*catch \(Exception error\)/

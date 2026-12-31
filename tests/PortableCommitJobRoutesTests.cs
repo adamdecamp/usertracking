@@ -495,9 +495,44 @@ internal static partial class PortableStorageTests
             "A hand-over that failed is a marked refusal and leaves no job. " + failed
         );
 
+        // The same at the first save, with the file held for a moment: the clean text, and the next request deletes it.
+        FileStream holder = null;
+        PortableStorage.CommitJobFilePlacedForTests = path =>
+            holder = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        string first;
+        try
+        {
+            first = send(
+                "POST",
+                "commit-start?session=e2e-session&keep=1",
+                Encoding.UTF8.GetBytes(CommitJobBody("first-save@example.test"))
+            );
+        }
+        finally
+        {
+            PortableStorage.CommitJobFilePlacedForTests = null;
+        }
+        holder.Dispose();
+        Assert(
+            first.StartsWith("HTTP/1.1 409", StringComparison.Ordinal)
+                && ResponseBody(first) == PortableStorage.LeftCommitStartMessage
+                && File.Exists(jobPath),
+            "A first save whose file is held says that the Commit did not start. " + first
+        );
+        string started = send(
+            "POST",
+            "commit-start?session=e2e-session&keep=1",
+            Encoding.UTF8.GetBytes(CommitJobBody("first-save@example.test"))
+        );
+        Assert(
+            started.StartsWith("HTTP/1.1 202", StringComparison.Ordinal),
+            "The next Commit is not told that a Commit is in progress. " + started
+        );
+        WaitForCommitJob(status, "completed");
+
         // The job file cannot be deleted either: no marked refusal, and every change is refused with the reason until the
         // file is gone. Reads go on.
-        FileStream holder = null;
+        holder = null;
         PortableStorage.CommitJobFilePlacedForTests = path =>
         {
             if (storage.LoadCommitJob("e2e-system").Job.HandedOver)
@@ -519,9 +554,9 @@ internal static partial class PortableStorageTests
         using (holder)
         {
             Assert(
-                left.StartsWith("HTTP/1.1 400", StringComparison.Ordinal)
-                    && !left.Contains(LauncherPolicy.CommitStartRefusedPrefix)
-                    && left.Contains(PortableStorage.LeftCommitJobMessage)
+                left.StartsWith("HTTP/1.1 409", StringComparison.Ordinal)
+                    && ResponseBody(left)
+                        == PortableStorage.LeftCommitStartMessage + PortableStorage.LeftCommitJobStopNote
                     && storage.OwnsLease("e2e-system", "e2e-session"),
                 "A job file that cannot be deleted is no marked refusal. " + left
             );
@@ -534,7 +569,12 @@ internal static partial class PortableStorageTests
                 );
                 Assert(
                     refused.StartsWith("HTTP/1.1 409", StringComparison.Ordinal)
-                        && ResponseBody(refused) == PortableStorage.LeftCommitJobMessage,
+                        && ResponseBody(refused)
+                            == (
+                                change == "workspace-publish" || change == "commit-start"
+                                    ? PortableStorage.LeftCommitStartMessage
+                                    : PortableStorage.LeftCommitJobMessage
+                            ) + PortableStorage.LeftCommitJobStopNote,
                     change + " is refused while the job file is there. " + refused
                 );
             }

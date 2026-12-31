@@ -43,11 +43,16 @@ internal sealed partial class PortableStorage
         LeaseStage(null);
         held.Generation = generation + 1;
         held.RecordSessionId = held.SessionId;
+        WriteLeaseRecord(path, held.Generation, held.RecordSessionId);
+    }
+
+    private void WriteLeaseRecord(string path, long generation, string sessionId)
+    {
         var next = new Dictionary<string, object>
         {
             { "version", LeaseFenceVersion },
-            { "generation", held.Generation },
-            { "sessionId", held.RecordSessionId },
+            { "generation", generation },
+            { "sessionId", sessionId },
             { "actor", actor },
             { "computer", Environment.MachineName },
             { "createdAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },

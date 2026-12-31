@@ -119,9 +119,9 @@ test('the hand-over changes only the lease in memory, after the job was saved as
   // Fence read, then the saved job, then the move in memory, with nothing after it that can fail.
   assert.match(
     handOff,
-    /LeaseFenceCurrent[^]*job\.HandedOver = true;[^]*SaveCommitJob\(job\);[^]*catch[^]*RemoveFailedCommitJob\(systemId, job\.JobId, 3\);\s*return false;[^]*held\.SessionId = job\.JobId;\s*return true;/
+    /LeaseFenceCurrent[^]*job\.HandedOver = true;[^]*SaveCommitJob\(job\);[^]*catch[^]*RemoveFailedCommitJob\(systemId, job\.JobId, 3, held\);\s*return false;[^]*held\.SessionId = job\.JobId;\s*return true;/
   );
-  assert.match(handBack, /LeftCommitJobRefusal\(systemId\) != null/);
+  assert.match(handBack, /LeftCommitJobRefusal\(systemId, false\) != null/);
   assert.match(handBack, /held\.SessionId = toSessionId;/);
   // Every check compares the record with the name it was written with.
   assert.match(fencing, /String\.Equals\(sessionId, held\.RecordSessionId, StringComparison\.Ordinal\)/);
@@ -132,6 +132,11 @@ test('the hand-over changes only the lease in memory, after the job was saved as
     'private string PublishWorkspace\\([^)]*\\)'
   ])
     assert.match(storage, new RegExp(`${method} \\{ RequireNoLeftCommit\\(systemId\\);`));
+  // Full Access given up while such a file is there: the record gets a new generation before the lock file closes.
+  assert.match(
+    storage,
+    /private void DisposeLease\(HeldLease held, bool markReleased\) \{ if \(held == null\)\s*return;\s*WithdrawLeftCommit\(held\);/
+  );
   assert.match(launcherTests, /RunCommitJobHandOver\(Path\.GetDirectoryName\(root\)\);/);
 });
 

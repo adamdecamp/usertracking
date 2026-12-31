@@ -8,6 +8,7 @@ using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using System.Threading;
 
 // The hand-over of Full Access to a background Commit and back, which writes nothing to the system folder
 // (PortableCommitJobHandOver.cs): what a failed one leaves behind, who may continue a job, and what the checks of the
@@ -23,6 +24,11 @@ internal static partial class PortableStorageTests
         RunCommitJobHandOverOlderRelease(parent);
         RunCommitJobHandOverWrites(parent);
         RunCommitJobHandOverAfterSleep(parent);
+        RunCommitJobHandOverSleepInPublish(parent);
+        RunCommitJobHandOverDamagedCopy(parent);
+        RunCommitJobHandOverBusyCopy(parent);
+        RunCommitJobHandOverWithdrawn(parent);
+        RunCommitJobHandOverChangedWhileHeld(parent);
     }
 
     private static string HandOverRecord(CommitJobFixture fixture)
@@ -62,7 +68,7 @@ internal static partial class PortableStorageTests
         }
         catch (IOException error)
         {
-            return error.Message == PortableStorage.LeftCommitJobMessage;
+            return error.Message == PortableStorage.LeftCommitJobMessage + PortableStorage.LeftCommitJobStopNote;
         }
     }
 
@@ -223,6 +229,38 @@ internal static partial class PortableStorageTests
             Assert(
                 storage.LoadCommitJob(id).Job.JobId == ended.JobId,
                 "The file of an ended job stays when the new job was not put in place."
+            );
+            // The new file is in place and held: nothing is saved while it is there, and it goes at the next request.
+            FileStream holder = null;
+            PortableStorage.CommitJobFilePlacedForTests = file =>
+                holder = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None);
+            bool created;
+            try
+            {
+                created = create();
+            }
+            finally
+            {
+                PortableStorage.CommitJobFilePlacedForTests = null;
+            }
+            using (holder)
+                Assert(
+                    !created
+                        && storage.LeftCommitJobRefusal(id, false) == PortableStorage.LeftCommitJobMessage
+                        && storage.LeftCommitJobRefusal(id, true) == PortableStorage.LeftCommitStartMessage,
+                    "A new job file that is held is remembered. It was never handed over, so it cannot publish."
+                );
+            Assert(
+                File.Exists(storage.CommitJobPath(id))
+                    && storage.LeftCommitJobRefusal(id, true) == null
+                    && !File.Exists(storage.CommitJobPath(id)),
+                "The next request deletes it."
+            );
+            StartCommitJob(storage, fixture);
+            Assert(
+                storage.RunCommitJobOnce(id, CommitJobOptions(CommitJobClock)).Outcome
+                    == PortableStorage.CommitJobRunOutcome.Completed,
+                "The next Commit starts and completes."
             );
         }
     }
@@ -686,11 +724,7 @@ internal static partial class PortableStorageTests
                     "the job waits for its retry time"
                 );
                 Assert(runner.RecheckAfterResume(), "A sleep the lock file survived changes nothing.");
-                var leases = (IDictionary)
-                    typeof(PortableStorage)
-                        .GetField("heldLeases", BindingFlags.NonPublic | BindingFlags.Instance)
-                        .GetValue(storage);
-                ((FileStream)leases[id].GetType().GetField("Stream").GetValue(leases[id])).Dispose();
+                HandOverCloseLock(storage, id);
                 fail = false;
                 Assert(!runner.RecheckAfterResume(), "A closed lock file is noticed.");
                 WaitUntil(() => !runner.Active, 90, "the job ends after the sleep");
@@ -718,6 +752,321 @@ internal static partial class PortableStorageTests
                 run.Outcome == PortableStorage.CommitJobRunOutcome.Completed
                     && restarted.ReadManifest(id).Contains("next@example.test"),
                 "The next job continues after a restart. " + run.Outcome + " " + run.Message
+            );
+        }
+    }
+
+    // The lock file closes during the publish of a job whose record still has the page's name: the job goes on.
+    private static void RunCommitJobHandOverSleepInPublish(string parent)
+    {
+        const string id = "hand-over-sleep-publish";
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, id, out storage);
+        CommitJobStartupEntry entry = TestStartupEntry(id);
+        using (var reached = new ManualResetEvent(false))
+        using (var go = new ManualResetEvent(false))
+        using (storage)
+        {
+            storage.OfflineFiles = new FakeOfflineFiles();
+            PortableStorage.CommitJob job = StartCommitJob(storage, fixture);
+            PortableStorage.BeforeCommitJobPublishForTests = system =>
+            {
+                if (reached.WaitOne(0))
+                    return;
+                reached.Set();
+                go.WaitOne(30000);
+            };
+            try
+            {
+                var runner = new CommitJobRunner(storage)
+                {
+                    Options = () => CommitJobOptions(CommitJobClock),
+                    Startup = entry,
+                };
+                Assert(runner.Start(id, job.JobId, job.MappedPath, false, CommitJobPageSession), "The runner starts.");
+                Assert(reached.WaitOne(30000), "The publish starts.");
+                HandOverCloseLock(storage, id);
+                Assert(!runner.RecheckAfterResume(), "A lock file closed during the publish is noticed.");
+                go.Set();
+                WaitUntil(() => !runner.Active, 90, "the job ends after a sleep during its publish");
+                Assert(
+                    Convert.ToString(RunnerStatus(runner, id)["outcome"]) == "completed"
+                        && ReadOnlySeesCommit(fixture)
+                        && storage.OwnsLease(id, CommitJobPageSession),
+                    "The job completes; nobody took Full Access. " + Json.Serialize(RunnerStatus(runner, id))
+                );
+            }
+            finally
+            {
+                go.Set();
+                PortableStorage.BeforeCommitJobPublishForTests = null;
+                entry.Delete();
+            }
+        }
+    }
+
+    private static void HandOverCloseLock(PortableStorage storage, string systemId)
+    {
+        var leases = (IDictionary)
+            typeof(PortableStorage)
+                .GetField("heldLeases", BindingFlags.NonPublic | BindingFlags.Instance)
+                .GetValue(storage);
+        ((FileStream)leases[systemId].GetType().GetField("Stream").GetValue(leases[systemId])).Dispose();
+    }
+
+    private static string HandOverLocalFile(PortableStorage storage, string systemId, string part)
+    {
+        string workspace = storage.LocalWorkspacePath(systemId);
+        return part == "state"
+            ? (string)InvokePrivate(storage, "LocalWorkspaceStatePath", workspace)
+            : Path.Combine(workspace, "System", "information-system-user-tracker.local.json")
+                + (part == "checksum" ? ".sha256" : "");
+    }
+
+    // A damaged local copy never pauses the job. Damaged records hold no change that can be read, so the job publishes
+    // what it was given; a damaged state ends it, as before. Full Access can be taken again either way.
+    private static void RunCommitJobHandOverDamagedCopy(string parent)
+    {
+        foreach (string when in new[] { "before", "after", "restart" })
+        foreach (string part in new[] { "records", "checksum", "state" })
+        {
+            string id = "hand-over-damaged-" + when + "-" + part;
+            PortableStorage storage;
+            CommitJobFixture fixture = NewCommitJobFixture(parent, id, out storage);
+            Action damage = () =>
+            {
+                string path = HandOverLocalFile(storage, id, part);
+                if (part == "checksum")
+                    File.Delete(path);
+                else
+                {
+                    byte[] bytes = File.ReadAllBytes(path);
+                    bytes[bytes.Length / 2] ^= 0xFF;
+                    File.WriteAllBytes(path, bytes);
+                }
+            };
+            if (when == "before")
+                damage();
+            StartCommitJob(storage, fixture);
+            if (when != "before")
+                damage();
+            if (when == "restart")
+            {
+                storage.Dispose();
+                storage = HandOverRestart(fixture);
+            }
+            using (storage)
+            {
+                PortableStorage.CommitJobRunResult run = storage.RunCommitJobOnce(id, CommitJobOptions(CommitJobClock));
+                Assert(
+                    part == "state"
+                        ? run.Outcome == PortableStorage.CommitJobRunOutcome.Failed
+                            && run.Message.Contains("Reopen the mapped system before saving changes.")
+                        : run.Outcome == PortableStorage.CommitJobRunOutcome.Completed && ReadOnlySeesCommit(fixture),
+                    id + ": the first run ends the job. " + run.Outcome + " " + run.Message
+                );
+                Assert(storage.AcquireLease(id, "after-damage"), id + ": Full Access can be taken again.");
+            }
+        }
+    }
+
+    // A local copy that another program holds: a job is not made then, with the marked refusal and no job file. A job
+    // that is there already pauses, and after six such runs it stops and gives Full Access up.
+    private static void RunCommitJobHandOverBusyCopy(string parent)
+    {
+        const string id = "hand-over-busy";
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, id, out storage);
+        string before = CommitJobManifestHash(fixture);
+        using (storage)
+        {
+            foreach (string part in new[] { "state", "records" })
+            {
+                string refusal = "";
+                using (
+                    new FileStream(HandOverLocalFile(storage, id, part), FileMode.Open, FileAccess.Read, FileShare.None)
+                )
+                    try
+                    {
+                        storage.CreateCommitJob(id, fixture.Request);
+                    }
+                    catch (CommitStartConflictException error)
+                    {
+                        refusal = error.Message;
+                    }
+                Assert(
+                    refusal
+                        == LauncherPolicy.CommitStartRefusedPrefix
+                            + "the local copy on this computer could not be read. R.A.P.T.O.R. commits in the foreground instead."
+                        && !File.Exists(storage.CommitJobPath(id)),
+                    part + ": no job is made from a local copy that is in use. " + refusal
+                );
+            }
+            StartCommitJob(storage, fixture);
+            using (
+                new FileStream(
+                    HandOverLocalFile(storage, id, "records"),
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.None
+                )
+            )
+                for (int run = 1; run <= 6; run++)
+                {
+                    PortableStorage.CommitJobRunResult result = storage.RunCommitJobOnce(
+                        id,
+                        CommitJobOptions(CommitJobClock.AddHours(run))
+                    );
+                    Assert(
+                        result.Outcome
+                            == (
+                                run < 6
+                                    ? PortableStorage.CommitJobRunOutcome.Paused
+                                    : PortableStorage.CommitJobRunOutcome.Stopped
+                            )
+                            && result.Message.StartsWith(
+                                PortableStorage.LocalCopyBusySentence,
+                                StringComparison.Ordinal
+                            ),
+                        "Run " + run + " with the local copy in use: " + result.Outcome + " " + result.Message
+                    );
+                }
+            Assert(
+                CommitJobManifestHash(fixture) == before && storage.AcquireLease(id, "after-busy"),
+                "Nothing was published, and Full Access can be taken again."
+            );
+            var runner = new CommitJobRunner(storage);
+            typeof(CommitJobRunner)
+                .GetField("error", BindingFlags.NonPublic | BindingFlags.Instance)
+                .SetValue(runner, PortableStorage.LocalCopyBusySentence);
+            Assert(
+                (string)
+                    typeof(CommitJobRunner)
+                        .GetMethod("PausedMessage", BindingFlags.NonPublic | BindingFlags.Instance)
+                        .Invoke(runner, new object[] { id, TimeSpan.FromSeconds(30) })
+                    == "Commit paused: the local copy on this computer could not be read, retrying in 30 sec",
+                "The pause message names the local copy, not the network."
+            );
+        }
+    }
+
+    // The job file of a failed hand-over cannot be deleted, and Full Access is given up: by the page, by closing, or
+    // after the file was freed. The next start does not publish it.
+    private static void RunCommitJobHandOverWithdrawn(string parent)
+    {
+        foreach (string how in new[] { "release", "close", "freed" })
+        {
+            string id = "hand-over-withdrawn-" + how;
+            PortableStorage storage;
+            CommitJobFixture fixture = NewCommitJobFixture(parent, id, out storage);
+            string before = CommitJobManifestHash(fixture),
+                record = HandOverRecord(fixture),
+                path = storage.CommitJobPath(id);
+            FileStream holder = null;
+            using (storage)
+            {
+                PortableStorage.CommitJob job = storage.CreateCommitJob(id, fixture.Request);
+                PortableStorage.CommitJobFilePlacedForTests = file =>
+                    holder = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None);
+                try
+                {
+                    Assert(!storage.HandOffLeaseToCommitJob(id, CommitJobPageSession, job), id + ": it fails.");
+                }
+                finally
+                {
+                    PortableStorage.CommitJobFilePlacedForTests = null;
+                }
+                Assert(
+                    HandOverRefused(() => storage.SaveSystemState(id, HandOverEdit("newer@example.test"))),
+                    id + ": the correction is refused."
+                );
+                if (how == "freed")
+                    holder.Dispose();
+                if (how != "close")
+                    storage.ReleaseLease(id, CommitJobPageSession);
+                if (how == "release")
+                {
+                    // The file cannot publish any more, so the answer no longer says that it may.
+                    Assert(
+                        storage.LeftCommitJobRefusal(id, false) == PortableStorage.LeftCommitJobMessage,
+                        id + ": the refusal stays while the file is there."
+                    );
+                    Assert(
+                        storage.AcquireLease(id, "second-page-session"),
+                        id + ": Full Access can be taken again in the same run."
+                    );
+                    storage.ReleaseLease(id, "second-page-session");
+                }
+            }
+            holder.Dispose();
+            Dictionary<string, object> fence = CommitJobFence(fixture);
+            if (how == "freed")
+                Assert(
+                    !File.Exists(path) && HandOverRecord(fixture) == record,
+                    id + ": the file is deleted, and the record needs no write."
+                );
+            else
+                Assert(
+                    File.Exists(path)
+                        && Convert.ToInt64(fence["generation"])
+                            == Convert.ToInt64(Decode(record)["generation"]) + (how == "close" ? 1 : 2),
+                    id + ": the record has a new generation. " + HandOverRecord(fixture)
+                );
+            using (PortableStorage restarted = HandOverRestart(fixture, false))
+            {
+                CommitJobStartupEntry entry = TestStartupEntry(id);
+                try
+                {
+                    var runner = new CommitJobRunner(restarted)
+                    {
+                        Options = () => CommitJobOptions(CommitJobClock.AddHours(1)),
+                        Startup = entry,
+                    };
+                    Assert(runner.ResumeAtStartup() == (how != "freed"), id + ": the next start looks for the job.");
+                    WaitUntil(() => !runner.Active, 90, id + ": the job ends");
+                    if (how != "freed")
+                    {
+                        PortableStorage.CommitJob ended = restarted.LoadCommitJob(id).Job;
+                        Assert(
+                            ended.Phase == "stopped"
+                                && ended.LastError.StartsWith(
+                                    how == "close"
+                                        ? "This Commit could not start, and R.A.P.T.O.R. gave Full Access up, so it was not published."
+                                        : "Another Full Access session took the system folder after this Commit paused.",
+                                    StringComparison.Ordinal
+                                ),
+                            id + ": it stops. " + ended.Phase + " " + ended.LastError
+                        );
+                    }
+                }
+                finally
+                {
+                    entry.Delete();
+                }
+            }
+            Assert(CommitJobManifestHash(fixture) == before, id + ": nothing was published.");
+        }
+    }
+
+    // The second guard while the job still holds Full Access in the launcher that made it.
+    private static void RunCommitJobHandOverChangedWhileHeld(string parent)
+    {
+        const string id = "hand-over-changed-held";
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, id, out storage);
+        string before = CommitJobManifestHash(fixture);
+        using (storage)
+        {
+            PortableStorage.CommitJob job = StartCommitJob(storage, fixture);
+            storage.SaveSystemState(id, HandOverEdit("newer@example.test"));
+            Assert(storage.HoldsLease(id, job.JobId), "The job holds Full Access.");
+            PortableStorage.CommitJobRunResult run = storage.RunCommitJobOnce(id, CommitJobOptions(CommitJobClock));
+            Assert(
+                run.Outcome == PortableStorage.CommitJobRunOutcome.Stopped
+                    && run.Message.StartsWith("The records in the local copy changed", StringComparison.Ordinal)
+                    && CommitJobManifestHash(fixture) == before
+                    && HandOverLocalRecords(storage, fixture).Contains("newer@example.test"),
+                "A job that holds Full Access stops when the local records changed. " + run.Outcome + " " + run.Message
             );
         }
     }

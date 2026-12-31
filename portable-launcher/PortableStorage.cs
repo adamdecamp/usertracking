@@ -8531,6 +8531,7 @@ internal sealed partial class PortableStorage : IDisposable
     {
         if (held == null)
             return;
+        WithdrawLeftCommit(held);
         try
         {
             if (markReleased)

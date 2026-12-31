@@ -120,12 +120,21 @@ internal sealed partial class TrackerContext
             && !CommitJobRunner.IsTerminal(existing.Job.Phase)
         )
             throw new CommitStartConflictException(LauncherPolicy.CommitInProgressMessage);
-        PortableStorage.CommitJob job = storage.CreateCommitJob(systemId, body);
+        PortableStorage.CommitJob job;
+        try
+        {
+            job = storage.CreateCommitJob(systemId, body);
+        }
+        catch
+        {
+            RequireNoLeftCommitJobAtStart(systemId);
+            throw;
+        }
         if (!storage.HandOffLeaseToCommitJob(systemId, leaseSession, job))
         {
             // The hand-over deleted the job file. A file it could not delete is no marked refusal: the page must not
             // commit in the foreground beside it, and every change is refused until it is gone.
-            storage.RequireNoLeftCommit(systemId);
+            RequireNoLeftCommitJobAtStart(systemId);
             throw new CommitStartConflictException(
                 LauncherPolicy.CommitStartRefusedPrefix
                     + "Full Access could not be handed to it. R.A.P.T.O.R. commits in the foreground instead."

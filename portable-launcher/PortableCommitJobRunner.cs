@@ -382,6 +382,8 @@ internal sealed partial class CommitJobRunner
             return "Commit paused: a check of the system folder found a problem, retrying in "
                 + after
                 + ". Open R.A.P.T.O.R. for the details.";
+        if (error.StartsWith(PortableStorage.LocalCopyBusySentence, StringComparison.Ordinal))
+            return "Commit paused: the local copy on this computer could not be read, retrying in " + after;
         return "Commit paused: network unavailable, retrying in " + after;
     }
 
