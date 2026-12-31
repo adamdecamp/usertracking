@@ -59,8 +59,10 @@ internal sealed partial class PortableStorage
     // S5: the job's marker is cleared (throws while that fails), and any take-over notice left for it is removed.
     private void FinishPendingPublication(CommitJob job)
     {
+        CommitStep("endMarker");
         ClearPendingPublicationMarker(job.SystemId, job.JobId);
         TryDelete(PendingPublicationNoticePath(job.SystemId, job.JobId));
+        CommitStep("endLock");
     }
 
     // An ended job (stopped, needs-reconciliation or failed) clears its marker: three tries half a second apart, and if

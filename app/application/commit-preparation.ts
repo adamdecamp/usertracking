@@ -154,7 +154,7 @@ export function publishWarnings(result: PreparedPublishResponse) {
     details = [...moves, ...errors].slice(0, 3).join(' | ');
   return {
     count,
-    auditSuffix: commitWarningsAuditSuffix(moves, errors),
+    auditSuffix: commitWarningsAuditSuffix(moves, errors, result.commitTimes),
     message: count ? ` ${count} warning${count === 1 ? ' needs' : 's need'} review: ${details}` : ''
   };
 }

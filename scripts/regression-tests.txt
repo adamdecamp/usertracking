@@ -217,6 +217,7 @@ tests/launcher-busy-pc.test.ts
 tests/slow-launcher-notice.test.ts
 tests/startup-check-times.test.ts
 tests/lease-acquire-times.test.ts
+tests/commit-times.test.ts
 tests/ui-ux-review.test.ts
 tests/ui-audit-batch-1.test.ts
 tests/type-scale.test.ts

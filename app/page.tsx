@@ -313,6 +313,7 @@ import {
   staleSyncReviewTitle,
   syncReviewIsCurrent
 } from './application/sync-review-guard';
+import {withCommitTimes} from './application/commit-times';
 import {commitWarningsAuditSuffix, SystemCommitPayloadCache} from './application/system-commit-service';
 import {
   checkNotes,
@@ -2585,7 +2586,7 @@ export default function Home() {
     return {
       performed: result.noChanges !== true,
       result,
-      auditSuffix: commitWarningsAuditSuffix(result.moveWarnings ?? [], result.completionErrors),
+      auditSuffix: commitWarningsAuditSuffix(result.moveWarnings ?? [], result.completionErrors, result.commitTimes),
       warningCount: (result.moveWarnings?.length ?? 0) + (result.completionErrors?.length ?? 0)
     };
   }
@@ -7311,7 +7312,10 @@ export default function Home() {
       if (!result.noChanges && !handOff.started)
         warnAuditFailure(
           await appendAudit(
-            `COMMIT LOCAL WORKSPACE: ${result.evidenceFastPath ? 'database-only change; no evidence processing required' : `published ${result.publishedFiles ?? 0} verified evidence files; moved ${result.completedFiles ?? 0} local copies to the organization Complete folder`}; published ${result.publishedReports ?? 0} reports and ${result.publishedErrorReports ?? 0} error-report files; ${result.completionErrors?.length ?? 0} publication warnings${details ? `; ${details}` : ''}`,
+            withCommitTimes(
+              `COMMIT LOCAL WORKSPACE: ${result.evidenceFastPath ? 'database-only change; no evidence processing required' : `published ${result.publishedFiles ?? 0} verified evidence files; moved ${result.completedFiles ?? 0} local copies to the organization Complete folder`}; published ${result.publishedReports ?? 0} reports and ${result.publishedErrorReports ?? 0} error-report files; ${result.completionErrors?.length ?? 0} publication warnings${details ? `; ${details}` : ''}`,
+              result.commitTimes
+            ),
             systemId
           )
         );

@@ -188,6 +188,7 @@ internal sealed partial class PortableStorage
     /// </summary>
     internal List<string> RemoveEndedSaarCopiesAfterCommit(string systemId, Dictionary<string, object> database)
     {
+        CommitStep("documents");
         try
         {
             Dictionary<string, object> system = ObjectArray(database["systems"])
