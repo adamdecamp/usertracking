@@ -8771,6 +8771,7 @@ internal static partial class PortableStorageTests
         RunCommitJobDeniedAndHeld(Path.GetDirectoryName(root));
         RunCommitJobRetrySchedule();
         RunCommitJobHandOff(Path.GetDirectoryName(root));
+        RunCommitJobHandOver(Path.GetDirectoryName(root));
         RunCommitJobResumeEachPhase(Path.GetDirectoryName(root));
         RunCommitJobLeaseLostMidCopy(Path.GetDirectoryName(root));
         RunCommitJobFenceMovedWhilePaused(Path.GetDirectoryName(root));
@@ -14671,12 +14672,14 @@ internal static partial class PortableStorageTests
                 "The hand-off keeps the same open lock handle, so there is no gap."
             );
             Assert(
-                Convert.ToString(fence["sessionId"]) == job.JobId
-                    && Convert.ToInt64(fence["generation"]) == generationBefore + 1
-                    && job.FenceGeneration == generationBefore + 1
+                Convert.ToString(fence["sessionId"]) == CommitJobPageSession
+                    && Convert.ToInt64(fence["generation"]) == generationBefore
+                    && job.FenceGeneration == generationBefore
+                    && storage.LoadCommitJob(fixture.SystemId).Job.HandedOver
+                    && storage.LoadCommitJob(fixture.SystemId).Job.FenceSessionId == CommitJobPageSession
                     && storage.LoadCommitJob(fixture.SystemId).Job.FenceGeneration == job.FenceGeneration
                     && storage.LoadCommitJob(fixture.SystemId).Job.Phase == "lease",
-                "The fence names the job with the next generation, and the job records it."
+                "The fence keeps the page's name and generation, and the job records them."
             );
             Assert(
                 storage.OwnsLease(fixture.SystemId, job.JobId)

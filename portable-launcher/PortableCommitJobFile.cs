@@ -18,6 +18,10 @@ internal sealed partial class PortableStorage
 {
     private const int CommitJobReplaceAttempts = 6;
     private readonly object commitJobGate = new object();
+#if RAPTOR_E2E
+    // Called with the job file's path when a save has put it in place, before it is read back.
+    internal static Action<string> CommitJobFilePlacedForTests;
+#endif
 
     internal sealed class CommitJobScanResult
     {
@@ -312,6 +316,10 @@ internal sealed partial class PortableStorage
         {
             TryDelete(temporary);
         }
+#if RAPTOR_E2E
+        if (CommitJobFilePlacedForTests != null)
+            CommitJobFilePlacedForTests(path);
+#endif
         if (
             !String.Equals(Sha256Bytes(ReadCommitJobFile(path)), Sha256Bytes(bytes), StringComparison.OrdinalIgnoreCase)
         )

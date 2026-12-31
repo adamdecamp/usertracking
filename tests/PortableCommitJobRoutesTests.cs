@@ -419,8 +419,8 @@ internal static partial class PortableStorageTests
     }
 
     // commit-start's answers by what exists when it fails. Before any job: a refusal with the mark (409), so the page
-    // commits in the foreground. A saved job still pending: 409 Commit in progress, never a refusal. After the lease
-    // moved to the job: started, even when the job file could not be saved then, and the job runs to completion. A
+    // commits in the foreground. A saved job still pending: 409 Commit in progress, never a refusal. A hand-over that
+    // failed: a refusal with the mark when its job file is gone, else none, and nothing is saved until it is gone. A
     // receipt that cannot be written after the job started does not turn the 202 into a failure.
     private static void RunCommitStartAnswers(
         TrackerContext context,
@@ -466,64 +466,103 @@ internal static partial class PortableStorageTests
         );
         storage.DeleteCommitJob("e2e-system");
 
-        // The job file is locked while the lease moves: the hand-off still answers true, and the job is started.
-        PortableStorage.CommitJob unsaved = storage.CreateCommitJob(
-            "e2e-system",
-            Encoding.UTF8.GetBytes(CommitJobBody("handoff@example.test"))
-        );
-        bool handedOff;
-        using (new FileStream(jobPath, FileMode.Open, FileAccess.Read, FileShare.None))
-            handedOff = storage.HandOffLeaseToCommitJob("e2e-system", "e2e-session", unsaved);
-        Assert(
-            handedOff
-                && storage.HoldsLease("e2e-system", unsaved.JobId)
-                && !storage.HoldsLease("e2e-system", "e2e-session")
-                && storage.LoadCommitJob("e2e-system").Job.Phase == "accepted",
-            "Once the fence names the job the hand-off answers true even though the job file was not saved."
-        );
-        var runner = (CommitJobRunner)TrackerMember(context, "CommitJobs");
-        Assert(
-            runner.Start("e2e-system", unsaved.JobId, unsaved.MappedPath, false, "e2e-session"),
-            "The job whose file kept phase accepted starts."
-        );
-        Dictionary<string, object> done = WaitForCommitJob(status, "completed");
-        Assert(
-            Convert.ToString(done["jobId"]) == unsaved.JobId
-                && storage.ReadManifest("e2e-system").Contains("handoff@example.test")
-                && storage.LoadCommitJob("e2e-system").Status == PortableStorage.CommitJobLoadStatus.None
-                && storage.HoldsLease("e2e-system", "e2e-session"),
-            "It moves to lease from the held lease, publishes and hands Full Access back. " + Json.Serialize(done)
-        );
-
-        // The fence is rewritten to name the job, then the lock-file write fails: no marked refusal (the page would
-        // commit in the foreground against a fence that no longer names it); the job keeps the lease and runs.
-        PortableStorage.HandOffAfterFenceForTest = () =>
+        // The job cannot be read back when Full Access is handed to it: a marked refusal, no job file, and the page keeps
+        // Full Access, so it commits in the foreground.
+        PortableStorage.CommitJobFilePlacedForTests = path =>
         {
-            throw new IOException("Synthetic lock-file write failure after the fence write.");
+            if (storage.LoadCommitJob("e2e-system").Job.HandedOver)
+                throw new IOException("Synthetic read error.");
         };
-        string afterFence;
+        string failed;
         try
         {
-            afterFence = send(
+            failed = send(
                 "POST",
                 "commit-start?session=e2e-session&keep=1",
-                Encoding.UTF8.GetBytes(CommitJobBody("fence@example.test"))
+                Encoding.UTF8.GetBytes(CommitJobBody("handoff@example.test"))
             );
         }
         finally
         {
-            PortableStorage.HandOffAfterFenceForTest = null;
+            PortableStorage.CommitJobFilePlacedForTests = null;
         }
         Assert(
-            afterFence.StartsWith("HTTP/1.1 202", StringComparison.Ordinal)
-                && !ResponseBody(afterFence).Contains(LauncherPolicy.CommitStartRefusedPrefix),
-            "A hand-off that failed after the fence named the job is not a marked refusal. " + afterFence
+            failed.StartsWith("HTTP/1.1 409", StringComparison.Ordinal)
+                && ResponseBody(failed).StartsWith(LauncherPolicy.CommitStartRefusedPrefix, StringComparison.Ordinal)
+                && !File.Exists(jobPath)
+                && storage.OwnsLease("e2e-system", "e2e-session")
+                && !(bool)TrackerMember(context, "CommitJobActive"),
+            "A hand-over that failed is a marked refusal and leaves no job. " + failed
         );
-        Dictionary<string, object> fenced = WaitForCommitJob(status, "completed");
+
+        // The job file cannot be deleted either: no marked refusal, and every change is refused with the reason until the
+        // file is gone. Reads go on.
+        FileStream holder = null;
+        PortableStorage.CommitJobFilePlacedForTests = path =>
+        {
+            if (storage.LoadCommitJob("e2e-system").Job.HandedOver)
+                holder = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        };
+        string left;
+        try
+        {
+            left = send(
+                "POST",
+                "commit-start?session=e2e-session&keep=1",
+                Encoding.UTF8.GetBytes(CommitJobBody("handoff@example.test"))
+            );
+        }
+        finally
+        {
+            PortableStorage.CommitJobFilePlacedForTests = null;
+        }
+        using (holder)
+        {
+            Assert(
+                left.StartsWith("HTTP/1.1 400", StringComparison.Ordinal)
+                    && !left.Contains(LauncherPolicy.CommitStartRefusedPrefix)
+                    && left.Contains(PortableStorage.LeftCommitJobMessage)
+                    && storage.OwnsLease("e2e-system", "e2e-session"),
+                "A job file that cannot be deleted is no marked refusal. " + left
+            );
+            foreach (string change in new[] { "state-commit", "workspace-publish", "commit-start", "organizations" })
+            {
+                string refused = send(
+                    "POST",
+                    change + "?session=e2e-session",
+                    change == "organizations" ? null : Encoding.UTF8.GetBytes(CommitJobBody("newer@example.test"))
+                );
+                Assert(
+                    refused.StartsWith("HTTP/1.1 409", StringComparison.Ordinal)
+                        && ResponseBody(refused) == PortableStorage.LeftCommitJobMessage,
+                    change + " is refused while the job file is there. " + refused
+                );
+            }
+            Assert(
+                send("GET", "organizations", null).StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "Reads go on."
+            );
+        }
+        string newer = send(
+            "POST",
+            "state-commit?session=e2e-session",
+            Encoding.UTF8.GetBytes(CommitJobBody("newer@example.test"))
+        );
         Assert(
-            storage.ReadManifest("e2e-system").Contains("fence@example.test")
-                && storage.HoldsLease("e2e-system", "e2e-session"),
-            "The job the fence names publishes and hands Full Access back. " + Json.Serialize(fenced)
+            newer.StartsWith("HTTP/1.1 200", StringComparison.Ordinal) && !File.Exists(jobPath),
+            "The first change after that deletes the file and is saved. " + newer
+        );
+        string later = send(
+            "POST",
+            "commit-start?session=e2e-session&keep=1",
+            Encoding.UTF8.GetBytes(CommitJobBody("newer@example.test"))
+        );
+        Assert(later.StartsWith("HTTP/1.1 202", StringComparison.Ordinal), "The next Commit starts. " + later);
+        Dictionary<string, object> done = WaitForCommitJob(status, "completed");
+        Assert(
+            storage.ReadManifest("e2e-system").Contains("newer@example.test")
+                && storage.OwnsLease("e2e-system", "e2e-session"),
+            "It publishes and hands Full Access back. " + Json.Serialize(done)
         );
 
         // After the job started: a receipt or recovery write that fails is logged, not thrown, for commit-start only.

@@ -83,6 +83,14 @@ internal sealed partial class PortableStorage
         public string LastError = "";
         public long FenceGeneration;
 
+        // Extra fields, which a release before them ignores and leaves out when it saves the job. HandedOver:
+        // the page's lease was handed to this job, and the fence then had this name and FenceGeneration
+        // (PortableCommitJobHandOver.cs). LocalStateHash: the state hash of the records in the local copy when the job
+        // was made, "" when there were none or they could not be read.
+        public bool HandedOver;
+        public string FenceSessionId = "";
+        public string LocalStateHash = "";
+
         // Stored with ManifestCommitted before the audit step, so a re-run counts from what the first run published.
         public CommitJobS3Result S3Result;
         public bool ManifestCommitted;
@@ -168,6 +176,9 @@ internal sealed partial class PortableStorage
             { "nextRetryUtc", job.NextRetryUtc ?? "" },
             { "lastError", job.LastError ?? "" },
             { "fenceGeneration", job.FenceGeneration },
+            { "handedOver", job.HandedOver },
+            { "fenceSessionId", job.FenceSessionId ?? "" },
+            { "localStateHash", (job.LocalStateHash ?? "").ToLowerInvariant() },
             {
                 "s3Result",
                 job.S3Result == null
@@ -237,6 +248,9 @@ internal sealed partial class PortableStorage
             NextRetryUtc = CommitJobText(header, "nextRetryUtc"),
             LastError = CommitJobText(header, "lastError"),
             FenceGeneration = CommitJobLong(header, "fenceGeneration"),
+            HandedOver = header.ContainsKey("handedOver") && CommitJobBool(header, "handedOver"),
+            FenceSessionId = header.ContainsKey("fenceSessionId") ? CommitJobText(header, "fenceSessionId") : "",
+            LocalStateHash = header.ContainsKey("localStateHash") ? CommitJobText(header, "localStateHash") : "",
             ManifestCommitted = CommitJobBool(header, "manifestCommitted"),
             PublishStarted = CommitJobBool(header, "publishStarted"),
             AuditRecorded = CommitJobBool(header, "auditRecorded"),
@@ -330,6 +344,12 @@ internal sealed partial class PortableStorage
             throw new InvalidDataException("The job phase is not recognized.");
         if (job.Attempt < 0 || job.FenceGeneration < 0)
             throw new InvalidDataException("The job attempt or fence generation is negative.");
+        if (!String.IsNullOrEmpty(job.FenceSessionId))
+            ValidateSessionId(job.FenceSessionId);
+        if (job.HandedOver && (String.IsNullOrEmpty(job.FenceSessionId) || job.FenceGeneration < 1))
+            throw new InvalidDataException("A job that was handed Full Access does not say which.");
+        if (!String.IsNullOrEmpty(job.LocalStateHash) && !IsSha256(job.LocalStateHash))
+            throw new InvalidDataException("The local records hash is invalid.");
         if (job.LastError != null && job.LastError.Length > CommitJobErrorLimit)
             throw new InvalidDataException("The job's last error is too long.");
         if (job.S3Result != null)

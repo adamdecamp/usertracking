@@ -169,7 +169,7 @@ internal sealed partial class CommitJobRunner
     // PowerModeChanged Resume). The lock file handle may not have survived the sleep (an SMB session can drop), so the
     // job's lease is checked with a real fence read. Only a lease that is certainly lost because its lock handle closed
     // ("lock-lost") is released: a run in progress then stops at its next lease check, and the next run, due at once,
-    // takes the lease again, which checks that the fence still names the job and the Commit pending marker
+    // takes the lease again, which checks that the fence still stands for the job's lease and the Commit pending marker
     // (AcquireLease), instead of going on with a handle that is dead. A fence that cannot be read (Wi-Fi or VPN not
     // back yet) keeps the lease, which may have survived the sleep, and a fence that names someone else is left to the
     // next run's lease check, which stops the job; both run again at once. True when the job still owns its lease, or

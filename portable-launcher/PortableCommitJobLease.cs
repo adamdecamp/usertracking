@@ -9,15 +9,15 @@ using System.Text;
 // Background Commit, BG-2: creating a job and step S1, the Full Access lease (PortableCommitJobWorker.cs runs the
 // steps). CommitJobRunner (PortableCommitJobRunner.cs) and commit-start (PortableCommitJobTray.cs) call it.
 //
-// Hand-off: the page's lease becomes the job's lease without closing the FileShare.None lock handle, so no other
-// session can take Full Access in between. Resume: when this launcher no longer holds the lease (it restarted, or the
-// lease was released), the job takes it again under its own session id only if the fence in the system folder still
-// names the job; any other name means someone else had Full Access since, and the job stops.
+// The hand-over of the page's lease to the job and back is in PortableCommitJobHandOver.cs. Resume: when this launcher
+// no longer holds the lease (it restarted, or the lease was released), the job takes it again under its own session id
+// only if the fence in the system folder still names the lease the job was given (CommitJobHasFence); anything else
+// means that someone had Full Access since, and the job stops.
 internal sealed partial class PortableStorage
 {
     internal enum CommitJobLeaseState
     {
-        // The fence in the system folder names the job's lease.
+        // The fence in the system folder still stands for the job's lease.
         Owned,
 
         // Certain: another session holds or held Full Access since the job took it.
@@ -46,136 +46,22 @@ internal sealed partial class PortableStorage
             CreatedUtc = now,
             StartedUtc = now,
             RequestedStateHash = StateHash(database),
+            LocalStateHash = LocalRecordsHash(systemId),
             BaseSharedSha256 = state != null && IsSha256(state.BaseSharedSha256) ? state.BaseSharedSha256 : "",
             Envelope = envelope,
         };
         // The stored folder and, for a mapped drive, the UNC path behind it (BG-6, PortableCommitJobShare.cs).
         SetCommitJobPaths(job, systemId);
-        SaveCommitJob(job);
+        try
+        {
+            SaveCommitJob(job);
+        }
+        catch
+        {
+            DeleteUnstartedCommitJob(systemId, job.JobId);
+            throw;
+        }
         return job;
-    }
-
-#if RAPTOR_E2E
-    // Test builds only: runs between the fence write and the lock-file write of the hand-off.
-    internal static Action HandOffAfterFenceForTest;
-#endif
-
-    // S1 hand-off. Under the lease lock, and only while the page's lease is current (a real fence read), the held
-    // lease is re-keyed to the job: the fence is rewritten naming the job with the next generation, and the lock
-    // handle stays open throughout. The job then records the generation and moves to phase "lease". False only when
-    // the page does not hold a current lease, or when the re-key failed and the fence, read back, still names the page
-    // session at its old generation; the page then keeps its lease, so the caller's refusal lets it commit in the
-    // foreground. When the re-key failed after the fence may have changed (the fence names the job, or cannot be
-    // read), the lease stays with the job and this answers true: the fence is the authority, and the worker's fenced
-    // check (EnsureCommitJobLease) decides whether the job owns it. It answers true too when saving the job then
-    // fails: the worker's run reads the job file again, moves it to "lease" and takes the generation from the held
-    // lease. So the caller starts the job rather than reporting a hand-off that did not happen.
-    internal bool HandOffLeaseToCommitJob(string systemId, string fromSessionId, CommitJob job)
-    {
-        ValidateSessionId(fromSessionId);
-        lock (LeaseLock(systemId))
-        {
-            HeldLease held;
-            lock (mapGate)
-                heldLeases.TryGetValue(systemId, out held);
-            if (
-                held == null
-                || !String.Equals(held.SessionId, fromSessionId, StringComparison.Ordinal)
-                || !LeaseFenceCurrent(systemId, held)
-            )
-                return false;
-            long previousGeneration = held.Generation;
-            lock (mapGate)
-                held.SessionId = job.JobId;
-            try
-            {
-                InitializeLeaseFence(systemId, held);
-#if RAPTOR_E2E
-                if (HandOffAfterFenceForTest != null)
-                    HandOffAfterFenceForTest();
-#endif
-                WriteLeaseMetadata(held, false);
-            }
-            catch (Exception error)
-            {
-                string owner;
-                long generation;
-                if (
-                    TryReadLeaseFenceOwner(systemId, out owner, out generation)
-                    && String.Equals(owner, fromSessionId, StringComparison.Ordinal)
-                    && generation == previousGeneration
-                )
-                {
-                    lock (mapGate)
-                    {
-                        held.SessionId = fromSessionId;
-                        held.Generation = previousGeneration;
-                    }
-                    return false;
-                }
-                lock (mapGate)
-                    held.Generation = previousGeneration + 1;
-                Program.WriteLocalError(
-                    "Background Commit hand-off: a step failed after the Full Access record may have moved to the job",
-                    error
-                );
-            }
-            job.FenceGeneration = held.Generation;
-            job.Phase = "lease";
-            try
-            {
-                SaveCommitJob(job);
-            }
-            catch (Exception error)
-            {
-                Program.WriteLocalError(
-                    "Background Commit hand-off: the job file was not saved after the lease moved",
-                    error
-                );
-            }
-            return true;
-        }
-    }
-
-    // S5 for Commit Session, the reverse of the hand-off: the completed job's lease is re-keyed to the page session
-    // without closing the lock handle, so no other session can take Full Access in between, and it counts as renewed
-    // now. False when the job does not hold a current lease or the fence could not be rewritten; the caller then
-    // releases what the job still holds.
-    internal bool HandCommitJobLeaseBack(string systemId, string jobId, string toSessionId)
-    {
-        ValidateSessionId(toSessionId);
-        lock (LeaseLock(systemId))
-        {
-            HeldLease held;
-            lock (mapGate)
-                heldLeases.TryGetValue(systemId, out held);
-            if (
-                held == null
-                || !String.Equals(held.SessionId, jobId, StringComparison.Ordinal)
-                || !LeaseFenceCurrent(systemId, held)
-            )
-                return false;
-            long previousGeneration = held.Generation;
-            lock (mapGate)
-                held.SessionId = toSessionId;
-            try
-            {
-                InitializeLeaseFence(systemId, held);
-                WriteLeaseMetadata(held, false);
-            }
-            catch
-            {
-                lock (mapGate)
-                {
-                    held.SessionId = jobId;
-                    held.Generation = previousGeneration;
-                }
-                return false;
-            }
-            lock (mapGate)
-                held.LastRenewedUtc = DateTime.UtcNow;
-            return true;
-        }
     }
 
     // The Read-Only downgrade: releases every held lease except the one a pending background Commit holds
@@ -226,8 +112,9 @@ internal sealed partial class PortableStorage
     }
 
     // S1 for a run of the worker. A lease this launcher holds for the job is checked with a real fence read. When it
-    // holds none, the fence must still name the job; the job then acquires the lease again (a fresh generation) and
-    // checks that nobody acquired in between. job.FenceGeneration is set to the generation in force.
+    // holds none, the fence must still name the lease the job was given; the job then acquires the lease again (its own
+    // name and a fresh generation) and checks that nobody acquired in between. The job is told the name and generation
+    // in force. A job that has not started its publish also checks the local copy (CommitJobLocalCopyState).
     private CommitJobLeaseState EnsureCommitJobLease(CommitJob job, out string reason)
     {
         CommitStep("lock");
@@ -240,9 +127,10 @@ internal sealed partial class PortableStorage
             if (held != null)
             {
                 CommitJobLeaseState state = HeldCommitJobLeaseState(job, held, out reason);
-                if (state == CommitJobLeaseState.Owned)
-                    job.FenceGeneration = held.Generation;
-                return state;
+                if (state != CommitJobLeaseState.Owned)
+                    return state;
+                NoteCommitJobFence(job, held);
+                return CommitJobLocalCopyState(job, out reason);
             }
             string owner;
             long generation;
@@ -251,11 +139,16 @@ internal sealed partial class PortableStorage
                 reason = "The Full Access record in the system folder could not be read.";
                 return CommitJobLeaseState.Unknown;
             }
-            if (!String.Equals(owner, job.JobId, StringComparison.Ordinal))
+            if (!CommitJobHasFence(job, owner, generation))
             {
-                reason = "Another Full Access session took the system folder after this Commit paused.";
+                reason = CommitJobNeverHadLease(job)
+                    ? "R.A.P.T.O.R. stopped before this Commit had Full Access, so it was not started."
+                    : "Another Full Access session took the system folder after this Commit paused.";
                 return CommitJobLeaseState.Lost;
             }
+            CommitJobLeaseState local = CommitJobLocalCopyState(job, out reason);
+            if (local != CommitJobLeaseState.Owned)
+                return local;
             // AcquireLease takes the same lease lock again; the lock is re-entrant on this thread.
             if (!AcquireLease(systemId, job.JobId))
             {
@@ -271,7 +164,7 @@ internal sealed partial class PortableStorage
                 reason = "Another Full Access session took the system folder while this Commit resumed.";
                 return CommitJobLeaseState.Lost;
             }
-            job.FenceGeneration = held.Generation;
+            NoteCommitJobFence(job, held);
             reason = "";
             return CommitJobLeaseState.Owned;
         }
@@ -293,7 +186,7 @@ internal sealed partial class PortableStorage
             long generation;
             if (TryReadLeaseFenceOwner(systemId, out owner, out generation))
             {
-                if (!String.Equals(owner, job.JobId, StringComparison.Ordinal))
+                if (!CommitJobHasFence(job, owner, generation))
                 {
                     reason = "Another Full Access session took the system folder during this Commit.";
                     return CommitJobLeaseState.Lost;
