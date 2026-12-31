@@ -8,10 +8,10 @@ using System.Threading.Tasks;
 
 // Background Commit, BG-2: the worker that runs a saved Commit job (PortableCommitJob.cs) through S1 (the lease,
 // PortableCommitJobLease.cs, then the shared marker, BG-5, PortableCommitJobMarker.cs), S3 (publish), S4 (the COMMIT
-// audit line, BG-4, PortableCommitJobAudit.cs) and S5 (finish, which clears the marker). S2, the queued file moves, runs
-// inside S3 (BG-7): before hand-off the page records each move in the local copy's move ledger
-// (app/application/commit-preparation.ts), and PublishWorkspace copies the moved files on the system folder, writes the
-// records and removes the old copies (PortableShareMovesCommit.cs, PortableShareMovesStage.cs and
+// audit line, BG-4, PortableCommitJobAudit.cs), the late copies (PortableCommitLate.cs) and S5 (finish, which clears the
+// marker). S2, the queued file moves, runs inside S3 (BG-7): before hand-off the page records each move in the local
+// copy's move ledger (app/application/commit-preparation.ts), and PublishWorkspace copies the moved files on the system
+// folder, writes the records and removes the old copies (PortableShareMovesCommit.cs, PortableShareMovesStage.cs and
 // PortableShareMovesRetire.cs), for this job exactly as for the foreground Commit. The job never writes the reserved
 // queued-moves phase. The launcher drives RunCommitJobOnce through CommitJobRunner (PortableCommitJobRunner.cs), and
 // only while BackgroundCommitEnabled is on.
@@ -165,6 +165,7 @@ internal sealed partial class PortableStorage
                 }
                 if (!job.AuditRecorded)
                     AuditCommitJob(job);
+                FinishLateCopies(job, options);
                 FinishCommitJob(job, options);
                 return CommitJobRun(CommitJobRunOutcome.Completed, job, "");
             }
@@ -175,6 +176,7 @@ internal sealed partial class PortableStorage
         }
         finally
         {
+            lateStage = null;
             Monitor.Exit(commitJobRunGate);
         }
     }
@@ -211,7 +213,9 @@ internal sealed partial class PortableStorage
                 {
                     options.Cancellation.ThrowIfCancellationRequested();
                     return OwnsLease(systemId, job.JobId);
-                }
+                },
+                null,
+                (database, csv, heads, backup) => NoteLateCopies(job, database, csv, heads, backup)
             );
             job.PublishResponse = response;
             Dictionary<string, object> result = ObjectDictionary(json.DeserializeObject(response));
@@ -259,14 +263,6 @@ internal sealed partial class PortableStorage
         }
     }
 
-    private static int CommitJobCount(Dictionary<string, object> result, string key)
-    {
-        object value;
-        return result.TryGetValue(key, out value) && value != null
-            ? Convert.ToInt32(value, CultureInfo.InvariantCulture)
-            : 0;
-    }
-
     // S5. Each part can run again: clearing a marker already gone, releasing a lease the job no longer holds and
     // flushing no backups do nothing. A marker clear that fails (share unavailable) throws, so the job pauses and the
     // next run, in marker-clear-pending, clears it; the take-over notice for the job goes too. The job file goes last.
@@ -283,7 +279,7 @@ internal sealed partial class PortableStorage
         FinishPendingPublication(job);
         if (!options.KeepLease)
             ReleaseLease(job.SystemId, job.JobId);
-        FinalizePendingBackups();
+        FlushBackupsAfterJob(job);
         DeleteCommitJob(job.SystemId);
     }
 
@@ -326,9 +322,9 @@ internal sealed partial class PortableStorage
 
     // True when the job's records may already be in the system folder: the job saved its publish result, the
     // publication journal reached manifest-committed, or the records file's state hash is the job's or the journal's
-    // target. Also true when this cannot be told (the records file or the journal could not be read), so that an
+    // target. unknown when this cannot be told (the records file or the journal could not be read): true, so that an
     // unknown never ends a job whose records were published.
-    private bool CommitJobRecordsMayBeCommitted(CommitJob job)
+    private bool CommitJobRecordsMayBeCommitted(CommitJob job, bool unknown = true)
     {
         if (job.ManifestCommitted)
             return true;
@@ -356,7 +352,7 @@ internal sealed partial class PortableStorage
         }
         catch
         {
-            return true;
+            return unknown;
         }
     }
 
@@ -405,6 +401,7 @@ internal sealed partial class PortableStorage
     // its lease released so the next interactive Full Access can reconcile; a stopped job gets a Recovery Center entry.
     private CommitJobRunResult EndCommitJob(CommitJob job, string phase, CommitJobRunOutcome outcome, string message)
     {
+        message = TellLateStop(job, phase, message);
         message = EndCommitJobMarker(job, phase, message);
         job.Phase = phase;
         job.NextRetryUtc = "";

@@ -167,6 +167,8 @@ export function commitPanelDetail(status: CommitJobStatus) {
     return `Commit paused: ${status.error || 'waiting to retry'}${status.nextRetryUtc ? ` Next try at ${new Date(status.nextRetryUtc).toLocaleTimeString()}.` : ''} R.A.P.T.O.R. retries on its own; you may close this window.`;
   if (status.phase === 'publish' && status.progressPhase === startChecksPhase)
     return 'Records and documents are copied to the system folder after the checks pass. You may close this window; R.A.P.T.O.R. keeps working from the system tray.';
+  if (status.phase === 'marker-clear-pending')
+    return 'The records are in the system folder. R.A.P.T.O.R. is finishing the Commit. You may close this window; R.A.P.T.O.R. keeps working from the system tray.';
   return status.total
     ? `Publishing in the background: ${status.processed} of ${status.total} files. You may close this window; R.A.P.T.O.R. keeps publishing from the system tray.`
     : 'Publishing in the background. You may close this window; R.A.P.T.O.R. keeps publishing from the system tray.';

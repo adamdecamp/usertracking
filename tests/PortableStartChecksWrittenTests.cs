@@ -293,6 +293,7 @@ internal static partial class PortableStorageTests
             storage.OfflineFiles = new FakeOfflineFiles();
             CommitJobRunner runner = ResumeUntilEnded(storage, fixture, fixture.SystemId);
             AssertJobLeftNoLock(storage, runner, fixture, label);
+            string ended = storage.LoadCommitJob(fixture.SystemId).Job.JobId;
             Assert(
                 PublishedFiles(fixture) == published
                     && storage.StartChecksSummary(fixture.SystemId).Contains(";failure=" + damage + ";")
@@ -336,6 +337,10 @@ internal static partial class PortableStorageTests
             Assert(
                 (CommitJobManifestHash(fixture) == catalog) == written,
                 label + ": records that were already in the system folder are not written a second time."
+            );
+            Assert(
+                damage == "records" || LateLines(storage, fixture, ended).Length == (written ? 1 : 0),
+                label + ": the next Commit writes the line that the job's backup was missing."
             );
         }
     }

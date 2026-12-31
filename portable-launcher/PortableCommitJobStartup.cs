@@ -74,7 +74,15 @@ internal sealed partial class CommitJobRunner
                 continue;
             PortableStorage.CommitJob job = load.Job;
             if (!IsTerminal(job.Phase))
-                return Start(job.SystemId, job.JobId, job.MappedPath, true, null, job.ResolvedUncPath);
+                return Start(
+                    job.SystemId,
+                    job.JobId,
+                    job.MappedPath,
+                    true,
+                    null,
+                    job.ResolvedUncPath,
+                    published: job.ManifestCommitted ? job.S3Result : null
+                );
             if (ended == null)
                 ended = job;
         }

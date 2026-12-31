@@ -335,6 +335,9 @@ internal static partial class PortableStorageTests
                     && restarted
                         .StartChecksSummary(fixture.SystemId)
                         .Contains("audit=failed;backup=pending;failure=audit")
+                    && run.Job.LateCopies.Problem == "stopped"
+                    && run.Job.LateCopies.Told
+                    && !File.ReadAllText(NewestAuditLog(fixture.Shared)).Contains("COMMIT COPIES")
                     && SystemFolderDocuments(fixture) == before,
                 "A job that wrote its records earlier is told that the audit log's check stopped this run, and the run copied no Document. "
                     + run.Outcome

@@ -99,6 +99,10 @@ internal sealed partial class CommitJobRunner
             string name = SystemName(systemId);
             if (outcome == "completed")
                 return "The Commit for " + name + " is complete.";
+            if (outcome == "running" && phase == "marker-clear-pending")
+                return "The records of the Commit for "
+                    + name
+                    + " are in the system folder. R.A.P.T.O.R. is finishing the Commit.";
             if (outcome == "running")
                 return "R.A.P.T.O.R. is publishing the Commit for " + name + ".";
             if (outcome == "paused")

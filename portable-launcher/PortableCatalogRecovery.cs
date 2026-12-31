@@ -136,13 +136,17 @@ internal sealed partial class PortableStorage
         {
             if (File.Exists(headsPath))
             {
+                byte[] headsBytes = ReadAllBytesWithRetry(headsPath, CatalogHeadsLimit);
                 Dictionary<string, object> heads = ObjectDictionary(
-                    json.DeserializeObject(ReadText(headsPath, CatalogHeadsLimit))
+                    json.DeserializeObject(Encoding.UTF8.GetString(headsBytes))
                 );
                 CatalogRecoveryHead current = ParseCatalogHead(ObjectDictionary(heads["current"]));
                 string currentPath = Path.Combine(CatalogRecoveryDirectory(root), current.File);
+                // A stop between the heads and their checksum leaves the checksum of the heads before.
                 if (
                     String.Equals(current.Sha256, hash, StringComparison.OrdinalIgnoreCase)
+                    && ReadText(headsPath + ".sha256", 1024)
+                        .StartsWith(Sha256Bytes(headsBytes) + " ", StringComparison.OrdinalIgnoreCase)
                     && File.Exists(currentPath)
                     && String.Equals(TryFileHash(currentPath), hash, StringComparison.OrdinalIgnoreCase)
                 )
@@ -229,6 +233,13 @@ internal sealed partial class PortableStorage
     }
 
     public string ReadCatalogRecoveryStatus(string systemId)
+    {
+        // Between the late heads and their checksum they do not fit each other (PortableCommitLate.cs).
+        lock (lateCopiesGate)
+            return CatalogRecoveryStatus(systemId);
+    }
+
+    private string CatalogRecoveryStatus(string systemId)
     {
         lock (RootLock(systemId))
         {
@@ -337,6 +348,8 @@ internal sealed partial class PortableStorage
             );
             FailAfter("restore-before-write");
             AtomicReplace(manifest, bytes, transaction);
+            // A backup that still waits has the records of before, which were backed up above.
+            DropWaitingBackup(systemId);
             FailAfter("manifest-write-before-checksum");
             WriteManifestChecksum(manifest, previous.Sha256, transaction);
             CommitCatalogRecoveryHeads(root, bytes, previous.Sha256, kept, transaction);
