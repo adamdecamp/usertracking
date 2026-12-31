@@ -358,8 +358,8 @@ test('the marker is written after S1, kept by a heartbeat, and cleared at S5 and
 // - file, evidence-status, evidence-pdf-status, evidence-exists and saar-file take a path, file name or SHA-256 from
 //   the records the page holds (the committed records file), so a ZIP no committed record names is never asked for;
 // - organizations lists the local copy's folders only;
-// - backups lists System\backup, which Commit writes only after the records file (WriteCommitBackup after
-//   SaveSharedSystemState); every other snapshot is of a records file already committed;
+// - backups lists System\backup, which Commit writes only after the records file (WriteCommitBackup, or
+//   PortableCommitLate.cs); every other snapshot is of a records file already committed;
 // - audit-view, operators and last-logon read Audit Logs, where the job's COMMIT line is written only after the
 //   records file (S4);
 // - manifest and catalog-recovery read the committed records file and its catalog, which the records-file save

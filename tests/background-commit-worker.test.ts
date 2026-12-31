@@ -69,7 +69,7 @@ test('every lease check inside the background publish is OwnsLease, the real fen
   // The lease check also stops at the checkpoint when the launcher exits (BG-3): the cancellation throws before it.
   assert.match(
     worker,
-    /PublishWorkspace\(\s*systemId,\s*job\.Envelope,\s*\(\) =>\s*\{\s*options\.Cancellation\.ThrowIfCancellationRequested\(\);\s*return OwnsLease\(systemId, job\.JobId\);\s*\}\s*\)/
+    /PublishWorkspace\(\s*systemId,\s*job\.Envelope,\s*\(\) =>\s*\{\s*options\.Cancellation\.ThrowIfCancellationRequested\(\);\s*return OwnsLease\(systemId, job\.JobId\);\s*\},\s*null,\s*\(database, csv, heads, backup\) => NoteLateCopies\(job, database, csv, heads, backup\)\s*\)/
   );
   for (const source of [worker, lease, handOver, leftFile])
     assert.doesNotMatch(source, /HoldsLease|LeaseCheckReadsFence/);
@@ -87,7 +87,7 @@ test('every lease check inside the background publish is OwnsLease, the real fen
   );
   assert.match(
     publish,
-    /requireLease\(\);\s*if \(beside != null\) beside\.ThrowIfFailed\(\);\s*resultText = [^]*?SaveSharedSystemState\(systemId, bytes, commitFileWarnings, beside\)/
+    /requireLease\(\);\s*if \(beside != null\) beside\.ThrowIfFailed\(\);\s*resultText = [^]*?SaveSharedSystemState\(systemId, bytes, commitFileWarnings, beside, late\)/
   );
   assert.match(publish, /leaseHeld == null \? null : requireLease/);
   // Once more when every file written side by side is there, straight before the records file.
@@ -167,7 +167,7 @@ test('the publication result is saved before the finish step, and the job file i
   );
   assert.match(
     finish,
-    /ReleaseLease\(job\.SystemId, job\.JobId\);[^]*FinalizePendingBackups\(\);[^]*DeleteCommitJob\(job\.SystemId\); \}/
+    /ReleaseLease\(job\.SystemId, job\.JobId\);[^]*FlushBackupsAfterJob\(job\);[^]*DeleteCommitJob\(job\.SystemId\); \}/
   );
   assert.match(worker, /if \(!job\.ManifestCommitted\) \{/);
 });
@@ -232,7 +232,7 @@ test('BG-4: the job writes its COMMIT line once, inside the audit locks, from th
   // S4 runs after S3 saved the result and before S5, and is skipped once the job recorded it.
   assert.match(
     worker,
-    /PublishCommitJob\(job, options\); \}\s*if \(!job\.AuditRecorded\) AuditCommitJob\(job\);\s*FinishCommitJob\(job, options\);/
+    /PublishCommitJob\(job, options\); \}\s*if \(!job\.AuditRecorded\) AuditCommitJob\(job\);\s*FinishLateCopies\(job, options\);\s*FinishCommitJob\(job, options\);/
   );
   assert.match(worker, /bool resumed = job\.PublishStarted;\s*job\.Phase = "publish";\s*job\.PublishStarted = true;/);
   // The line is built from the stored result only, and the step is recorded after the append.

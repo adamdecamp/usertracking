@@ -98,7 +98,10 @@ test('Commit copies waiting files after the records, never fails on them, and re
 
 test('Commit writes the backup snapshot and CSV itself; nothing is queued for the 30-second timer', () => {
   const shared = section(storage, 'private string SaveSharedSystemState', 'public string LocalWorkspaceInfo');
-  assert.match(shared, /SaveManifest\(systemId, json\.Serialize\(database\), false, out savedDatabase, beside\)/);
+  assert.match(
+    shared,
+    /SaveManifest\(systemId, json\.Serialize\(database\), false, out savedDatabase, beside, late != null\)/
+  );
   assert.match(shared, /WriteCommitBackup\(/);
   assert.doesNotMatch(shared, /QueueBackup/);
   const save = section(
@@ -112,6 +115,22 @@ test('Commit writes the backup snapshot and CSV itself; nothing is queued for th
   assert.match(backup, /CreateSnapshot\(directory, database, recordsChanged\)/);
   assert.match(backup, /catch \(Exception error\) \{ QueueBackup\(systemId, database, csvBytes\);warnings\.Add/);
   assert.match(storage, /latest = force \? null : SnapshotPaths\(directory\)\.FirstOrDefault\(\);/);
+});
+
+test('a background Commit writes the heads, the backup and the CSV after its COMMIT line, from its own request', () => {
+  const late = readSource(new URL('../portable-launcher/PortableCommitLate.cs', import.meta.url), 'utf8');
+  const note = readSource(new URL('../portable-launcher/PortableCommitLateNote.cs', import.meta.url), 'utf8');
+  const write = section(late, 'private void WriteLateCopies', 'private void WriteLateCsv');
+  const heads = write.indexOf('FinishLateHeads(job, stage)'),
+    backup = write.indexOf('CreateSnapshot('),
+    csv = write.indexOf('WriteLateCsv(systemId');
+  assert.ok(heads > 0 && heads < backup && backup < csv);
+  // Each asks for the fence first, and none publishes or reads the records of the local copy.
+  for (const copy of ['heads', 'backup', 'csv']) assert.ok(write.includes(`next("${copy}")`), copy);
+  assert.doesNotMatch(late + note, /PublishWorkspace\(|ReadLocalWorkspaceDatabase|SaveManifest\(/);
+  assert.match(late, /json\.DeserializeObject\(Encoding\.UTF8\.GetString\(job\.Envelope\)\)/);
+  // The line about the copies is never taken for the COMMIT line.
+  assert.match(late, /CommitCopiesPrefix = "COMMIT COPIES: "/);
 });
 
 test('the status counts waiting files, and an older launcher without the count still decodes', () => {

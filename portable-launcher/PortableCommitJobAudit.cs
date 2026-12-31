@@ -81,6 +81,8 @@ internal sealed partial class PortableStorage
         if (AfterCommitJobAuditForTests != null)
             AfterCommitJobAuditForTests(job.SystemId);
         job.AuditRecorded = true;
+        // The late copies and the finish step begin with nothing more to save.
+        job.Phase = "marker-clear-pending";
         job.Attempt = 0;
         job.NextRetryUtc = "";
         job.LastError = "";
@@ -242,6 +244,14 @@ internal sealed partial class PortableStorage
         string marker = "; job " + jobId;
         return action.EndsWith(marker, StringComparison.Ordinal)
             || action.IndexOf(marker + "; ", StringComparison.Ordinal) >= 0;
+    }
+
+    private static int CommitJobCount(Dictionary<string, object> result, string key)
+    {
+        object value;
+        return result.TryGetValue(key, out value) && value != null
+            ? Convert.ToInt32(value, CultureInfo.InvariantCulture)
+            : 0;
     }
 
     private static bool CommitJobFlag(Dictionary<string, object> result, string key)

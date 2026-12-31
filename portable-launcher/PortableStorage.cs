@@ -1480,13 +1480,15 @@ internal sealed partial class PortableStorage : IDisposable
 
     // Session Commit passes deferBackup false and writes the snapshot and CSV itself (WriteCommitBackup); saved is the
     // database as written, or null when the records were unchanged. beside: what the Commit writes at the same time
-    // (PortableCommitBeside.cs), or null.
+    // (PortableCommitBeside.cs), or null. lateHeads: the background Commit writes the catalog heads later and
+    // keeps the journal until then (PortableCommitLate.cs).
     private string SaveManifest(
         string systemId,
         string text,
         bool deferBackup,
         out Dictionary<string, object> saved,
-        CommitBeside beside = null
+        CommitBeside beside = null,
+        bool lateHeads = false
     )
     {
         saved = null;
@@ -1569,14 +1571,20 @@ internal sealed partial class PortableStorage : IDisposable
                 WriteManifestChecksum(manifest, destinationHash, transaction);
                 SaveLocalManifestCache(root, canonical, destinationHash, RecordsMinimumApplicationVersion(database));
                 FailAfter("manifest-write");
-                CommitStep("catalog");
-                CommitCatalogRecoveryHeads(root, manifestBytes, destinationHash, previousCatalog, transaction);
-                CommitStep("records");
-                bool unfinished = CompleteTransaction(transaction);
-                CommitStep("sections");
-                // Another launcher that finished this write may have saved since, with sections this one does not know.
-                if (unfinished)
-                    PruneManifestShardFiles(root, activeShardFiles);
+                if (lateHeads)
+                    LeaveHeadsForLater(transaction, previousCatalog, activeShardFiles);
+                else
+                {
+                    CommitStep("catalog");
+                    CommitCatalogRecoveryHeads(root, manifestBytes, destinationHash, previousCatalog, transaction);
+                    CommitStep("records");
+                    bool unfinished = CompleteTransaction(transaction);
+                    CommitStep("sections");
+                    // Another launcher that finished this write may have saved since, with sections this one does not
+                    // know.
+                    if (unfinished)
+                        PruneManifestShardFiles(root, activeShardFiles);
+                }
             }
             catch
             {
@@ -1706,8 +1714,15 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    // Session Commit only. The snapshot and CSV are written here, inside the Commit, instead of 30 seconds later.
-    private string SaveSharedSystemState(string systemId, byte[] bytes, List<string> warnings, CommitBeside beside)
+    // Session Commit only. The snapshot and CSV are written here, inside the Commit, instead of 30 seconds later; for a
+    // background job (late) they are noted in its file here, and written after its COMMIT line (PortableCommitLate.cs).
+    private string SaveSharedSystemState(
+        string systemId,
+        byte[] bytes,
+        List<string> warnings,
+        CommitBeside beside,
+        LateCopiesNote late
+    )
     {
         if (bytes == null || bytes.LongLength <= 0 || bytes.LongLength > ManifestLimit * 2)
             throw new InvalidDataException("The combined records save is empty or exceeds the 100 MB safety limit.");
@@ -1730,10 +1745,18 @@ internal sealed partial class PortableStorage : IDisposable
         var timer = Stopwatch.StartNew();
         Dictionary<string, object> savedDatabase;
         Dictionary<string, object> result = ObjectDictionary(
-            json.DeserializeObject(SaveManifest(systemId, json.Serialize(database), false, out savedDatabase, beside))
+            json.DeserializeObject(
+                SaveManifest(systemId, json.Serialize(database), false, out savedDatabase, beside, late != null)
+            )
         );
         bool unchanged =
             result.ContainsKey("unchanged") && Convert.ToBoolean(result["unchanged"], CultureInfo.InvariantCulture);
+        if (late != null)
+        {
+            late(savedDatabase ?? database, csv, savedDatabase != null, savedDatabase != null);
+            result["commitDurationMs"] = timer.ElapsedMilliseconds;
+            return json.Serialize(result);
+        }
         bool csvWritten;
         string csvSaved,
             created = WriteCommitBackup(
@@ -1805,10 +1828,18 @@ internal sealed partial class PortableStorage : IDisposable
     // checked again when Commit had to wait for the start-up checks or make them (sessionId, PortableStartChecksCommit.cs).
     internal string PublishWorkspace(string systemId, byte[] bytes, Func<bool> leaseHeld)
     {
-        return PublishWorkspace(systemId, bytes, leaseHeld, null);
+        return PublishWorkspace(systemId, bytes, leaseHeld, null, null);
     }
 
-    private string PublishWorkspace(string systemId, byte[] bytes, Func<bool> leaseHeld, string sessionId)
+    // late: notes the catalog heads, the backup and the CSV that a background Commit writes after its COMMIT line, or
+    // null.
+    private string PublishWorkspace(
+        string systemId,
+        byte[] bytes,
+        Func<bool> leaseHeld,
+        string sessionId,
+        LateCopiesNote late
+    )
     {
         RequireNoLeftCommit(systemId);
         // The steps are for the times in the audit line (PortableCommitTimes.cs).
@@ -2351,25 +2382,27 @@ internal sealed partial class PortableStorage : IDisposable
                             { "stateHash", requestedStateHash },
                         }
                     )
-                    : SaveSharedSystemState(systemId, bytes, commitFileWarnings, beside);
+                    : SaveSharedSystemState(systemId, bytes, commitFileWarnings, beside, late);
             }
             if (manifestAlreadyCommitted)
             {
                 // An interrupted Commit already wrote these records; their backup may not have been written yet.
+                string csv = Convert.ToString(requestEnvelope["csv"], CultureInfo.InvariantCulture) ?? "";
                 bool csvWritten;
                 string csvSaved;
-                WriteCommitBackup(
-                    systemId,
-                    sharedRoot,
-                    requestedDatabase,
-                    Encoding.UTF8.GetBytes(
-                        Convert.ToString(requestEnvelope["csv"], CultureInfo.InvariantCulture) ?? ""
-                    ),
-                    false,
-                    commitFileWarnings,
-                    out csvWritten,
-                    out csvSaved
-                );
+                if (late != null)
+                    late(requestedDatabase, csv, false, true);
+                else
+                    WriteCommitBackup(
+                        systemId,
+                        sharedRoot,
+                        requestedDatabase,
+                        Encoding.UTF8.GetBytes(csv),
+                        false,
+                        commitFileWarnings,
+                        out csvWritten,
+                        out csvSaved
+                    );
             }
             CommitStep("records");
             string publishedHash = ReadManifestChecksumHash(sharedManifest, false),
@@ -3194,6 +3227,9 @@ internal sealed partial class PortableStorage : IDisposable
             {
                 lock (RootLock(pending.SystemId))
                 {
+                    // The job writes a newer backup now, or queues it when that fails.
+                    if (LateCopiesRun(pending.SystemId))
+                        continue;
                     string root = Root(pending.SystemId),
                         manifest = SystemFile(root, ManifestFilename);
                     Dictionary<string, object> database = pending.Database;
@@ -9971,7 +10007,7 @@ internal sealed partial class PortableStorage : IDisposable
         );
         if (paths.Length > 1000)
             throw new InvalidDataException("The recoverable storage transaction count exceeds the safety limit.");
-        foreach (string path in paths)
+        foreach (string path in paths.Where(path => !IsLateJournal(path)))
         {
             Dictionary<string, object> item;
             try

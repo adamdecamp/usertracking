@@ -1151,7 +1151,9 @@ export default function Guide() {
           <li>
             Other operators cannot take Full Access while a Commit runs in the background. If R.A.P.T.O.R. closes before
             the Commit finishes, it continues the next time you open R.A.P.T.O.R. on the same computer, unless someone
-            took Full Access in between. Then it stops, and your changes stay in the local copy.
+            took Full Access in between. Then it stops, and your changes stay in the local copy. If the records were
+            already in the system folder, the Commit is complete, but its backup may be missing. The audit log then says
+            so.
           </li>
           <li>
             If R.A.P.T.O.R. says that it cannot delete the file of a background Commit, another program may have the

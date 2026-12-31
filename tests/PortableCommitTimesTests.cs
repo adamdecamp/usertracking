@@ -16,8 +16,8 @@ internal static partial class PortableStorageTests
     private static readonly Regex CommitTimesText = new Regex(
         @"^; COMMIT TIMES(?<later> \(resumed, last run only\))?: total (?<total>\d+\.\d) s"
             + @"(?: \((?<steps>[^()]+)\))?(?:; side by side: (?<beside>[^;]+))?(?:; (?<files>\d+) small files (?<time>\d+\.\d)(?<added> added up)?"
-            + @"(?: \(write (?<write>\d+\.\d), (?<new>\d+) new (?<placed>\d+\.\d), (?<replaced>\d+) replaced (?<replace>\d+\.\d), read back (?<read>\d+\.\d), rest (?<rest>\d+\.\d)\)"
-            + @"(?:; after the last COMMIT line: audit (?<audit>\d+\.\d), marker (?<marker>\d+\.\d), lock (?<lock>\d+\.\d)(?:, backup (?<backup>\d+\.\d))?)?)?)?$",
+            + @"(?: \(write (?<write>\d+\.\d), (?<new>\d+) new (?<placed>\d+\.\d), (?<replaced>\d+) replaced (?<replace>\d+\.\d), read back (?<read>\d+\.\d), rest (?<rest>\d+\.\d)\))?)?"
+            + @"(?:; after the last COMMIT line: audit (?<audit>\d+\.\d), marker (?<marker>\d+\.\d), lock (?<lock>\d+\.\d)(?:, catalog (?<catalog>\d+\.\d))?(?:, backup (?<backup>\d+\.\d))?(?:, (?<late>\d+) small files (?<latetime>\d+\.\d))?)?$",
         RegexOptions.CultureInvariant
     );
 
@@ -120,12 +120,18 @@ internal static partial class PortableStorageTests
                 type.GetMethod("Texts", hidden)
                     .Invoke(
                         times,
-                        new object[] { ending == null ? null : ending.Select(item => ticks(item)).ToArray() }
+                        new object[]
+                        {
+                            // The sixth is a number of files, not a time.
+                            ending == null
+                                ? null
+                                : ending.Select((item, index) => index == 5 ? item : ticks(item)).ToArray(),
+                        }
                     );
         };
         double[] usual =  { 19.2, 0.4, 0, 4.1, 2.2, 18.2, 0, 22.5, 54.6, 18.2, 54.6, 54.6, 54.6, 14.2, 0.5 },
             files =  { 14, 51.8, 108, 14, 0.3, 8, 81 };
-        string[] job = texts(true, false, usual, files, new long[] { 14, 5, 19, 0 });
+        string[] job = texts(true, false, usual, files, new long[] { 14, 5, 19, 0, 0, 0, 0 });
         const string small =
             "; 14 small files 255.1 (write 51.8, 8 new 81.0, 6 replaced 108.0, read back 14.0, rest 0.3)";
         Assert(
@@ -137,11 +143,23 @@ internal static partial class PortableStorageTests
                     + "; after the last COMMIT line: audit 14.0, marker 5.0, lock 19.0",
             "The fullest text names every step, the small files and the end of the Commit before. " + job[0]
         );
-        string made = texts(true, false, usual, files, new long[] { 14, 5, 19, 36 })[0];
+        string made = texts(true, false, usual, files, new long[] { 14, 5, 19, 36, 0, 0, 0 })[0];
         Assert(
             made == job[0] + ", backup 36.0",
             "A backup that was made again after the line has its own word, and is not told as the lock. " + made
         );
+        // The late copies of the Commit before: they stay when the parts of the small files have no room.
+        string[] late = texts(true, false, usual, files, new long[] { 14, 5, 19, 54, 55, 6, 108 });
+        const string lateEnding =
+            "; after the last COMMIT line: audit 14.0, marker 5.0, lock 19.0, catalog 55.0, backup 54.0, 6 small files 108.0";
+        Assert(
+            late[0] == job[0].Substring(0, job[0].IndexOf("; after", StringComparison.Ordinal)) + lateEnding
+                && late.First(item => item.Length <= 278).EndsWith(lateEnding)
+                && late.First(item => item.Length <= 278).Contains("; 14 small files 255.1; after ")
+                && CommitTimesSteps(CommitTimesText.Match(late.First(item => item.Length <= 278))).Count >= 4,
+            "The late copies are told after the line. " + late.First(item => item.Length <= 278)
+        );
+        Assert(late.All(item => CommitTimesText.IsMatch(item)), "Every one of these texts reads the same way.");
         // The end of the line of a job with two Documents: the room is 500 less its 222 characters.
         string fits = job.First(item => item.Length <= 278);
         Assert(
@@ -163,7 +181,7 @@ internal static partial class PortableStorageTests
         );
         // Two other threads wrote files too. The steps and the total stay those of the Commit's own thread.
         beside = new[] { 54.6, 18.2 };
-        string[] shared = texts(true, false, usual, files, new long[] { 14, 5, 19, 0 });
+        string[] shared = texts(true, false, usual, files, new long[] { 14, 5, 19, 0, 0, 0, 0 });
         Assert(
             shared[0] == job[0].Replace("finish 0.5)", "finish 0.5); side by side: receipts 54.6, sections 18.2"),
             "The line says what was written beside the steps. " + shared[0]
@@ -193,7 +211,7 @@ internal static partial class PortableStorageTests
                 true,
                 weeks,
                 new[] { 999999, 9999999.9, 9999999.9, 9999999.9, 9999999.9, 499999, 9999999.9 },
-                new long[] { 9999999, 9999999, 9999999, 9999999 }
+                new long[] { 9999999, 9999999, 9999999, 9999999, 9999999, 999999, 9999999 }
             );
             foreach (int room in new[] { 278, 200, 100, 60 })
             {
@@ -276,10 +294,18 @@ internal static partial class PortableStorageTests
                         && CommitSeconds(times.Groups["total"].Value) < 60,
                     "Each wait is in its own step. " + line
                 );
-                int written = touches.Count(item => item.StartsWith("write ", StringComparison.Ordinal));
+                int written = touches.Count(item => item.StartsWith("write ", StringComparison.Ordinal)),
+                    late = touches.Count(item =>
+                        item.StartsWith("write ", StringComparison.Ordinal)
+                        && (
+                            item.Contains("catalog-heads.json")
+                            || item.Contains("\\backup\\")
+                            || item.EndsWith("catalog-" + CommitJobManifestHash(fixture) + ".json")
+                        )
+                    );
                 Assert(
-                    Int32.Parse(times.Groups["files"].Value) == written && written >= 14,
-                    "The line counts the small files written in the system folder, " + written + ". " + line
+                    Int32.Parse(times.Groups["files"].Value) == written - late && written >= 14 && late == 6,
+                    "The line counts the small files written before it, " + (written - late) + ". " + line
                 );
                 PortableStorage.AfterPublicationEvidenceCopyForTests = null;
                 PortableStorage.BeforeCommitJobPublishForTests = null;
@@ -305,6 +331,10 @@ internal static partial class PortableStorageTests
                         && CommitSeconds(times.Groups["lock"].Value) >= 7
                         && CommitSeconds(times.Groups["marker"].Value) < 7,
                     "The next COMMIT line tells what the first job did after its own. " + line
+                );
+                Assert(
+                    times.Groups["late"].Value == "6",
+                    "It also tells the small files that the first job wrote after its line. " + line
                 );
                 AssertCommitTimesAddUp(times, line);
                 AssertCommitAuditChain(storage, fixture.SystemId, "after both Commits");
@@ -473,7 +503,7 @@ internal static partial class PortableStorageTests
     }
 
     // The audit log does not answer when the job writes its line: the line written later keeps the times of the run that
-    // published. Then a backup that failed and is made again after the line is told as the backup, not as the lock.
+    // published. Then the backup, which is made after the line, is told as the backup, not as the lock.
     private static void RunCommitTimesLineAgain(string parent)
     {
         PortableStorage storage;
@@ -542,37 +572,19 @@ internal static partial class PortableStorageTests
                     "The line keeps the times of the run that published and of the Commit before. " + times.Value
                 );
 
-                object gate = typeof(PortableStorage)
-                    .GetMethod("RootLock", BindingFlags.NonPublic | BindingFlags.Instance)
-                    .Invoke(storage, new object[] { fixture.SystemId });
-                PortableStorage.FailAfterStageForTests = "commit-backup";
-                // The second try of the backup waits for the folder's storage lock.
-                PortableStorage.BeforeCommitJobFinishForTests = id =>
+                PortableStorage.StageReachedForTests = stage =>
                 {
-                    var held = new ManualResetEvent(false);
-                    var holder = new Thread(() =>
-                    {
-                        lock (gate)
-                        {
-                            held.Set();
-                            Thread.Sleep(1500);
-                        }
-                    });
-                    holder.Start();
-                    held.WaitOne();
+                    if (stage == "commit-backup")
+                        Thread.Sleep(1500);
                 };
                 told(run("Second", 0));
-                PortableStorage.BeforeCommitJobFinishForTests = null;
+                PortableStorage.StageReachedForTests = null;
                 times = told(run("Third", 0));
                 Assert(
                     times.Groups["backup"].Success
                         && CommitSeconds(times.Groups["backup"].Value) >= 1
                         && CommitSeconds(times.Groups["lock"].Value) < 1,
-                    "A backup made after the line is not told as the lock. " + times.Value
-                );
-                Assert(
-                    !told(run("Fourth", 0)).Groups["backup"].Success,
-                    "Without a waiting backup the word is left out."
+                    "The backup made after the line is not told as the lock. " + times.Value
                 );
                 AssertCommitAuditChain(storage, fixture.SystemId, "after the line was written again");
             }
@@ -581,7 +593,7 @@ internal static partial class PortableStorageTests
                 PortableStorage.FailAfterStageForTests = null;
                 PortableStorage.BeforeCommitJobPublishForTests = null;
                 PortableStorage.BeforeCommitJobAuditForTests = null;
-                PortableStorage.BeforeCommitJobFinishForTests = null;
+                PortableStorage.StageReachedForTests = null;
             }
         }
     }

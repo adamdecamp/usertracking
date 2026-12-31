@@ -100,7 +100,7 @@ test('Commit publishes after the conflict check and before the records, and clea
   const conflict = publish.indexOf('PublicationBaseMoved(RecordsChangedInSession)'),
     plan = publish.indexOf('PlanSaarCopyPublication('),
     copy = publish.indexOf('PublishSaarCopiesAtCommit('),
-    records = publish.indexOf('SaveSharedSystemState(systemId, bytes, commitFileWarnings, beside)'),
+    records = publish.indexOf('SaveSharedSystemState(systemId, bytes, commitFileWarnings, beside, late)'),
     committed = publish.indexOf('"manifest-committed"'),
     cleanup = publish.indexOf('RemoveEndedSaarCopiesAfterCommit(');
   assert.ok(

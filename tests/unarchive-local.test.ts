@@ -100,6 +100,6 @@ test('Unarchive goes to the local copy, and Commit copies the PDFs after the rec
     unarchive = storage.indexOf(
       'PublishUnarchivedPdfs(sharedRoot, workspaceRoot, localEvidence, movePlan, requireLease, commitFileWarnings);RetireShareMoves('
     ),
-    records = storage.indexOf('SaveSharedSystemState(systemId, bytes, commitFileWarnings, beside)');
+    records = storage.indexOf('SaveSharedSystemState(systemId, bytes, commitFileWarnings, beside, late)');
   assert.ok(records > 0 && records < publish && publish < unarchive);
 });

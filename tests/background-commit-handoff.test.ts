@@ -112,6 +112,9 @@ test('the status panel shows the Part 3 phases', () => {
   const paused = decodeCommitJobStatus(status({outcome: 'paused', error: 'network unavailable.'}));
   assert.match(commitPanelDetail(paused), /^Commit paused: network unavailable\./);
   assert.match(commitPanelDetail(decodeCommitJobStatus(status())), /3 of 10 files/);
+  const late = commitPanelDetail(decodeCommitJobStatus(status({phase: 'marker-clear-pending'})));
+  assert.match(late, /^The records are in the system folder\. R\.A\.P\.T\.O\.R\. is finishing the Commit\./);
+  assert.doesNotMatch(late, /edit|3 of 10/i, 'it says nothing of editing, which stays blocked');
 });
 
 test('polling follows the job until it ends and survives a failed status read', async () => {

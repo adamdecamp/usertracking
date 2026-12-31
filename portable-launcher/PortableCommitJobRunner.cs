@@ -205,6 +205,11 @@ internal sealed partial class CommitJobRunner
                     storage.MapForCommitJob(system, mappedPath, uncPath);
                     PortableStorage.CommitJobWorkerOptions options = Options();
                     options.Cancellation = token;
+                    options.LateCopiesBegin = () =>
+                    {
+                        lock (gate)
+                            phase = "marker-clear-pending";
+                    };
                     string handBack;
                     lock (gate)
                     {

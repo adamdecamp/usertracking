@@ -91,6 +91,10 @@ internal sealed partial class PortableStorage
         public string FenceSessionId = "";
         public string LocalStateHash = "";
 
+        // Another extra field: what the job still writes after its COMMIT line (PortableCommitLate.cs). From then on
+        // Envelope is the request as published.
+        public CommitLateCopies LateCopies;
+
         // Stored with ManifestCommitted before the audit step, so a re-run counts from what the first run published.
         public CommitJobS3Result S3Result;
         public bool ManifestCommitted;
@@ -201,6 +205,7 @@ internal sealed partial class PortableStorage
             { "publishStarted", job.PublishStarted },
             { "auditRecorded", job.AuditRecorded },
             { "auditFromUtc", job.AuditFromUtc ?? "" },
+            { "lateCopies", LateCopiesHeader(job.LateCopies) },
         };
         byte[] headerBytes = Encoding.UTF8.GetBytes(json.Serialize(header));
         // Does not trip for a validated job: the field limits are sized so that even fully escaped they fit.
@@ -255,6 +260,7 @@ internal sealed partial class PortableStorage
             PublishStarted = CommitJobBool(header, "publishStarted"),
             AuditRecorded = CommitJobBool(header, "auditRecorded"),
             AuditFromUtc = CommitJobText(header, "auditFromUtc"),
+            LateCopies = ParseLateCopies(header),
         };
         if (!header.ContainsKey("s3Result"))
             throw new InvalidDataException("The job record is missing s3Result.");
@@ -376,6 +382,7 @@ internal sealed partial class PortableStorage
             throw new InvalidDataException("A committed manifest needs its stored publication result.");
         if (job.AuditRecorded && !job.ManifestCommitted)
             throw new InvalidDataException("The job's audit step is recorded before its records were committed.");
+        ValidateLateCopies(job.LateCopies);
         ValidateCommitJobEnvelope(job.Envelope);
     }
 
