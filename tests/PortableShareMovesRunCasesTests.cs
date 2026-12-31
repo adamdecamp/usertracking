@@ -691,7 +691,9 @@ internal static partial class PortableStorageTests
     // records saved and the review cleared. run-unapplied: the run stopped, so no review holds its moves: that of a
     // recorded file is cancelled, and a file no record names is moved. run-keep-incoming: the other file of a collision
     // is archived and dropped from the records; the kept one is recorded where it is, and gets the name after the
-    // Commit.
+    // Commit. retention-disabled-saar: Archive Preflight's moves of three recorded disabled SAARs. All are held by a Commit
+    // with the review open; after Apply that of the disabled user, whose record follows it, and that of the SAAR dropped
+    // from the records are applied and not reviewed; the one the records still name is cancelled.
     private static ParityRow[] ParityRunRows()
     {
         return new[]
@@ -834,6 +836,60 @@ internal static partial class PortableStorageTests
                     Assert(
                         Equals(renamed["queued"], true) && (string)renamed["renamed"] == name,
                         "run-keep-incoming: after the Commit the kept file gets the name: " + Json.Serialize(renamed)
+                    );
+                },
+            },
+            new ParityRow
+            {
+                Name = "retention-disabled-saar",
+                Arrange = (fixture, state) =>
+                {
+                    string[] tags = { "ParityFollows", "ParityDropped", "ParityStays" };
+                    foreach (string tag in tags)
+                    {
+                        string path = "Organizations/GOV/" + DisabledSaarName(tag);
+                        byte[] bytes = AddSharedFile(fixture, path, tag);
+                        state.Tags[Sha256(bytes)] = tag;
+                        state.Sources[tag] = path;
+                        state.Documents[tag] = RecordFile(fixture, path, Sha256(bytes));
+                        state.Documents[tag]["kind"] = "SAAR";
+                    }
+                    Publish(fixture);
+                    Dictionary<string, object>[] rows = RetentionRows(RunFullRescan(fixture));
+                    SaveSyncReview(fixture);
+                    Dictionary<string, object> open = Publish(fixture);
+                    Assert(
+                        rows.Length == 3
+                            && rows.All(row => Equals(row["queued"], true))
+                            && MoveCount(open, "applied") == 0
+                            && tags.All(tag => File.Exists(SharePath(fixture, state.Sources[tag])))
+                            && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 3,
+                        "retention-disabled-saar: held while the review is open: " + Json.Serialize(open)
+                    );
+                    PointArtifact(
+                        state.Documents["ParityFollows"],
+                        RetentionSaarArchive + DisabledSaarName("ParityFollows")
+                    );
+                    fixture.Artifacts.Remove(state.Documents["ParityDropped"]);
+                    SaveRecords(fixture);
+                    ClearSyncReview(fixture);
+                    return null;
+                },
+                Check = (fixture, state, again) =>
+                {
+                    ParityApplied(fixture, state, "ParityFollows");
+                    string dropped = state.Sources["ParityDropped"],
+                        stays = state.Sources["ParityStays"];
+                    Assert(
+                        !File.Exists(SharePath(fixture, dropped))
+                            && File.Exists(SharePath(fixture, RetentionSaarArchive + Path.GetFileName(dropped)))
+                            && File.Exists(SharePath(fixture, stays))
+                            && !File.Exists(SharePath(fixture, RetentionSaarArchive + Path.GetFileName(stays)))
+                            && ReadOnlyPaths(fixture).Contains(stays)
+                            && state.Sources.Values.All(source => ReviewOf(fixture, source) == null)
+                            && Logged(fixture, "COMMIT FILE MOVE CANCELLED: records still name " + stays) == 1
+                            && Logged(fixture, "COMMIT FILE MOVES APPLIED: 2 ") == 1,
+                        "retention-disabled-saar: applied, not reviewed, and cancelled: " + LoggedMoves(fixture)
                     );
                 },
             },

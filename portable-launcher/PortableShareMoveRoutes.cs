@@ -275,6 +275,21 @@ internal sealed partial class PortableStorage
         string directory = permanentSaar
             ? Path.Combine(organization.Item1, SafePart(organization.Item2, 60) + " SAAR Archive")
             : Path.Combine(organization.Item1, SafePart(organization.Item2, 60) + " Archive", bucket);
+        return LocallyFreeArchivePath(systemId, records, root, directory, archiveFilename, extension);
+    }
+
+    // Only names on this computer count, and those that taken refuses: Commit takes another one when a different file has
+    // this name on the system folder, and uses the copy that a stopped Commit left there.
+    private string LocallyFreeArchivePath(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        string root,
+        string directory,
+        string archiveFilename,
+        string extension,
+        Func<string, bool> taken = null
+    )
+    {
         RequireRoomToCopy(Path.Combine(directory, archiveFilename), CommitMoveNameLength);
         archiveFilename = FitFilenameForDirectory(directory, archiveFilename, extension);
         string folder = Relative(root, directory).Replace(Path.DirectorySeparatorChar, '/') + "/",
@@ -283,7 +298,7 @@ internal sealed partial class PortableStorage
         for (int index = 0; ; index++)
         {
             string destination = folder + ArchiveName(root, workspace, folder, archiveFilename, extension, index);
-            if (!IsOccupiedLocally(systemId, destination, occupied))
+            if (!IsOccupiedLocally(systemId, destination, occupied) && (taken == null || !taken(destination)))
                 return destination;
         }
     }

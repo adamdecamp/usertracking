@@ -452,8 +452,7 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // In a Full Rescan run Archive leaves the file for Commit, and the retention sweep moves it at once; their names fit
-    // this computer too.
+    // In a Full Rescan run Archive and Archive Preflight leave the file for Commit; their names fit this computer too.
     private static void RunLongNameFullRescanArchive(string parent)
     {
         const string id = "ln-full";
@@ -477,6 +476,7 @@ internal static partial class PortableStorageTests
             var moved =
                 (Dictionary<string, object>)
                     ((object[])Decode(storage.ProcessReworkRetention(id, "long-names", true))["moved"])[0];
+            LongNameCommit(system, storage);
             foreach (string path in new[] { archived, (string)moved["archived"] })
                 Assert(
                     LocalLength(storage, id, path) <= 259

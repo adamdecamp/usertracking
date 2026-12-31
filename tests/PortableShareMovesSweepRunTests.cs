@@ -10,6 +10,8 @@ using System.Linq;
 // Apply (PortableShareMovesSweepReworkTests.cs). collision-run keeps the incoming file: the other one is archived and
 // dropped from the records, and the kept file is recorded where it is, as its new name is not free before the Commit.
 // drop-run organizes the file in the scan and then archives it as Clean Up does an older file, dropped from the records.
+// archive-retention is the archive that Archive Preflight queues (PortableRetentionQueue.cs), of a file the page then
+// drops from the records or that none names.
 // update-organize-run and update-rename-run move a file that somebody changed on the system folder before the scan: the
 // move is queued with the recorded hash, and Apply records the hash the file has now at the new name.
 // Moves whose review is still open are the held kinds (PortableShareMovesSweepHeldTests.cs).
@@ -23,6 +25,7 @@ internal static partial class PortableStorageTests
         "relabel-run",
         "collision-run",
         "drop-run",
+        "archive-retention",
         "update-organize-run",
         "update-rename-run",
     };
@@ -38,6 +41,8 @@ internal static partial class PortableStorageTests
         new[] { "plain", "collision-run" },
         new[] { "two", "rework-run" },
         new[] { "plain", "drop-run" },
+        new[] { "taken", "archive-retention" },
+        new[] { "released", "archive-retention" },
         new[] { "plain", "update-organize-run" },
         new[] { "taken", "update-rename-run" },
     };
@@ -47,7 +52,8 @@ internal static partial class PortableStorageTests
         return SweepRuns.Where(kind =>
             (
                 scenario.Main != "Released"
-                || (kind != "relabel-run" && kind != "collision-run" && !IsSweepDrop(kind) && !IsSweepUpdate(kind))
+                || kind == "archive-retention"
+                || (kind != "relabel-run" && !IsSweepDrop(kind) && !IsSweepUpdate(kind))
             )
             // The dropped record has no hash to lose, and Apply gives the changed file's record one.
             && ((!IsSweepDrop(kind) && !IsSweepUpdate(kind)) || (!scenario.NoHash && !scenario.NeverHash))
@@ -57,7 +63,7 @@ internal static partial class PortableStorageTests
     // The page drops the archived file from the records.
     private static bool IsSweepDrop(string kind)
     {
-        return kind == "collision-run" || kind == "drop-run";
+        return kind == "collision-run" || kind == "drop-run" || kind == "archive-retention";
     }
 
     private static bool IsSweepUpdate(string kind)
@@ -90,7 +96,9 @@ internal static partial class PortableStorageTests
             recorded = document.Recorded ? SweepHash(SweepArtifact(run.Page, document.Name)) : null;
         // The second operator asks for the same move outside a run, where the copy that a stopped Commit left at the new
         // name does not have the name taken.
-        bool inRun = run.Where != "second operator";
+        bool inRun = run.Where != "second operator",
+            preflight = kind == "archive-retention",
+            named = SweepArtifacts(run.Page).Any(item => SweepSame((string)item.Value["path"], source));
         Dictionary<string, object> answer;
         // Once, before the scan: the second operator finds the file changed already.
         if (IsSweepUpdate(kind) && inRun)
@@ -99,7 +107,22 @@ internal static partial class PortableStorageTests
             File.WriteAllBytes(SharePath(fixture, source), document.Updated);
             document.Pdf = SweepPdfHash(document.Updated, source);
         }
-        if (kind == "relabel-run")
+        if (preflight)
+            answer =
+                (Dictionary<string, object>)
+                    InvokePrivate(
+                        fixture.Storage,
+                        "ArchiveRetentionFile",
+                        fixture.SystemId,
+                        fixture.Shared,
+                        SharePath(fixture, source),
+                        true,
+                        "Permanent SAAR",
+                        "Permanent SAAR",
+                        true,
+                        (Func<string, bool>)(taken => false)
+                    );
+        else if (kind == "relabel-run")
             answer = Decode(
                 fixture.Storage.RelabelUserEvidence(
                     fixture.SystemId,
@@ -144,18 +167,18 @@ internal static partial class PortableStorageTests
                 : "archived"
             ];
         bool held = MoveLedgerMap(fixture.Storage, fixture.SystemId)[document.Target].ContainsKey(HeldField);
-        if (held != (inRun && document.Recorded))
+        if (held != (preflight ? named : inRun && document.Recorded))
             throw run.Broken("sweep", "the move is " + (held ? "" : "not ") + "held");
         if (kind == "collision-run")
             SweepKeepIncoming(run, document);
-        if (kind == "drop-run")
+        if (kind == "drop-run" || preflight)
         {
             SweepUser(run.Page, document.Name)["artifacts"] = new object[0];
             document.Recorded = false;
         }
         if (IsSweepUpdate(kind))
             SweepArtifact(run.Page, document.Name)["sha256"] = SharedSha256(fixture, source);
-        if (inRun)
+        if (inRun || preflight)
             ClearSyncReview(fixture);
     }
 

@@ -23,11 +23,11 @@ using System.Text.RegularExpressions;
 // relabel-user, restore-saar, relabel-matched, relabel-collision and archive-relabel are relabels; organize-sync,
 // organize-normalize and organize-relabel are organizes; rename-sync, relabel-rename and rename-archive are renames;
 // archive-unarchive and unarchive-relabel unarchive the archived file (PortableShareMovesSweepUnarchiveTests.cs);
-// rework-pdf, rework-chain, rework-unsaved, rework-fixed, rework-same, rework-same-back, rework-zip-waiting,
-// rework-zip-relabel, rework-zip-fixed and rework-zip-back are reworks (PortableShareMovesSweepReworkTests.cs); all made
+// rework-pdf, rework-chain, rework-unsaved, rework-fixed, rework-same, rework-same-back, rework-unsupported,
+// rework-zip-waiting, rework-zip-relabel, rework-zip-fixed and rework-zip-back are reworks (PortableShareMovesSweepReworkTests.cs); all made
 // through the launcher's routes. held-organize, held-rename and held-with-receipt are moves of a Full Rescan run whose
 // review is open (PortableShareMovesSweepHeldTests.cs), and organize-run, rename-run, archive-run, relabel-run,
-// rework-run, collision-run, drop-run, update-organize-run and update-rename-run are moves of such a run after Apply
+// rework-run, collision-run, drop-run, archive-retention, update-organize-run and update-rename-run are moves of such a run after Apply
 // (PortableShareMovesSweepRunTests.cs)). All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
@@ -632,7 +632,7 @@ internal static partial class PortableStorageTests
                 folder,
                 262,
                 "DoD_Cyber_Cert",
-                IsSweepPdf(document.Target) ? ".pdf" : ".pdf.zip"
+                IsSweepPdf(document.Target) ? Path.GetExtension(document.Target) : ".pdf.zip"
             );
         entry["destination"] = document.Target;
         map[document.Target] = entry;

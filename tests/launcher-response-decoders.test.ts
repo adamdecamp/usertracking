@@ -153,6 +153,9 @@ test('archive preflight accepts every list and the optional fields', () => {
   const required = {...retention, dailyFullSweep: undefined, unchangedSkipped: undefined};
   assert.equal(decodeReworkRetentionResponse(required).dailyFullSweep, undefined);
   rejects(() => decodeReworkRetentionResponse({...retention, moved: [{source: 'a'}]}));
+  const queued = {...retention, moved: retention.moved.map(item => ({...item, queued: true}))};
+  assert.deepEqual(decodeReworkRetentionResponse(queued), queued, 'a move that waits for Commit');
+  rejects(() => decodeReworkRetentionResponse({...retention, moved: [{...retention.moved[0], queued: 'yes'}]}));
 });
 
 test('Sync pipeline decodes retention and passes the scan and diagnostics through', () => {

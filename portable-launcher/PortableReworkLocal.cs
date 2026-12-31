@@ -63,13 +63,15 @@ internal sealed partial class PortableStorage
     // for), and the PDF is extracted from that copy, so the REWORK PDF is named as the system folder names the
     // Document, even when the local copy kept an older name. The copy is removed once the extraction finished; after a failure it
     // stays, so the extraction's storage transaction can still be completed, and the next Rework of a ZIP on the
-    // system folder removes it after recovering transactions.
+    // system folder removes it after recovering transactions. already: asked with the name the PDF would get and its hash;
+    // when it is true nothing is extracted, and the answer is null.
     private string ExtractReworkCopy(
         string localRoot,
         string zip,
         string filename,
         string directory,
-        Func<string, bool> held
+        Func<string, bool> held,
+        Func<string, string, bool> already = null
     )
     {
         string scratch = SupportDirectoryPath(localRoot, "Rework Sources");
@@ -94,16 +96,13 @@ internal sealed partial class PortableStorage
             throw new FileNotFoundException("The selected correction evidence no longer exists.");
         }
         File.WriteAllBytes(copy, bytes);
-        string extracted = ExtractEvidenceZip(
-            localRoot,
-            copy,
-            directory,
-            "rework-extract",
-            "Rework",
-            ReworkMarker,
-            0,
-            held
-        );
+        string invalid;
+        string extracted =
+            already != null
+            && TryValidateEvidenceFile(copy, out invalid)
+            && already(ExtractedPdfName(copy, ReworkMarker), EvidencePdfSha256(copy))
+                ? null
+                : ExtractEvidenceZip(localRoot, copy, directory, "rework-extract", "Rework", ReworkMarker, 0, held);
         try
         {
             Directory.Delete(folder, true);

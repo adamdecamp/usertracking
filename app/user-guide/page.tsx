@@ -801,7 +801,8 @@ export default function Guide() {
           <li>
             Ambiguous, unidentified, incomplete, or invalid active files are listed under Rework Corrections in the Sync
             review and are marked REWORK in their organization folder when you select them there. Files in unaccepted
-            formats are marked REWORK by Sync itself, with no selection.
+            formats are marked REWORK by Sync itself, with no selection. Those that a Full Rescan finds on the system
+            folder get the new name at the next Commit.
           </li>
           <li>
             Ambiguous dates, multiple possible document types, identity conflicts, duplicate content under another
@@ -867,6 +868,21 @@ export default function Guide() {
             file is not made, and the reason given is &quot;An earlier move of this file still waits for Commit. Commit
             first, then run Sync again.&quot; That file is listed under Rejected Files in the Sync review, and the
             review can propose its document as Missing although the file exists.
+          </li>
+          <li>
+            <b>Archive check of a Full Rescan:</b> A Full Rescan first looks for files that belong elsewhere: disabled
+            SAARs, SAARs in another Archive folder than the SAAR Archive, files in the Superseded folder that are less
+            than five years old, and files in an unaccepted format. When R.A.P.T.O.R. is opened from its Windows
+            launcher in Full Access, it queues these moves, and the files move on the system folder at the next Commit.
+            If a user record gives the file&apos;s exact path, the move also waits until you apply or discard the Sync
+            review: the next Commit then makes it when the records no longer name the file at its old place, and cancels
+            it when they still do. The next Commit moves any other of these files even if you discard the review, and a
+            later Sync may not offer such a file again. Files whose names start with ~$, which Office keeps while a
+            document is open, are left alone. A ZIP outside the Archive folders whose name starts with REWORK is not
+            changed; its PDF is extracted into the local copy, where the next Daily Sync lists it. It is not extracted
+            again while that PDF is in the organization&apos;s folder of the local copy or beside the ZIP on the system
+            folder, or while a document that this computer has on record with that PDF is still in its place. Files
+            outside the Organizations folder (older folder layouts) still move at once.
           </li>
           <li>Document-type subfolders cannot be selected as independent Sync scopes.</li>
         </ul>
