@@ -36,6 +36,26 @@ const lockStageWords: Record<(typeof leaseAcquireStages)[number], readonly [stri
   lockDetails: ['lock details', 'details']
 };
 
+// How the launcher put the new lock record in place, in full and in the shorter audit form.
+const lockRecordWords = {
+  rename: ['put in place by rename', 'by rename'],
+  replace: ['put in place by Windows file replace', 'by replace']
+} as const;
+
+/**
+ * The way that put the lock record in place in the end, then the Windows error of a rename that failed before it. A
+ * launcher that copied says so even when a later try finished another way.
+ */
+function lockRecordWay({placedBy, copyFallback, renameError}: LeaseAcquireTimes, form: 0 | 1) {
+  const copy = ['copy fallback used', 'copy fallback'][form],
+    way = placedBy && placedBy !== 'copy' ? lockRecordWords[placedBy][form] : '';
+  return [
+    ...(copyFallback ? [copy] : []),
+    ...(way ? [copyFallback ? `then ${way}` : way] : []),
+    ...(renameError ? [`${['rename failed with Windows error', 'rename error'][form]} ${renameError}`] : [])
+  ];
+}
+
 /**
  * The launcher's stages of taking Full Access as " (...)", or nothing when it did not send them. Without room every
  * stage is named in full. With room, the most characters it may take, the short words are used and the shortest stages
@@ -49,7 +69,7 @@ function lockStageTimes(times: LeaseAcquireTimes, room?: number) {
     return ` (${[
       ...leaseAcquireStages.map(key => `${lockStageWords[key][0]} ${seconds(stages[key])}`),
       ...(times.writeAttempt ? [`written on attempt ${times.writeAttempt}`] : []),
-      ...(times.copyFallback ? ['copy fallback used'] : [])
+      ...lockRecordWay(times, 0)
     ].join('; ')})`;
   const shortestFirst = [...leaseAcquireStages].sort((a, b) => stages[a] - stages[b]);
   for (let added = 0; added < leaseAcquireStages.length; added++) {
@@ -60,7 +80,7 @@ function lockStageTimes(times: LeaseAcquireTimes, room?: number) {
           .map(key => `${lockStageWords[key][1]} ${secondsNumber(stages[key])}`),
         ...(added ? [`rest ${secondsNumber(rest.reduce((total, key) => total + stages[key], 0))}`] : []),
         ...(times.writeAttempt ? [`attempt ${times.writeAttempt}`] : []),
-        ...(times.copyFallback ? ['copy fallback'] : [])
+        ...lockRecordWay(times, 1)
       ].join(', ')})`;
     if (text.length <= room) return text;
   }

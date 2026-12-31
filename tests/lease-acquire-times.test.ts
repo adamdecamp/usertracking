@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readdirSync} from 'node:fs';
 import {test} from 'node:test';
 import {auditEntryLimit, auditEntryParts} from '../app/application/audit-entry.ts';
 import {startupCheckTimer, startupCheckTimes} from '../app/application/storage-verification.ts';
@@ -99,6 +100,17 @@ test('a missing or malformed time never refuses the answer', () => {
       {...plain, stageMilliseconds: stages},
       `attempt ${bad}`
     );
+  for (const bad of [
+    {placedBy: 'move', renameError: 0},
+    {placedBy: null, renameError: '5'},
+    {placedBy: 1, renameError: 2.5},
+    {placedBy: 'toString', renameError: 100_000}
+  ])
+    assert.deepEqual(
+      decodeLeaseAcquireResponse({acquired: true, stageMilliseconds: stages, ...bad}),
+      {...plain, stageMilliseconds: stages},
+      JSON.stringify(bad)
+    );
   for (const bad of [null, false, 'true', 1])
     assert.deepEqual(
       decodeLeaseAcquireResponse({acquired: true, stageMilliseconds: stages, copyFallback: bad}),
@@ -135,6 +147,45 @@ test('the parts are worded in full, and left out when the launcher sent none', (
     checkText,
     'no part without the total it belongs to'
   );
+});
+
+test('the line says which way put the lock record in place, in full and in the audit form', async () => {
+  const last = async (lease: object) => {
+    const answer = decodeLeaseAcquireResponse({acquired: true, stageMilliseconds: stages, ...lease}),
+      full = startupCheckTimes(24_100, undefined, {}, answer),
+      audit = (await timed(24_100, 131_300, {stageMilliseconds: stages, ...lease})).sessionStart({...opened, ...check});
+    assert.deepEqual(auditEntryParts(audit), [audit]);
+    return [
+      full.match(/lock details 0\.8 s(.*)\)$/)?.[1],
+      audit.match(/^.*(?:details 0\.8|rest \d+\.\d)(.*?)\);/)?.[1]
+    ];
+  };
+  assert.deepEqual(await last({placedBy: 'rename'}), ['; put in place by rename', ', by rename']);
+  assert.deepEqual(await last({placedBy: 'replace', renameError: 5}), [
+    '; put in place by Windows file replace; rename failed with Windows error 5',
+    ', by replace, rename error 5'
+  ]);
+  assert.deepEqual(await last({placedBy: 'copy', copyFallback: true, renameError: 5}), [
+    '; copy fallback used; rename failed with Windows error 5',
+    ', copy fallback, rename error 5'
+  ]);
+  assert.deepEqual(await last({placedBy: 'replace', copyFallback: true, renameError: 32, writeAttempt: 2}), [
+    '; written on attempt 2; copy fallback used; then put in place by Windows file replace; rename failed with Windows error 32',
+    ', attempt 2, copy fallback, then by replace, rename error 32'
+  ]);
+  // The longest answer still leaves one entry that names the lock's longest stage.
+  const longest = Object.fromEntries(leaseAcquireStages.map(key => [key, day])),
+    line = (
+      await timed(1_000 * day, 1_000 * day, {
+        stageMilliseconds: longest,
+        writeAttempt: 100,
+        copyFallback: true,
+        placedBy: 'replace',
+        renameError: 99_999
+      })
+    ).sessionStart({...opened, ...check});
+  assert.ok(line.length <= auditEntryLimit, `${line.length} characters`);
+  assert.match(line, / 86400\.0, .*attempt 100, copy fallback, then by replace, rename error 99999\)/);
 });
 
 test('the audit line has the short words, stays one entry, and always names the longest stages', async () => {
@@ -213,7 +264,7 @@ test('the status line names every part in full', async () => {
   );
 });
 
-test('AtomicWrite does what it did, and the timing calls are inert for every write but the fence', () => {
+test('AtomicWrite does what it did, only the lock record tries a rename, and the timing calls are inert for every write but the fence', () => {
   const storage = source('../portable-launcher/PortableStorage.cs'),
     times = source('../portable-launcher/PortableLeaseTimes.cs'),
     fencing = source('../portable-launcher/PortableLeaseFencing.cs'),
@@ -224,6 +275,18 @@ test('AtomicWrite does what it did, and the timing calls are inert for every wri
     ),
     timing = /Fence(?:WriteStage|WriteAttempt|CopyFallback)\((?:"[A-Za-z]+"|null|attempt \+ 1)?\);\s*/g;
   assert.equal(write.match(timing)?.length, 7);
+  // Every other write enters by AtomicWrite, which never asks for the rename; the lock record alone asks for it.
+  assert.match(write, /AtomicWrite\(string path, byte\[\] bytes\) \{\s*WriteAndVerify\(path, bytes, false\);\s*\}/);
+  const launcher = new URL('../portable-launcher/', import.meta.url),
+    all = readdirSync(launcher)
+      .filter(name => name.endsWith('.cs'))
+      .map(name => source(`../portable-launcher/${name}`))
+      .join('\n');
+  assert.equal(all.split('WriteAndVerify(').length - 1, 3, 'its definition, AtomicWrite and the lock record');
+  assert.equal(all.split('WriteAndVerify(path, bytes, true)').length - 1, 1);
+  assert.equal(all.split('FenceRenamed(').length - 1, 2, 'its definition and the one try');
+  assert.equal(all.split('RenameOver(').length - 1, 2, 'its definition and FenceRenamed');
+  assert.equal(all.split('MoveFileExW(').length - 1, 2, 'its declaration and RenameOver');
   const plain = write.replace(timing, '');
   let from = 0;
   for (const step of [
@@ -234,14 +297,15 @@ test('AtomicWrite does what it did, and the timing calls are inert for every wri
     'FileMode.CreateNew',
     'stream.Write(bytes, 0, bytes.Length);',
     'FlushCompatible(stream);',
-    'if (File.Exists(path))',
+    'bool renamed = renameFirst && attempt == 0 && FenceRenamed(temporary, path, expectedHash);',
+    'if (!renamed && File.Exists(path))',
     'TryDelete(previous);',
     'File.Replace(temporary, path, previous, true);',
     'catch (PlatformNotSupportedException)',
     'VerifiedCopyReplace(temporary, path, previous, bytes);',
     'catch (IOException)',
     'VerifiedCopyReplace(temporary, path, previous, bytes);',
-    'else File.Move(temporary, path);',
+    'else if (!renamed) File.Move(temporary, path);',
     'ReadAllBytesWithRetry(path, Math.Max(ManifestLimit, bytes.LongLength))',
     'throw new IOException("The write completed but failed its SHA-256 verification.");',
     'TryDelete(previous);',
@@ -268,7 +332,7 @@ test('AtomicWrite does what it did, and the timing calls are inert for every wri
   // The recorder is on for the fence write alone, and off again however that write ends.
   assert.match(
     times,
-    /fenceWriteTimes = leaseTimes;\s*try \{\s*AtomicWrite\(path, bytes\);\s*\} finally \{\s*fenceWriteTimes = null;\s*\}/
+    /fenceWriteTimes = leaseTimes;\s*try \{\s*WriteAndVerify\(path, bytes, true\);\s*\} finally \{\s*fenceWriteTimes = null;\s*\}/
   );
   assert.equal(`${storage}${fencing}`.split('WriteLeaseFence(').length - 1, 1, 'one caller, the acquire');
   // The stages touch nothing: the only file operation in the timing file is the fence write it wraps.

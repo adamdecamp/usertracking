@@ -70,6 +70,8 @@ export const leaseAcquireStages = [
   'lockDetails'
 ] as const;
 export type LeaseAcquireStageMilliseconds = Record<(typeof leaseAcquireStages)[number], number>;
+const lockRecordWays = ['rename', 'replace', 'copy'] as const;
+export type LockRecordPlacedBy = (typeof lockRecordWays)[number];
 /** Sent by the launcher when this request took the lock; they are shown and never decide anything. */
 export type LeaseAcquireTimes = {
   stageMilliseconds?: LeaseAcquireStageMilliseconds | undefined;
@@ -77,11 +79,15 @@ export type LeaseAcquireTimes = {
   writeAttempt?: number | undefined;
   /** The launcher had to copy the new lock record over the old one in at least one try. */
   copyFallback?: boolean | undefined;
+  /** How the new lock record was put in place in the end. */
+  placedBy?: LockRecordPlacedBy | undefined;
+  /** The Windows error of a rename that failed, after which the launcher used another way. */
+  renameError?: number | undefined;
 };
 /**
  * Reads the times with the limits of the storage check's times (a day a stage). They only inform, so a missing or
  * malformed value is left out and never refuses the answer: Full Access was taken, and the page must know it. Without
- * all nine stages none is kept, and the counters are kept only with the stages they belong to.
+ * all nine stages none is kept, and the other fields are kept only with the stages they belong to.
  */
 function decodeLeaseAcquireTimes(record: Record<string, unknown>, context: string): LeaseAcquireTimes {
   const known = <T>(read: () => T) => {
@@ -101,11 +107,15 @@ function decodeLeaseAcquireTimes(record: Record<string, unknown>, context: strin
       ) as LeaseAcquireStageMilliseconds;
     });
   if (!stageMilliseconds) return {};
-  const writeAttempt = known(() => numberValue(record.writeAttempt, context, '$.writeAttempt', 2, 100));
+  const writeAttempt = known(() => numberValue(record.writeAttempt, context, '$.writeAttempt', 2, 100)),
+    placedBy = lockRecordWays.find(way => way === record.placedBy),
+    renameError = known(() => numberValue(record.renameError, context, '$.renameError', 1, 99_999));
   return {
     stageMilliseconds,
     ...(writeAttempt === undefined ? {} : {writeAttempt}),
-    ...(record.copyFallback === true ? {copyFallback: true} : {})
+    ...(record.copyFallback === true ? {copyFallback: true} : {}),
+    ...(placedBy ? {placedBy} : {}),
+    ...(renameError === undefined ? {} : {renameError})
   };
 }
 export type LeaseAcquireResponse = LeaseAcquireTimes & {
