@@ -20,6 +20,9 @@ using System.Threading;
 // whether the unchanged records are still in place. So a stop or a failure of any of them leaves the records of before
 // in use:
 //   receipts   as a stop at the same file always left them; the next Commit finds what fits (PortableReceiptList.cs).
+//              After any error of the thread of the Commit, a lost Full Access included, they are finished, as they were
+//              when nothing else ran beside them: a section without its list makes the next Commit read every Document
+//              of that organization again and warn of a damaged list.
 //   sections   files that no records name; the next Commit uses them, or the next one that ends removes them.
 //   journal    it names the records in place as those of before, so the next one to finish journals only removes it.
 //              That is all any release does with it, as the records file was not touched.
@@ -33,8 +36,8 @@ internal sealed partial class PortableStorage
 {
     // The switch. Set to false, a Commit writes every file one after another again; nothing else in the code or the tests
     // has to change. In README.md (the paragraph about COMMIT TIMES) these sentences then go: "Between the Documents and
-    // the records file, Session Commit writes ..." to "... only the preparation and the wait for the last file.", and
-    // what it says about files written side by side and `added up`. No const: with false the compiler would refuse the
+    // the records file, Session Commit writes ..." to "... the removal of sections that are no longer used.", and what
+    // it says about files written side by side and `added up`. No const: with false the compiler would refuse the
     // code that is then never reached.
     private static readonly bool CommitSideBySideReleased = true;
 
@@ -187,15 +190,6 @@ internal sealed partial class PortableStorage
             }
         }
 
-        // Full Access is gone for certain: no other file is begun. The list of added files still gets its checksum when
-        // the list itself was written, as one without the other would have to be checked file by file.
-        internal static void LeaseLost()
-        {
-            if (current != null)
-                foreach (Work work in current.works)
-                    work.Stop = true;
-        }
-
         // A stop point on the thread of the Commit: the others end first, so a test finds the same files every time.
         internal static void JoinForStopPoint()
         {
@@ -224,16 +218,6 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // After a question for Full Access was answered no. True when the record in the system folder only could not be read:
-    // this computer may well still hold it. The receipts that were begun are then finished, as after any other error, or
-    // the next run would have to check every file that their list names.
-    private bool FullAccessUnknown(string systemId)
-    {
-        HeldLease held;
-        lock (mapGate)
-            return heldLeases.TryGetValue(systemId, out held) && held.Watch.State == "unknown";
-    }
-
     // For a foreground Commit after the wait for the other threads: the journal of its write must still be there
     // (RequireWriteUnsettled says why). A folder that cannot be listed is asked again, as each try of a write is.
     private static void RequireJournalAfterWait(string journal)
@@ -253,16 +237,21 @@ internal sealed partial class PortableStorage
     }
 
     // For a foreground Commit whose records are those in the system folder: they must still be there after the wait. If
-    // not, the local copy would take the newer ones for its own, and the next Commit would write over them.
+    // not, the local copy would take the newer ones for its own, and the next Commit would write over them. A checksum
+    // that is not found is asked for again: a system folder that does not answer for a moment looks the same.
     private static void RequireRecordsAfterWait(string manifestPath, string checkedHash)
     {
-        if (
-            !String.Equals(
-                ReadManifestChecksumHash(manifestPath, true),
-                checkedHash,
-                StringComparison.OrdinalIgnoreCase
-            )
-        )
+        string found = ReadManifestChecksumHash(manifestPath, true);
+        for (int attempt = 0; found == null && checkedHash != null; attempt++)
+        {
+            if (attempt + 1 >= NetworkReadAttempts)
+                throw new IOException(
+                    "The checksum of the records file in the system folder cannot be found right now, so Commit stopped. The changes are still in the local copy. Check the connection to the system folder, then Commit again."
+                );
+            Thread.Sleep(NetworkRetryDelay(attempt));
+            found = ReadManifestChecksumHash(manifestPath, true);
+        }
+        if (!String.Equals(found, checkedHash, StringComparison.OrdinalIgnoreCase))
             throw PublicationBaseMoved(RecordsChangedInSession);
     }
 

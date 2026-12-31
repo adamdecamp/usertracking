@@ -347,7 +347,7 @@ internal sealed partial class PortableStorage
 }
 
 // Thrown by PublishWorkspace when its leaseHeld check answers false. Nothing more is written to the system folder, but for
-// the receipts that another thread has begun (PortableCommitBeside.cs).
+// the receipts, which another thread then finishes (PortableCommitBeside.cs).
 internal sealed class PublicationLeaseLostException : InvalidOperationException
 {
     public PublicationLeaseLostException()

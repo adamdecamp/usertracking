@@ -25,6 +25,7 @@ internal static partial class PortableStorageTests
             RunBesideLeaseLost(parent);
             RunBesideLeaseUnknown(parent);
             RunBesideTakenOver(parent);
+            RunBesideChecksumAway(parent);
             RunBesideStopped(parent);
             RunBesideStopPoints(parent);
             RunBesideDocumentFailed(parent);
@@ -441,7 +442,7 @@ internal static partial class PortableStorageTests
     }
 
     // Full Access is lost while two sides write: at the first question after the receipts began, while the section or
-    // the list is being written, and at the last question, when everything is there.
+    // the list is being written, and at the last question, when everything is there. The receipts are finished each time.
     private static void RunBesideLeaseLost(string parent)
     {
         UploadFixture fixture = NewUploadFixture(parent, "beside-lease");
@@ -460,8 +461,7 @@ internal static partial class PortableStorageTests
                 {
                     bool last = at == "last" || at == "cancel";
                     int askedInside = 0;
-                    bool journal = false,
-                        receipts = false;
+                    bool journal = false;
                     Func<bool> held = () =>
                     {
                         if (last)
@@ -487,7 +487,6 @@ internal static partial class PortableStorageTests
                         file =>
                         {
                             journal |= file == "journal";
-                            receipts |= file == "receipt checksum";
                             if (file != at)
                                 return;
                             began.Set();
@@ -509,10 +508,11 @@ internal static partial class PortableStorageTests
                         BesideRecords(fixture) == before
                             && RecordsJournals(fixture.Shared) == 0
                             && !files.Contains("records")
-                            && files.Contains("receipt list") == (at != "receipt section")
-                            && receipts == (at != "receipt section")
+                            && files.Where(BesideReceipts.Contains).SequenceEqual(BesideReceipts)
                             && (last || !files.Contains("journal")),
-                        at + ": no other list, records or journal follows. " + String.Join(", ", files)
+                        at
+                            + ": the receipts are finished, and no records or journal follow. "
+                            + String.Join(", ", files)
                     );
                 }
                 fixture.Storage.PublishWorkspace(UploadSystem, records);
@@ -525,9 +525,9 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // The question for Full Access is answered no while the receipt section is written. When the Full Access record only
-    // cannot be read, the list and its checksum are finished, so the next Commit has nothing to repair. When the lock is
-    // gone, no other file is begun.
+    // The question for Full Access is answered no while the receipt section is written, because the Full Access record
+    // cannot be read or because the lock is gone. The list and its checksum are finished, so the next Commit has nothing
+    // to repair.
     private static void RunBesideLeaseUnknown(string parent)
     {
         foreach (bool gone in new[] { false, true })
@@ -587,21 +587,13 @@ internal static partial class PortableStorageTests
                             && error.GetType().Name == "PublicationLeaseLostException"
                             && fixture.Storage.OwnsLease(UploadSystem, "e2e-session") == !gone
                             && BesideRecords(fixture) == before
-                            && files
-                                .Where(BesideReceipts.Contains)
-                                .SequenceEqual(gone ? BesideReceipts.Take(1) : BesideReceipts)
+                            && files.Where(BesideReceipts.Contains).SequenceEqual(BesideReceipts)
                             && !files.Contains("records"),
-                        name
-                            + ": the Commit stops, and the receipts end as they should. "
-                            + error
-                            + String.Join(", ", files)
+                        name + ": the Commit stops, and the receipts are finished. " + error + String.Join(", ", files)
                     );
                 }
                 string answer = fixture.Storage.PublishWorkspace(UploadSystem, records);
-                Assert(
-                    answer.Contains(ReceiptWarning) == gone,
-                    name + ": the next Commit makes the list again only when it does not fit. " + answer
-                );
+                Assert(!answer.Contains(ReceiptWarning), name + ": the next Commit finds a list that fits. " + answer);
                 AssertBesideWhole(fixture, name + ", again", new List<string> { "U0", "U1", "U2" });
             }
             finally
@@ -716,6 +708,93 @@ internal static partial class PortableStorageTests
             {
                 fixture.Context.StopE2E();
             }
+        }
+    }
+
+    // A foreground Commit of a Document alone: after the wait the checksum of the records file is not found, as when the
+    // system folder does not answer for a moment. It is there again at the third look, or it never comes, or another one
+    // comes. Only the last is told as records that changed.
+    private static void RunBesideChecksumAway(string parent)
+    {
+        UploadFixture fixture = NewUploadFixture(parent, "beside-away");
+        Func<int, int> delays = PortableStorage.NetworkRetryDelayForTests;
+        string checksum = GateCatalog(fixture.Shared) + ".sha256",
+            away = Path.Combine(parent, "beside-away-checksum.txt");
+        var tags = new List<string> { "A0" };
+        try
+        {
+            SendUserWithDocuments(fixture, "user-1", "MODIFY USER: first", "A0");
+            fixture.Storage.PublishWorkspace(UploadSystem, fixture.Records());
+            Thread commit = Thread.CurrentThread;
+            foreach (string then in new[] { "back", "never", "other" })
+            {
+                string tag = "A" + tags.Count,
+                    document = UploadName(tag),
+                    before = BesideRecords(fixture);
+                tags.Add(tag);
+                AssertAnswered(
+                    fixture.Send(
+                        "POST",
+                        "evidence?organization=GOV&kind=DoD%20Cyber%20Cert&filename=" + document,
+                        EvidenceZip(document.Substring(0, document.Length - 4), TaggedPdf("checksum away " + then))
+                    ),
+                    then + ": storing the Document"
+                );
+                byte[] records = fixture.Records();
+                int looks = 0;
+                PortableStorage.NetworkRetryDelayForTests = delay =>
+                {
+                    if (Thread.CurrentThread != commit || !File.Exists(away) || ++looks != 2 || then == "never")
+                        return delays == null ? delay / 50 : delays(delay);
+                    if (then == "back")
+                        File.Move(away, checksum);
+                    else
+                        File.WriteAllText(
+                            checksum,
+                            new string('a', 64) + "  " + Path.GetFileName(GateCatalog(fixture.Shared)) + "\r\n"
+                        );
+                    return 0;
+                };
+                string answer = null;
+                Exception error = null;
+                string[] files = BesideWrites(
+                    fixture.Shared,
+                    file =>
+                    {
+                        if (file != "receipt checksum")
+                            return;
+                        WaitForJoin(commit, then);
+                        File.Move(checksum, away);
+                    },
+                    () => error = BesideError(() => answer = fixture.Storage.PublishWorkspace(UploadSystem, records))
+                );
+                PortableStorage.NetworkRetryDelayForTests = delays;
+                if (File.Exists(away))
+                {
+                    File.Delete(checksum);
+                    File.Move(away, checksum);
+                }
+                Assert(
+                    looks >= 2
+                        && !files.Contains("records")
+                        && BesideRecords(fixture) == before
+                        && (
+                            then == "back" ? error == null && answer.Contains("\"unchanged\":true")
+                            : then == "never"
+                                ? error is IOException && error.Message.Contains("cannot be found right now")
+                            : error is InvalidDataException && error.Message.Contains("changed during this session")
+                        ),
+                    then + ": the Commit asks again, and tells what it found. " + looks + " " + error + answer
+                );
+                if (then != "back")
+                    fixture.Storage.PublishWorkspace(UploadSystem, records);
+                AssertReceipts(fixture, then, tags.ToArray());
+            }
+        }
+        finally
+        {
+            PortableStorage.NetworkRetryDelayForTests = delays;
+            fixture.Context.StopE2E();
         }
     }
 

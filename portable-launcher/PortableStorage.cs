@@ -1800,7 +1800,7 @@ internal sealed partial class PortableStorage : IDisposable
     // each evidence file is copied to the system folder, before the evidence
     // receipts, before the SAAR copies, before the records are written and, when files were written at the same time,
     // once more when all of them are there. A false answer throws PublicationLeaseLostException, so nothing more is
-    // written to the system folder, but for receipts begun on another thread (CommitBeside.LeaseLost), and the records
+    // written to the system folder, but for the receipts of another thread (PortableCommitBeside.cs), and the records
     // file is not written. The foreground Commit has none: the route checked the lease once after queueing, and it is
     // checked again when Commit had to wait for the start-up checks or make them (sessionId, PortableStartChecksCommit.cs).
     internal string PublishWorkspace(string systemId, byte[] bytes, Func<bool> leaseHeld)
@@ -1817,11 +1817,7 @@ internal sealed partial class PortableStorage : IDisposable
         {
             string step = CommitStep("lock");
             if (leaseHeld != null && !leaseHeld())
-            {
-                if (!FullAccessUnknown(systemId))
-                    CommitBeside.LeaseLost();
                 throw new PublicationLeaseLostException();
-            }
             CommitStep(step);
         };
         if (bytes == null || bytes.LongLength <= 0 || bytes.LongLength > ManifestLimit * 2)
