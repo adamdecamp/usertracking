@@ -43,14 +43,8 @@ internal sealed partial class PortableStorage
         {
             CommitJobRunResult result = RunCommitJobPass(systemId, options);
             times.Enter("ended");
-            if (result.Outcome == CommitJobRunOutcome.Completed && times.Reached("endAudit"))
-                lock (commitEndings)
-                    commitEndings[systemId] = new[]
-                    {
-                        times.Ticks("endAudit"),
-                        times.Ticks("endMarker"),
-                        times.Ticks("endLock"),
-                    };
+            if (result.Outcome == CommitJobRunOutcome.Completed)
+                KeepCommitEnding(result.Job, times);
             return result;
         }
         finally
@@ -75,7 +69,7 @@ internal sealed partial class PortableStorage
         }
         if (BeforeCommitJobAuditForTests != null)
             BeforeCommitJobAuditForTests(job.SystemId);
-        string line = WithCommitTimes(CommitJobAuditLine(job), job, TakeCommitEnding);
+        string line = WithCommitTimes(CommitJobAuditLine(job), job);
         if (line != null)
             AppendAuditBatchIfAbsent(
                 job.JobId,

@@ -2792,7 +2792,10 @@ export default function Home() {
         return;
       if (leavingRoot && !readOnly && sessionState === 'active') {
         try {
-          const published = publishWarnings(await publishSystemWorkspace(leavingRoot, leaving.id, systems, users));
+          const published = publishWarnings(
+            await publishSystemWorkspace(leavingRoot, leaving.id, systems, users),
+            89 + leaving.name.length
+          );
           warnAuditFailure(
             await appendAudit(
               `SYSTEM FOLDER CHANGE: pending changes to ${leaving.name} published before choosing another system folder${published.auditSuffix}`,

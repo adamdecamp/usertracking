@@ -225,7 +225,7 @@ internal sealed partial class CommitJobRunner
                     {
                         long handedBack = System.Diagnostics.Stopwatch.GetTimestamp();
                         HandLeaseBack(system, result, handBack);
-                        storage.AddCommitLockEnding(system, handedBack);
+                        storage.AddCommitLockEnding(system, result.Job, handedBack);
                     }
                 }
             }

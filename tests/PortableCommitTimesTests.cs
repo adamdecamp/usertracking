@@ -17,7 +17,7 @@ internal static partial class PortableStorageTests
         @"^; COMMIT TIMES(?<later> \(resumed, last run only\))?: total (?<total>\d+\.\d) s"
             + @"(?: \((?<steps>[^()]+)\)(?:; (?<files>\d+) small files (?<time>\d+\.\d)"
             + @"(?: \(write (?<write>\d+\.\d), replace (?<replace>\d+\.\d), read back (?<read>\d+\.\d), rest (?<rest>\d+\.\d)\)"
-            + @"(?:; after the last COMMIT line: audit (?<audit>\d+\.\d), marker (?<marker>\d+\.\d), lock (?<lock>\d+\.\d))?)?)?)?$",
+            + @"(?:; after the last COMMIT line: audit (?<audit>\d+\.\d), marker (?<marker>\d+\.\d), lock (?<lock>\d+\.\d)(?:, backup (?<backup>\d+\.\d))?)?)?)?)?$",
         RegexOptions.CultureInvariant
     );
 
@@ -71,6 +71,8 @@ internal static partial class PortableStorageTests
     {
         RunCommitTimesTexts();
         RunCommitTimesJob(parent);
+        RunCommitTimesRunner(parent);
+        RunCommitTimesLineAgain(parent);
         RunCommitTimesForeground(parent);
     }
 
@@ -110,7 +112,7 @@ internal static partial class PortableStorageTests
         };
         double[] usual =  { 19.2, 0.4, 0, 4.1, 2.2, 18.2, 0, 22.5, 54.6, 18.2, 54.6, 54.6, 54.6, 14.2, 0.5 },
             files =  { 14, 51.8, 189, 14, 0.3 };
-        string[] job = texts(true, false, usual, files, new long[] { 14, 5, 19 });
+        string[] job = texts(true, false, usual, files, new long[] { 14, 5, 19, 0 });
         const string small = "; 14 small files 255.1 (write 51.8, replace 189.0, read back 14.0, rest 0.3)";
         Assert(
             job[0]
@@ -120,6 +122,11 @@ internal static partial class PortableStorageTests
                     + small
                     + "; after the last COMMIT line: audit 14.0, marker 5.0, lock 19.0",
             "The fullest text names every step, the small files and the end of the Commit before. " + job[0]
+        );
+        string made = texts(true, false, usual, files, new long[] { 14, 5, 19, 36 })[0];
+        Assert(
+            made == job[0] + ", backup 36.0",
+            "A backup that was made again after the line has its own word, and is not told as the lock. " + made
         );
         // The end of the line of a job with two Documents: the room is 500 less its 222 characters.
         string fits = job.First(item => item.Length <= 278);
@@ -147,7 +154,7 @@ internal static partial class PortableStorageTests
             true,
             weeks,
             new[] { 999999, 9999999.9, 9999999.9, 9999999.9, 9999999.9 },
-            new long[] { 9999999, 9999999, 9999999 }
+            new long[] { 9999999, 9999999, 9999999, 9999999 }
         );
         foreach (int room in new[] { 278, 200, 100, 60 })
         {
@@ -239,7 +246,7 @@ internal static partial class PortableStorageTests
                 PortableStorage.AfterCommitJobAuditForTests = null;
 
                 // Commit Session: the runner gives the lock back after the job, and that belongs to the end as well.
-                storage.AddCommitLockEnding(fixture.SystemId, Stopwatch.GetTimestamp() - 7 * Stopwatch.Frequency);
+                storage.AddCommitLockEnding(fixture.SystemId, job, Stopwatch.GetTimestamp() - 7 * Stopwatch.Frequency);
                 Assert(
                     storage.HandCommitJobLeaseBack(fixture.SystemId, job.JobId, CommitJobPageSession),
                     "The page has Full Access again."
@@ -272,7 +279,7 @@ internal static partial class PortableStorageTests
             // A line that is full stays as it is.
             MethodInfo with = typeof(PortableStorage).GetMethod(
                 "WithCommitTimes",
-                BindingFlags.NonPublic | BindingFlags.Static
+                BindingFlags.NonPublic | BindingFlags.Instance
             );
             FieldInfo recorder = typeof(PortableStorage).GetField(
                 "commitTimes",
@@ -286,7 +293,6 @@ internal static partial class PortableStorageTests
                 SystemId = fixture.SystemId,
                 S3Result = new PortableStorage.CommitJobS3Result(),
             };
-            Func<string, long[]> none = id => null;
             foreach (int length in new[] { 480, 460, 300, 900 })
             {
                 recorder.SetValue(
@@ -302,7 +308,7 @@ internal static partial class PortableStorageTests
                 try
                 {
                     string words = "COMMIT LOCAL WORKSPACE: x; job abc; " + new string('w', length - 36),
-                        told = (string)with.Invoke(null, new object[] { words, full, none });
+                        told = (string)with.Invoke(storage, new object[] { words, full });
                     Assert(
                         length == 300
                             ? told.StartsWith(words + "; COMMIT TIMES", StringComparison.Ordinal) && told.Length <= 500
@@ -318,6 +324,224 @@ internal static partial class PortableStorageTests
                 {
                     recorder.SetValue(null, null);
                 }
+            }
+        }
+    }
+
+    // The runner starts every job and gives its lock back: the start of the request, the lock given back and a second run
+    // must reach the line through it.
+    private static void RunCommitTimesRunner(string parent)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-times-runner", out storage);
+        CommitJobStartupEntry entry = TestStartupEntry("commit-times");
+        using (storage)
+        {
+            var runner = new CommitJobRunner(storage)
+            {
+                Options = () =>
+                {
+                    PortableStorage.CommitJobWorkerOptions options = CommitJobOptions(CommitJobClock);
+                    options.SlotWait = TimeSpan.Zero;
+                    return options;
+                },
+                Startup = entry,
+                // Asked once for each job that completed, while its lock is given back.
+                SessionWantsLease = () =>
+                {
+                    Thread.Sleep(1200);
+                    return true;
+                },
+            };
+            Func<string, long, string> start = (last, asked) =>
+            {
+                if (last != null)
+                    fixture.Request = Encoding.UTF8.GetBytes(CommitTimesUserRequest(fixture, last));
+                PortableStorage.CommitJob job = StartCommitJob(storage, fixture);
+                Assert(
+                    runner.Start(
+                        fixture.SystemId,
+                        job.JobId,
+                        job.MappedPath,
+                        false,
+                        CommitJobPageSession,
+                        commitRequestStart: asked
+                    ),
+                    "The runner starts the job."
+                );
+                return job.JobId;
+            };
+            Func<string, string> ended = job =>
+            {
+                WaitUntil(() => !runner.Active, 90, "the timed job completes");
+                Assert(
+                    Convert.ToString(RunnerStatus(runner, fixture.SystemId)["outcome"]) == "completed",
+                    "The timed job completed."
+                );
+                return CommitJobAuditLines(storage, fixture.SystemId, job).SingleOrDefault();
+            };
+            try
+            {
+                string plain,
+                    line = ended(start(null, Stopwatch.GetTimestamp() - 30 * Stopwatch.Frequency));
+                Match times = CommitTimesOf(line, out plain);
+                Assert(
+                    CommitTimesSteps(times)["hand-off"] >= 30 && !times.Groups["later"].Success,
+                    "The hand-off begins with the request in the launcher. " + line
+                );
+
+                // Nothing to publish: no line, and nothing added to the times after the first job's line.
+                Assert(ended(start(null, 0)) == null, "A job without changes writes no line.");
+                line = ended(start("Second", 0));
+                times = CommitTimesOf(line, out plain);
+                double given = CommitSeconds(times.Groups["lock"].Value);
+                Assert(
+                    given >= 1.2 && given < 2.4,
+                    "The lock given back is told once, for the job that wrote the line before. " + line
+                );
+
+                // A run that pauses before it publishes: the next one is not the whole Commit.
+                SemaphoreSlim slot = storage.StorageQueue(fixture.SystemId);
+                slot.Wait();
+                string paused;
+                try
+                {
+                    paused = start("Third", Stopwatch.GetTimestamp() - 30 * Stopwatch.Frequency);
+                    WaitUntil(
+                        () => Convert.ToString(RunnerStatus(runner, fixture.SystemId)["error"]).Contains("busy"),
+                        30,
+                        "the job waits for its turn"
+                    );
+                }
+                finally
+                {
+                    slot.Release();
+                }
+                runner.RetryNow();
+                line = ended(paused);
+                times = CommitTimesOf(line, out plain);
+                Assert(
+                    times.Groups["later"].Success && CommitSeconds(times.Groups["total"].Value) < 30,
+                    "The line of a second run says so, and does not count from the request. " + line
+                );
+            }
+            finally
+            {
+                entry.Delete();
+            }
+        }
+    }
+
+    // The audit log does not answer when the job writes its line: the line written later keeps the times of the run that
+    // published. Then a backup that failed and is made again after the line is told as the backup, not as the lock.
+    private static void RunCommitTimesLineAgain(string parent)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-times-again", out storage);
+        string log = Path.Combine(fixture.Shared, "System", "Audit Logs"),
+            aside = Path.Combine(parent, "commit-times-again-log");
+        using (storage)
+        {
+            Func<string, int, PortableStorage.CommitJobRunResult> run = (last, minutes) =>
+            {
+                if (last != null)
+                {
+                    fixture.Request = Encoding.UTF8.GetBytes(CommitTimesUserRequest(fixture, last));
+                    StartCommitJob(storage, fixture);
+                }
+                PortableStorage.CommitJobWorkerOptions options = CommitJobOptions(CommitJobClock.AddMinutes(minutes));
+                options.KeepLease = true;
+                options.LaterRun = minutes > 0;
+                PortableStorage.CommitJobRunResult result = storage.RunCommitJobOnce(fixture.SystemId, options);
+                if (result.Outcome == PortableStorage.CommitJobRunOutcome.Completed)
+                    Assert(
+                        storage.HandCommitJobLeaseBack(fixture.SystemId, result.Job.JobId, CommitJobPageSession),
+                        "The page has Full Access again."
+                    );
+                return result;
+            };
+            Func<PortableStorage.CommitJobRunResult, Match> told = result =>
+            {
+                Assert(
+                    result.Outcome == PortableStorage.CommitJobRunOutcome.Completed,
+                    "The job completes. " + result.Message
+                );
+                string plain;
+                return CommitTimesOf(
+                    CommitJobAuditLines(storage, fixture.SystemId, result.Job.JobId).Single(),
+                    out plain
+                );
+            };
+            try
+            {
+                Assert(
+                    run("Zero", 0).Outcome == PortableStorage.CommitJobRunOutcome.Completed,
+                    "The first job completes."
+                );
+                PortableStorage.BeforeCommitJobPublishForTests = id => Thread.Sleep(700);
+                PortableStorage.BeforeCommitJobAuditForTests = id =>
+                {
+                    Directory.Move(log, aside);
+                    File.WriteAllText(log, "not a folder");
+                };
+                PortableStorage.CommitJobRunResult failed = run("First", 0);
+                PortableStorage.BeforeCommitJobPublishForTests = null;
+                PortableStorage.BeforeCommitJobAuditForTests = null;
+                File.Delete(log);
+                Directory.Move(aside, log);
+                Assert(
+                    failed.Outcome == PortableStorage.CommitJobRunOutcome.Paused && failed.Job.ManifestCommitted,
+                    "The job published and could not write its line. " + failed.Message
+                );
+                Match times = told(run(null, 5));
+                Assert(
+                    CommitTimesSteps(times)["hand-off"] >= 0.7
+                        && Int32.Parse(times.Groups["files"].Value) > 0
+                        && times.Groups["audit"].Success
+                        && !times.Groups["later"].Success,
+                    "The line keeps the times of the run that published and of the Commit before. " + times.Value
+                );
+
+                object gate = typeof(PortableStorage)
+                    .GetMethod("RootLock", BindingFlags.NonPublic | BindingFlags.Instance)
+                    .Invoke(storage, new object[] { fixture.SystemId });
+                PortableStorage.FailAfterStageForTests = "commit-backup";
+                // The second try of the backup waits for the folder's storage lock.
+                PortableStorage.BeforeCommitJobFinishForTests = id =>
+                {
+                    var held = new ManualResetEvent(false);
+                    var holder = new Thread(() =>
+                    {
+                        lock (gate)
+                        {
+                            held.Set();
+                            Thread.Sleep(1500);
+                        }
+                    });
+                    holder.Start();
+                    held.WaitOne();
+                };
+                told(run("Second", 0));
+                PortableStorage.BeforeCommitJobFinishForTests = null;
+                times = told(run("Third", 0));
+                Assert(
+                    times.Groups["backup"].Success
+                        && CommitSeconds(times.Groups["backup"].Value) >= 1
+                        && CommitSeconds(times.Groups["lock"].Value) < 1,
+                    "A backup made after the line is not told as the lock. " + times.Value
+                );
+                Assert(
+                    !told(run("Fourth", 0)).Groups["backup"].Success,
+                    "Without a waiting backup the word is left out."
+                );
+                AssertCommitAuditChain(storage, fixture.SystemId, "after the line was written again");
+            }
+            finally
+            {
+                PortableStorage.FailAfterStageForTests = null;
+                PortableStorage.BeforeCommitJobPublishForTests = null;
+                PortableStorage.BeforeCommitJobAuditForTests = null;
+                PortableStorage.BeforeCommitJobFinishForTests = null;
             }
         }
     }

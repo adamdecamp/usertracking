@@ -3082,7 +3082,9 @@ internal sealed partial class PortableStorage : IDisposable
         // Shutdown only needs to force out state that changed during this session.
         // Re-reading and snapshotting every cached mapping turns a no-op exit into
         // multiple SMB/VPN round trips and was a major source of slow shutdowns.
+        CommitStep("endBackup");
         FlushDueBackups(true);
+        CommitStep("ended");
     }
 
     private void QueueBackup(string systemId, Dictionary<string, object> database, byte[] csvBytes)

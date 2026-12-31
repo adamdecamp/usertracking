@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {auditEntryLimit, auditEntryParts} from '../app/application/audit-entry.ts';
+import {publishWarnings} from '../app/application/commit-preparation.ts';
 import {withCommitTimes} from '../app/application/commit-times.ts';
 import {commitWarningsAuditSuffix} from '../app/application/system-commit-service.ts';
 import {decodePublishResponse} from '../app/infrastructure/portable-contracts.ts';
@@ -52,6 +53,28 @@ test('the lines of a Commit at Log Off, idle and shutdown carry the times after 
   assert.equal(commitWarningsAuditSuffix([], ['w'.repeat(300)], texts), `; 1 publication warnings; ${'w'.repeat(300)}`);
 });
 
+test('a folder change of a system with a long name stays one entry', () => {
+  const page = readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8'),
+    [, before = '', after = ''] =
+      /`(SYSTEM FOLDER CHANGE: pending changes to )\$\{leaving\.name\}([^`$]+)\$\{published\.auditSuffix\}`/.exec(
+        page
+      ) ?? [],
+    counted = Number(/(\d+)\s*\+\s*leaving\.name\.length/.exec(page)?.[1]);
+  assert.equal(counted, before.length + after.length, 'the page counts the words of its line');
+  // The name field takes 200 characters.
+  for (const length of [1, 60, 112, 113, 140, 200])
+    for (const warnings of [[], ['a file']]) {
+      const entry = before + 'n'.repeat(length) + after,
+        words = entry + publishWarnings({saved: '', completionErrors: warnings}).auditSuffix,
+        timed =
+          entry +
+          publishWarnings({saved: '', completionErrors: warnings, commitTimes: texts}, counted + length).auditSuffix;
+      assert.equal(auditEntryParts(words).length, 1);
+      assert.deepEqual(auditEntryParts(timed), [timed], `${length} characters`);
+      assert.ok(timed.startsWith(words) && timed.includes('; COMMIT TIMES: total'));
+    }
+});
+
 test('the times never refuse the answer of a Commit that is done', () => {
   const answer = {saved: '2026-12-30T00:00:00Z'};
   assert.deepEqual(decodePublishResponse({...answer, commitTimes: texts}).commitTimes, texts);
@@ -86,4 +109,15 @@ test('the timing file touches no file and its two callers always switch it off',
     assert.equal(source.match(/commitTimes = times;\s*try/g)?.length, 1);
     assert.equal(source.match(/finally\s*\{\s*commitTimes = null;\s*\}/g)?.length, 1);
   }
+});
+
+// The runner's part, from its Start to the line, is run in RunCommitTimesRunner.
+test('the routes give the start of the request to the Commit they start', () => {
+  const program = readFileSync(new URL('../portable-launcher/Program.cs', import.meta.url), 'utf8'),
+    tray = readFileSync(new URL('../portable-launcher/PortableCommitJobTray.cs', import.meta.url), 'utf8'),
+    started = program.indexOf('long requestStart = System.Diagnostics.Stopwatch.GetTimestamp();');
+  assert.ok(started >= 0 && started < program.indexOf('storage.OwnsLease(systemId, leaseSession)'));
+  assert.match(program, /storage\.PublishForSession\(systemId, requestBody, leaseSession, requestStart\)/);
+  assert.match(program, /StartCommitJob\(systemId, requestBody, leaseSession, target, requestStart\)/);
+  assert.match(tray, /CommitJobs\.Start\([^;]*commitRequestStart: requestStart\s*\);/);
 });

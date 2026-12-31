@@ -15,9 +15,9 @@ using System.Linq;
 //
 // Every moment from the start until the line is made belongs to exactly one step, so the steps add up to the total. A
 // lock check inside another step belongs to "lock". What the job does after its line cannot be in it: writing the line
-// itself with the lines of file moves, clearing the marker, and giving Full Access back or releasing it. Those times
-// are kept in memory and told at the end of the next COMMIT line of the same system, when that has room for them; they
-// are lost when R.A.P.T.O.R. closes first.
+// itself with the lines of file moves, clearing the marker, giving Full Access back or releasing it, and making a
+// backup that was still waiting. Those times are kept in memory and told at the end of the next COMMIT line of the same
+// system, when that has room for them; they are lost when R.A.P.T.O.R. closes first.
 internal sealed partial class PortableStorage
 {
     // The Commit this thread is timing. Work of other threads (the marker's heartbeat, the background start-up checks) is
@@ -29,7 +29,23 @@ internal sealed partial class PortableStorage
     private const int AuditActionLimit = 500;
 
     // By system: the times after the last COMMIT line that a background Commit of this launcher run wrote.
-    private readonly Dictionary<string, long[]> commitEndings = new Dictionary<string, long[]>(StringComparer.Ordinal);
+    private readonly Dictionary<string, CommitEnding> commitEndings = new Dictionary<string, CommitEnding>(
+        StringComparer.Ordinal
+    );
+
+    // By job: the texts made for its COMMIT line, until the job is completed. When writing the line fails, the next run
+    // only writes the line again, and its own times would say nothing of the Commit. Guarded by commitEndings.
+    private readonly Dictionary<string, string[]> commitTexts = new Dictionary<string, string[]>(
+        StringComparer.Ordinal
+    );
+
+    private sealed class CommitEnding
+    {
+        internal string JobId;
+
+        // audit, marker, lock and backup, in this order.
+        internal long[] Ticks;
+    }
 
     internal sealed partial class CommitJobWorkerOptions
     {
@@ -44,11 +60,13 @@ internal sealed partial class PortableStorage
     private sealed class CommitTimes
     {
         // start: from the start of the request in the launcher until the Commit began. For a background Commit that is
-        //   saving the job, handing Full Access to it and waiting for its turn; for a foreground one the lock check.
+        //   saving the job, handing Full Access to it and waiting for its turn; for a foreground one the check that the
+        //   page holds Full Access, which reads the record in the system folder.
         //   Waiting in the launcher for another operation before that is in no step.
         // preparation: work in the local copy before anything is copied, with compressing Documents.
         // startChecks: waiting for the start-up checks of the system folder, or making them.
-        // lock: every check that this Commit still holds Full Access, and taking the lock again after a restart.
+        // lock: every later check that this Commit still holds Full Access, and taking the lock again after a restart. A
+        //   foreground Commit makes one only after waiting for or making start-up checks, or a second records check.
         // recordsCheck: reading and checking the records in the system folder before the first write.
         // marker: writing the Commit pending marker (background only).
         // moves: file moves: planning, copying to the new name, and removing the old copy.
@@ -59,7 +77,8 @@ internal sealed partial class PortableStorage
         // catalog: the catalog copies and their list.
         // backup: the backup with its checksum, and the daily CSV.
         // audit: audit lines written before the COMMIT line.
-        // finish: the local copy after the records are written.
+        // finish: the local copy after the records are written, with a look at each committed document in the system
+        //   folder (RecordCommittedCopyReceipt).
         private static readonly string[] Steps =
         {
             "start",
@@ -224,6 +243,8 @@ internal sealed partial class PortableStorage
                         + Seconds(ending[1])
                         + ", lock "
                         + Seconds(ending[2])
+                        // Most Commits leave no backup waiting.
+                        + (Seconds(ending[3]) == "0.0" ? "" : ", backup " + Seconds(ending[3]))
                 );
             add(4, count + parts);
             add(3, count);
@@ -286,39 +307,64 @@ internal sealed partial class PortableStorage
     }
 
     // The job's COMMIT line with the times at its end, as many as fit without cutting anything of the line. What the job
-    // does from here on is told by the next COMMIT line. line is null when the job writes none.
-    private static string WithCommitTimes(string line, CommitJob job, Func<string, long[]> ending)
+    // does from here on is told by the next COMMIT line. line is null when the job writes none. A run that only writes
+    // the line again, because writing it failed, uses the texts of the run before.
+    private string WithCommitTimes(string line, CommitJob job)
     {
         if (commitTimes == null || line == null)
             return line;
-        // A run that did not publish, or that published after an earlier run had begun to, is not the whole Commit.
-        commitTimes.LaterRun |= job.S3Result.Resumed || !commitTimes.Reached("preparation");
-        string text = commitTimes
-            .Texts(ending(job.SystemId))
-            .FirstOrDefault(item => line.Length + item.Length <= AuditActionLimit);
+        string[] texts;
+        lock (commitEndings)
+            commitTexts.TryGetValue(job.JobId, out texts);
+        if (texts == null)
+        {
+            // A run that did not publish, or that published after an earlier run had begun to, is not the whole Commit.
+            commitTimes.LaterRun |= job.S3Result.Resumed || !commitTimes.Reached("preparation");
+            texts = commitTimes.Texts(TakeCommitEnding(job.SystemId));
+            lock (commitEndings)
+                commitTexts[job.JobId] = texts;
+        }
         CommitStep("endAudit");
-        return line + text;
+        return line + texts.FirstOrDefault(item => line.Length + item.Length <= AuditActionLimit);
+    }
+
+    // A completed job: its texts are not needed any more, and when this run wrote or found its line, what came after it
+    // is kept for the next line. A job that wrote no line leaves the times of the one before as they are.
+    private void KeepCommitEnding(CommitJob job, CommitTimes times)
+    {
+        lock (commitEndings)
+        {
+            commitTexts.Remove(job.JobId);
+            if (times.Reached("endAudit"))
+                commitEndings[job.SystemId] = new CommitEnding
+                {
+                    JobId = job.JobId,
+                    Ticks = new[] { "endAudit", "endMarker", "endLock", "endBackup" }.Select(times.Ticks).ToArray(),
+                };
+        }
     }
 
     private long[] TakeCommitEnding(string systemId)
     {
         lock (commitEndings)
         {
-            long[] ending;
-            if (commitEndings.TryGetValue(systemId, out ending))
-                commitEndings.Remove(systemId);
-            return ending;
+            CommitEnding ending;
+            if (!commitEndings.TryGetValue(systemId, out ending))
+                return null;
+            commitEndings.Remove(systemId);
+            return ending.Ticks;
         }
     }
 
     // Commit Session: the job's lock went back to the page's session after the job ended (CommitJobRunner), since from.
-    internal void AddCommitLockEnding(string systemId, long from)
+    // Only the job whose line the kept times follow adds to them: a job that wrote no line has nothing to tell.
+    internal void AddCommitLockEnding(string systemId, CommitJob job, long from)
     {
         lock (commitEndings)
         {
-            long[] ending;
-            if (commitEndings.TryGetValue(systemId, out ending))
-                ending[2] += Stopwatch.GetTimestamp() - from;
+            CommitEnding ending;
+            if (job != null && commitEndings.TryGetValue(systemId, out ending) && ending.JobId == job.JobId)
+                ending.Ticks[2] += Stopwatch.GetTimestamp() - from;
         }
     }
 }

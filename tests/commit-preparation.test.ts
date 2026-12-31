@@ -600,7 +600,7 @@ test('the switch to Read-Only, the folder change and the first map report the pu
   const leaving = between('async function mapFolder(', 'let existing:');
   assert.match(
     leaving,
-    /const published=publishWarnings\(await publishSystemWorkspace\(leavingRoot,leaving\.id,systems,users\)\);/
+    /const published=publishWarnings\(await publishSystemWorkspace\(leavingRoot,leaving\.id,systems,users\),89\+leaving\.name\.length\);/
   );
   assert.match(leaving, /before choosing another system folder\$\{published\.auditSuffix\}`/);
   assert.match(
