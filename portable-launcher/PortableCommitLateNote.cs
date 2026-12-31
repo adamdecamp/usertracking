@@ -19,6 +19,9 @@ internal sealed partial class PortableStorage
         // The file name of the journal that stays until the heads are done, or "".
         public string Journal = "";
 
+        // When the backup was made, or "". The page shows it, also after a run that paused.
+        public string BackupUtc = "";
+
         // "", "failed", "lost" or "stopped", and whether the audit line about it is written.
         public string Problem = "";
         public bool Told;
@@ -34,6 +37,7 @@ internal sealed partial class PortableStorage
                 { "backup", late.Backup },
                 { "csv", late.Csv },
                 { "journal", late.Journal },
+                { "backupUtc", late.BackupUtc },
                 { "problem", late.Problem },
                 { "told", late.Told },
             };
@@ -51,6 +55,7 @@ internal sealed partial class PortableStorage
             Backup = CommitJobBool(late, "backup"),
             Csv = CommitJobBool(late, "csv"),
             Journal = CommitJobText(late, "journal"),
+            BackupUtc = CommitJobText(late, "backupUtc"),
             Problem = CommitJobText(late, "problem"),
             Told = CommitJobBool(late, "told"),
         };
@@ -71,6 +76,7 @@ internal sealed partial class PortableStorage
             )
         )
             throw new InvalidDataException("The journal the job names is invalid.");
+        RequireCommitJobTime(late.BackupUtc, "backup time", false);
         if (!new[] { "", "failed", "lost", "stopped" }.Contains(late.Problem))
             throw new InvalidDataException("The state of the job's late copies is not recognized.");
     }
@@ -132,6 +138,23 @@ internal sealed partial class PortableStorage
         {
             QueueBackup(job.SystemId, ObjectDictionary(request["database"]), LateCsv(request));
             pendingBackups[job.SystemId].RecordsSha256 = job.S3Result.FinalManifestSha256;
+        }
+    }
+
+    // created is null when a run before this one made the backup and stopped before the job file said so.
+    private string LateBackupTime(string root, string created)
+    {
+        if (created != null)
+            return created;
+        try
+        {
+            created = LatestCreated(SupportDirectory(root, "backup")) ?? "";
+            RequireCommitJobTime(created, "backup time", false);
+            return created;
+        }
+        catch (Exception)
+        {
+            return "";
         }
     }
 

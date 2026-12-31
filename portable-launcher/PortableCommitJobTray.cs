@@ -56,28 +56,65 @@ internal sealed partial class TrackerContext
     // At a shutdown the backups that wait are tried again while they fail, and R.A.P.T.O.R. closes without them once they
     // have failed for as long as a shutdown may wait. A folder that cannot be written must not keep it open for good; the
     // records are in the system folder, and the warning and the audit line of the Commit told of the missing backup.
-    // Under lifecycleGate.
+    // Under lifecycleGate, as all of the following. finalizationFailing: how long the tries have failed, or null.
     private DateTime finalizationTriedUtc;
-    private DateTime? finalizationFailedUtc;
+    private TimeSpan? finalizationFailing;
+
+    // Changes with each shutdown whose tries begin anew. A try still running from before then counts for nothing.
+    private int finalizationShutdown;
 
     private bool FinalizationDue
     {
-        get
-        {
-            return LauncherPolicy.FinalizationDue(shutdownFinalizationAttempts, DateTime.UtcNow - finalizationTriedUtc);
-        }
+        get { return LauncherPolicy.FinalizationDue(shutdownFinalizationAttempts, SinceFinalizationTry()); }
     }
 
-    // One try ended. True when the shutdown may go on. A failure from before this shutdown does not count.
+    // Returns the shutdown that the try is for.
+    private int BeginFinalizationTry()
+    {
+        shutdownFinalizationActive = true;
+        shutdownFinalizationAttempts++;
+        return finalizationShutdown;
+    }
+
+    // Whatever the clock was set to meanwhile.
+    private TimeSpan SinceFinalizationTry()
+    {
+        return (DateTime.UtcNow - finalizationTriedUtc).Duration();
+    }
+
+    // A shutdown was cancelled, or another begins: what waits by then must be tried.
+    private void ForgetFinalization()
+    {
+        finalizationShutdown++;
+        shutdownFinalizationComplete = false;
+        shutdownFinalizationAttempts = 0;
+        finalizationFailing = null;
+    }
+
+    // RequestShutdown. Log Off or Exit after the browser was closed, or after an idle hour, begins anew. A closed window
+    // or an Exit during Log Off does not, so that the time a shutdown may wait is not counted from the start again.
+    private void ForgetFinalizationFor(string reason)
+    {
+        if (reason != shutdownReason && (shutdownReason == null || !shutdownReason.StartsWith("operator-")))
+            ForgetFinalization();
+    }
+
+    // One try ended. True when the shutdown may go on. A try and the wait before it count for a minute at most, so that
+    // a computer that slept in between still tries for a while after it wakes.
     private bool FinalizationEnded(bool completed)
     {
-        DateTime now = DateTime.UtcNow;
-        finalizationTriedUtc = now;
+        TimeSpan since = SinceFinalizationTry(),
+            most = TimeSpan.FromMinutes(1);
+        finalizationTriedUtc = DateTime.UtcNow;
         if (completed)
+        {
+            finalizationFailing = null;
             return true;
-        if (!finalizationFailedUtc.HasValue || finalizationFailedUtc < shutdownRequestedUtc)
-            finalizationFailedUtc = now;
-        if (now - finalizationFailedUtc.Value < ForcedShutdownLimit(shutdownReason))
+        }
+        finalizationFailing = finalizationFailing.HasValue
+            ? finalizationFailing + (since < most ? since : most)
+            : TimeSpan.Zero;
+        if (finalizationFailing < ForcedShutdownLimit(shutdownReason))
             return false;
         Program.WriteLocalError(
             "Closing without a waiting backup",

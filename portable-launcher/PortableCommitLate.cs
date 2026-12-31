@@ -28,7 +28,7 @@ using System.Text;
 // - Before each copy, and before a later run queues one that failed, the job asks for the fence. Lost: no more copies;
 //   the heads are left to the journal. Unknown: the job pauses. After a restart the job takes the lease again first.
 // - A copy that fails gets one try, with the retries every write has. The backup and the CSV then go to the queue of the
-//   launcher, the job gets a warning and one audit line of its own, and it ends: a full disk never holds the next Commit
+//   launcher, the job gets a warning and an audit line of its own, and it ends: a full disk never holds the next Commit
 //   back. The queue writes them only while the records in the system folder are still this Commit's (BackupStillWanted).
 //   Heads that fail are left to the journal, which the next save or Commit finishes before it writes.
 // - A job that ends for good after step 1 and before step 4 (another session took Full Access, or a check failed) says
@@ -153,13 +153,7 @@ internal sealed partial class PortableStorage
                     FailAfter("commit-backup");
                     // What waited in the queue is older than this backup.
                     DropWaitingBackup(systemId);
-                    // The last of two values counts (PublishSummary).
-                    if (!String.IsNullOrEmpty(created) && !String.IsNullOrEmpty(job.PublishResponse))
-                        job.PublishResponse =
-                            job.PublishResponse.Substring(0, job.PublishResponse.Length - 1)
-                            + ",\"backup\":"
-                            + json.Serialize(created)
-                            + "}";
+                    late.BackupUtc = LateBackupTime(root, created);
                 }
                 catch (Exception error)
                 {
@@ -199,6 +193,8 @@ internal sealed partial class PortableStorage
     {
         CommitLateCopies late = job.LateCopies;
         late.Heads = late.Backup = late.Csv = false;
+        // The line about a copy that failed promises another try, so a second line takes that back.
+        late.Told &= late.Problem != "failed";
         late.Problem = "lost";
         // The queue must not write what is older than the records of the session that took over.
         DropWaitingBackup(job.SystemId);
@@ -322,8 +318,9 @@ internal sealed partial class PortableStorage
         job.S3Result.Warnings = BoundCommitJobWarnings(new[] { warning }.Concat(others));
     }
 
-    // One line for the job. When the log cannot be written now, the line waits on this computer for the next Commit
-    // (PortableWaitingAudit.cs); a job that stopped before it noted that finds it there. keepHere: it waits there at once.
+    // One line for each problem of the job: a copy that failed can be lost later. When the log cannot be written now, the
+    // line waits on this computer for the next Commit (PortableWaitingAudit.cs); a job that stopped before it noted that
+    // finds it there. keepHere: it waits there at once.
     private void TellLateProblem(CommitJob job, bool keepHere = false)
     {
         CommitStep("endAudit");
@@ -335,13 +332,11 @@ internal sealed partial class PortableStorage
                         ? "not all of the backup and the daily CSV were written after the records were committed, because another session took Full Access or changed the records"
                     : job.LateCopies.Problem == "stopped"
                         ? "not all of the backup and the daily CSV were written after the records were committed, because the Commit stopped before that"
-                    : "the backup or the daily CSV could not be written after the records were committed; R.A.P.T.O.R. tries again on this computer while it is open"
+                    : "the backup or the daily CSV could not be written after the records were committed; R.A.P.T.O.R. tries again on this computer while it is open and these records are in place"
                 )
                 + jobText,
             first = CommitJobAuditFirstFile(DateTime.UtcNow, new[] { job.CreatedUtc, job.AuditFromUtc });
-        Func<string, bool> same = action =>
-            action.StartsWith(CommitCopiesPrefix, StringComparison.Ordinal)
-            && action.IndexOf(jobText, StringComparison.Ordinal) >= 0;
+        Func<string, bool> same = action => action.StartsWith(line, StringComparison.Ordinal);
         Exception error = new IOException(line);
         try
         {

@@ -109,7 +109,8 @@ internal sealed partial class CommitJobRunner
     // Starts driving the system's job. False when a job is already being driven. handBack is the page session that
     // takes the lease back when the job completes (Commit Session); null releases it (Log Off, or a resumed job).
     // unc is the job's stored UNC path, used while the stored folder does not answer (BG-6). commitRequestStart is when
-    // the launcher began the commit-start request, for the Commit's times. Writes the startup entry.
+    // the launcher began the commit-start request, for the Commit's times. published is the stored result of a job whose
+    // records are in the system folder already. Writes the startup entry.
     internal bool Start(
         string system,
         string job,
@@ -117,7 +118,8 @@ internal sealed partial class CommitJobRunner
         bool resumedAtStartup,
         string handBack = null,
         string unc = null,
-        long commitRequestStart = 0
+        long commitRequestStart = 0,
+        PortableStorage.CommitJobS3Result published = null
     )
     {
         lock (gate)
@@ -137,12 +139,12 @@ internal sealed partial class CommitJobRunner
             requestStart = commitRequestStart;
             pauseNotified = false;
             mapAttempts = 0;
-            phase = "lease";
+            phase = published == null ? "lease" : "marker-clear-pending";
             outcome = "running";
             error = "";
             nextRetryUtc = "";
             finishedUtc = "";
-            s3 = null;
+            s3 = published;
             summary = new Dictionary<string, object>();
             cancel = new CancellationTokenSource();
             CancellationToken token = cancel.Token;
@@ -304,6 +306,9 @@ internal sealed partial class CommitJobRunner
             }
             if (published != null)
                 summary = published;
+            // The backup is made after the publish, perhaps by a later run (PortableCommitLate.cs).
+            if (job != null && job.LateCopies != null && job.LateCopies.BackupUtc != "")
+                summary["backup"] = job.LateCopies.BackupUtc;
             error = result.Message ?? "";
             switch (result.Outcome)
             {

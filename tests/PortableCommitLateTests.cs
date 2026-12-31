@@ -198,8 +198,8 @@ internal static partial class PortableStorageTests
             );
             var answer = (Dictionary<string, object>)Json.DeserializeObject(run.PublishResponse);
             Assert(
-                (string)answer["backup"] != "" && Equals(answer["unchanged"], false),
-                "The answer has the time of the backup."
+                run.Job.LateCopies.BackupUtc != "" && Equals(answer["unchanged"], false),
+                "The job has the time of the backup."
             );
             AssertLateDone(storage, fixture, job.JobId, before, 2, "An undisturbed job");
         }
@@ -698,7 +698,28 @@ internal static partial class PortableStorageTests
             using (var next = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache))
             {
                 CommitJobRunner runner = driven(next);
-                Assert(runner.Start(fixture.SystemId, job.JobId, job.MappedPath, true), "The next start resumes it.");
+                // The system folder is not back yet when Windows starts R.A.P.T.O.R.
+                Directory.Move(fixture.Shared, fixture.Shared + "-away");
+                try
+                {
+                    Assert(runner.ResumeAtStartup(), "The next start resumes it.");
+                    string shown = runner.StatusText();
+                    Assert(
+                        runner.RecordsPublished && !shown.Contains("is publishing"),
+                        "Before its first run the job is known to have its records in place. " + shown
+                    );
+                    WaitUntil(
+                        () => Equals(RunnerStatus(runner, fixture.SystemId)["outcome"], "paused"),
+                        60,
+                        "the resumed job waits for the folder"
+                    );
+                    Assert(runner.RecordsPublished, "Exit still asks the question for records that are in place.");
+                }
+                finally
+                {
+                    Directory.Move(fixture.Shared + "-away", fixture.Shared);
+                }
+                runner.RetryNow();
                 WaitUntil(() => !runner.Active, 60, "the resumed job completes");
                 AssertLateDone(next, fixture, job.JobId, before, 2, "After Exit");
             }

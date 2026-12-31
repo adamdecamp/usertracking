@@ -26,7 +26,12 @@ internal static partial class PortableStorageTests
         RunCommitLateOlderQueued(parent);
         RunCommitLateResumeMarkerAndSections(parent);
         RunCommitLateEndingAfterPause(parent);
+        foreach (string part in new[] { "line", "before", "restart", "unsaved" })
+            RunCommitLateBackupTime(parent, part);
         RunCommitLateLogOff(parent);
+        foreach (string part in new[] { "plain", "reopened", "after" })
+            RunCommitLateFailedSaveCloses(parent, part);
+        RunCommitLateTryFromBefore(parent);
     }
 
     // The backup folder cannot be used from the copy on until the returned action is called.
@@ -151,9 +156,17 @@ internal static partial class PortableStorageTests
             Assert(
                 LateBackups(fixture).Length == backups
                     && LateNewestBackupHas(next, fixture, "Newer-Other")
-                    && LateCsvText(fixture) == "newer csv"
-                    && LateLines(next, fixture, job.JobId).Length == 1,
+                    && LateCsvText(fixture) == "newer csv",
                 "The newest backup and the CSV stay those of the other computer."
+            );
+            string[] lines = LateLines(next, fixture, job.JobId);
+            Assert(
+                lines.Length == 2
+                    && lines.Count(line =>
+                        line.Contains("tries again on this computer while it is open and these records are in place")
+                    ) == 1
+                    && lines.Count(line => line.Contains("because another session took Full Access")) == 1,
+                "The audit log promised another try, and a second line takes that back. " + String.Join(" | ", lines)
             );
         }
 
@@ -629,8 +642,201 @@ internal static partial class PortableStorageTests
         }
     }
 
+    // The status has the time of the backup when the Commit paused in between: at its COMMIT line, before the backup, in
+    // another launcher after it, and when that one finds the backup made but not noted.
+    private static void RunCommitLateBackupTime(string parent, string part)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "late-time-" + part, out storage);
+        CommitJobStartupEntry entry = TestStartupEntry("late-time-" + part);
+        bool restart = part == "restart" || part == "unsaved";
+        Func<PortableStorage, CommitJobRunner> driven = owner => new CommitJobRunner(owner)
+        {
+            Options = () =>
+                new PortableStorage.CommitJobWorkerOptions
+                {
+                    SlotWait = TimeSpan.FromSeconds(5),
+                    RetryDelay = attempt => TimeSpan.FromSeconds(1),
+                },
+            Startup = entry,
+        };
+        PortableStorage next = null;
+        try
+        {
+            PortableStorage.CommitJob job = StartCommitJob(storage, fixture);
+            int stops = 0;
+            Action<string> once = reached =>
+            {
+                if (stops++ == 0)
+                    throw new IOException("Synthetic stop.");
+            };
+            if (part == "line")
+                PortableStorage.BeforeCommitJobAuditForTests = once;
+            if (part == "before")
+                PortableStorage.BeforeLateCopyForTests = copy =>
+                {
+                    if (copy == "backup")
+                        once(copy);
+                };
+            CommitJobRunner runner;
+            if (restart)
+            {
+                PortableStorage.FailAfterStageForTests = "after-records-backup";
+                RunCommitJobWith(storage, fixture.SystemId, 0);
+                if (part == "unsaved")
+                {
+                    PortableStorage.CommitJob saved = storage.LoadCommitJob(fixture.SystemId).Job;
+                    Assert(saved.LateCopies.BackupUtc != "", "The job file has the time.");
+                    saved.LateCopies.Backup = true;
+                    saved.LateCopies.BackupUtc = "";
+                    storage.SaveCommitJob(saved);
+                }
+                storage.Dispose();
+                next = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache);
+                runner = driven(next);
+                Assert(runner.ResumeAtStartup(), "The next start resumes the job.");
+            }
+            else
+            {
+                runner = driven(storage);
+                Assert(runner.Start(fixture.SystemId, job.JobId, job.MappedPath, false), "The runner starts.");
+            }
+            WaitUntil(() => !runner.Active, 60, "the job ends");
+            Dictionary<string, object> status = RunnerStatus(runner, fixture.SystemId);
+            var summary = (Dictionary<string, object>)status["summary"];
+            object shown;
+            summary.TryGetValue("backup", out shown);
+            string made = LateBackups(fixture).OrderBy(path => path).Last();
+            Assert(
+                Equals(status["outcome"], "completed")
+                    && (restart || stops > 1)
+                    && LateBackups(fixture).Length == 2
+                    && Equals(shown, LateBackupCreated(next ?? storage, made)),
+                part + ": the status has the time of the backup. " + Json.Serialize(status)
+            );
+        }
+        finally
+        {
+            PortableStorage.BeforeCommitJobAuditForTests = null;
+            PortableStorage.BeforeLateCopyForTests = null;
+            PortableStorage.FailAfterStageForTests = null;
+            if (next != null)
+                next.Dispose();
+            storage.Dispose();
+            entry.Delete();
+        }
+    }
+
+    private static string LateBackupCreated(PortableStorage storage, string path)
+    {
+        var envelope =
+            (Dictionary<string, object>)
+                typeof(PortableStorage)
+                    .GetMethod("VerifySnapshot", BindingFlags.NonPublic | BindingFlags.Instance)
+                    .Invoke(storage, new object[] { path });
+        return (string)envelope["created"];
+    }
+
+    // The browser is closed, the launcher tries the backups with nothing waiting, and the page comes back.
+    private static void CloseAndReopenBrowser(TrackerContext context)
+    {
+        RawLauncherRequest(context, "POST", "/api/browser-closing", new byte[0], true, true);
+        FinishLateTry(context, "with nothing waiting");
+        RawLauncherRequest(context, "POST", "/api/activity", new byte[0], true, true);
+        Assert(TrackerMember(context, "shutdownRequestedUtc") == null, "The page cancels the closing.");
+    }
+
+    // One tick of the launcher, and the try that it started, if any.
+    private static void FinishLateTry(TrackerContext context, string what)
+    {
+        TrackerMember(context, "EvaluateLifecycle");
+        WaitUntil(() => !(bool)TrackerMember(context, "shutdownFinalizationActive"), 60, "the try " + what);
+    }
+
+    private static bool LateCloses(TrackerContext context, string reason)
+    {
+        return TrackerContext.ShutdownShouldExit(
+            reason,
+            TimeSpan.FromHours(1),
+            false,
+            (bool)TrackerMember(context, "backupClean"),
+            (bool)TrackerMember(context, "shutdownFinalizationComplete"),
+            true
+        );
+    }
+
+    // The page tells that its last save failed, with no backup waiting: R.A.P.T.O.R. closes all the same, also when the
+    // browser was closed and opened again before, and when the launcher had finished its tries already.
+    private static void RunCommitLateFailedSaveCloses(string parent, string part)
+    {
+        string root = Path.Combine(parent, "late-save-" + part);
+        Directory.CreateDirectory(root);
+        var context = new TrackerContext(root);
+        try
+        {
+            SetTrackerField(context, "exitStarted", 1);
+            string reason = part == "after" ? "browser-closed" : "operator-logoff";
+            if (part == "reopened")
+                CloseAndReopenBrowser(context);
+            if (part == "after")
+            {
+                RawLauncherRequest(context, "POST", "/api/browser-closing", new byte[0], true, true);
+                FinishLateTry(context, "before the save failed");
+            }
+            else
+                RawLauncherRequest(context, "POST", "/api/logoff", new byte[0], true, true);
+            RawLauncherRequest(context, "POST", "/api/backup-failed", new byte[0], true, true);
+            RawLauncherRequest(context, "POST", "/api/shutdown-ready", new byte[0], true, true);
+            Assert(!LateCloses(context, reason), part + ": one more try comes first.");
+            FinishLateTry(context, "after the save failed");
+            Assert(LateCloses(context, reason), part + ": R.A.P.T.O.R. closes.");
+        }
+        finally
+        {
+            context.StopE2E();
+        }
+    }
+
+    // A try that still runs when the page comes back says nothing about the next closing.
+    private static void RunCommitLateTryFromBefore(string parent)
+    {
+        string root = Path.Combine(parent, "late-try-before");
+        Directory.CreateDirectory(root);
+        var context = new TrackerContext(root);
+        try
+        {
+            var storage = (PortableStorage)TrackerMember(context, "storage");
+            storage.PublishWorkspace("e2e-system", Encoding.UTF8.GetBytes(CommitJobBody("first@example.test")));
+            SetTrackerField(context, "exitStarted", 1);
+            BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance;
+            typeof(PortableStorage)
+                .GetMethod("QueueBackup", hidden)
+                .Invoke(storage, new object[] { "e2e-system", null, Encoding.UTF8.GetBytes("csv") });
+            lock (typeof(PortableStorage).GetMethod("RootLock", hidden).Invoke(storage, new object[] { "e2e-system" }))
+            {
+                RawLauncherRequest(context, "POST", "/api/browser-closing", new byte[0], true, true);
+                TrackerMember(context, "EvaluateLifecycle");
+                RawLauncherRequest(context, "POST", "/api/activity", new byte[0], true, true);
+                Assert(
+                    (bool)TrackerMember(context, "shutdownFinalizationActive"),
+                    "The try waits while the page comes back."
+                );
+            }
+            WaitUntil(() => !(bool)TrackerMember(context, "shutdownFinalizationActive"), 60, "the earlier try");
+            Assert(
+                !(bool)TrackerMember(context, "shutdownFinalizationComplete"),
+                "It does not count for the next closing."
+            );
+        }
+        finally
+        {
+            context.StopE2E();
+        }
+    }
+
     // Log Off with a background Commit whose backup fails: R.A.P.T.O.R. tries again and closes once it is written, and
-    // closes without it when the folder stays unusable.
+    // closes without it when the folder stays unusable. So it does after the browser was closed and opened again. A sleep
+    // between two tries does not use up the time.
     private static void RunCommitLateLogOff(string parent)
     {
         Assert(
@@ -640,8 +846,12 @@ internal static partial class PortableStorageTests
             "Two tries at once, then one every 30 seconds."
         );
         foreach (bool repaired in new[] { true, false })
+        foreach (bool reopened in new[] { false, true })
         {
-            string root = Path.Combine(parent, "late-logoff" + (repaired ? "" : "-never"));
+            string root = Path.Combine(
+                parent,
+                "late-logoff" + (repaired ? "" : "-never") + (reopened ? "-reopened" : "")
+            );
             Directory.CreateDirectory(root);
             var context = new TrackerContext(root);
             var fixture = new CommitJobFixture { SystemId = "e2e-system", Shared = Path.Combine(root, "mapped") };
@@ -651,6 +861,8 @@ internal static partial class PortableStorageTests
                 var storage = (PortableStorage)TrackerMember(context, "storage");
                 storage.PublishWorkspace("e2e-system", Encoding.UTF8.GetBytes(CommitJobBody("first@example.test")));
                 SetTrackerField(context, "exitStarted", 1);
+                if (reopened)
+                    CloseAndReopenBrowser(context);
                 repair = BreakBackupsAt(fixture, "backup");
                 string started = RawLauncherRequest(
                     context,
@@ -689,15 +901,25 @@ internal static partial class PortableStorageTests
                 Assert(LateQueued(storage) == 1 && !closes(), "Two tries failed, and R.A.P.T.O.R. stays open.");
                 TrackerMember(context, "EvaluateLifecycle");
                 Assert(tries() == 2, "The next try waits for 30 seconds.");
+                Action<int, int> tickAfter = (seconds, least) =>
+                {
+                    SetTrackerField(context, "finalizationTriedUtc", DateTime.UtcNow.AddSeconds(-seconds));
+                    tick(least);
+                };
                 if (repaired)
+                {
                     repair();
+                    tickAfter(31, 3);
+                }
                 else
-                    // The first failure is longer ago than a shutdown may wait.
-                    SetTrackerField(context, "shutdownRequestedUtc", (DateTime?)DateTime.UtcNow.AddHours(-1));
-                if (!repaired)
-                    SetTrackerField(context, "finalizationFailedUtc", (DateTime?)DateTime.UtcNow.AddMinutes(-3));
-                SetTrackerField(context, "finalizationTriedUtc", DateTime.UtcNow.AddSeconds(-31));
-                tick(3);
+                {
+                    SetTrackerField(context, "shutdownRequestedUtc", (DateTime?)DateTime.UtcNow.AddHours(-4));
+                    tickAfter(3 * 3600, 3);
+                    Assert(!closes(), "The computer slept for hours: R.A.P.T.O.R. goes on trying.");
+                    tickAfter(31, 4);
+                    Assert(!closes(), "The tries have not failed for 2 minutes yet.");
+                    tickAfter(31, 5);
+                }
                 Assert(
                     closes()
                         && LateQueued(storage) == (repaired ? 0 : 1)
