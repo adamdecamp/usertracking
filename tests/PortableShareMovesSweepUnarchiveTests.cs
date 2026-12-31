@@ -98,7 +98,16 @@ internal static partial class PortableStorageTests
             .Where(action => action.StartsWith("COMMIT UNARCHIVE", StringComparison.Ordinal))
             .ToArray();
         var owned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (SweepDocument document in run.Documents.Where(item => item.Unarchived))
+        // While another program has the ZIP open its place cannot be checked: the PDF waits, with a warning, for the next
+        // Commit (UnarchiveNotDone), which finds the ZIP readable.
+        bool waits =
+            run.Case.Scenario.Lock == "plan"
+            && run.Case.Scenario.Held
+            && run.Where == "after the resume"
+            && PendingUnarchives(run.Fixture) == run.Documents.Count(item => item.Unarchived);
+        if (waits && lines.Length > 0)
+            throw run.Broken("I5", "an unarchive line for a PDF that still waits: " + lines[0] + state);
+        foreach (SweepDocument document in run.Documents.Where(item => item.Unarchived && !waits))
         {
             // The ZIPs of this Document in an Archive folder, and the PDFs beside them.
             string[] zips = files
@@ -159,7 +168,7 @@ internal static partial class PortableStorageTests
         string extra = pdfs.Keys.FirstOrDefault(path => !owned.Contains(path));
         if (extra != null)
             throw run.Broken("I6", extra + " is left over" + state);
-        if (PendingUnarchives(run.Fixture) > 0)
+        if (PendingUnarchives(run.Fixture) > 0 && !waits)
             throw run.Broken("I6", "an unarchived PDF still waits after a finished Commit" + state);
     }
 }

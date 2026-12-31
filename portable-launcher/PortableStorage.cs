@@ -3005,6 +3005,7 @@ internal sealed partial class PortableStorage : IDisposable
                     latestSharedDatabase,
                     (path, sha256, local) => IsMergedFile(systemId, path, sha256, local)
                 );
+                MarkMovesOfWrittenRecords(systemId, workspaceRoot, latestSharedDatabase);
                 SettleCommittedMoves(systemId, workspaceState, latestSharedDatabase);
                 ReviewShareMovesAfterRebase(systemId, baseDatabase, latestSharedDatabase, manifestDatabase);
                 WriteLocalWorkspaceBaseDatabase(workspaceRoot, latestSharedDatabase, manifestSha256);
@@ -8779,6 +8780,7 @@ internal sealed partial class PortableStorage : IDisposable
         if (bytes.LongLength > SyncIndexLimit)
             throw new InvalidDataException("A published-evidence organization shard exceeds its size limit.");
         AtomicWrite(path, bytes);
+        FailAfter("receipt-section-written");
         return new Dictionary<string, object>
         {
             { "organization", cleanOrganization },

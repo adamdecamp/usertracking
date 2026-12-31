@@ -106,6 +106,10 @@ internal static partial class PortableStorageTests
     // reopen-stopped: the reopen itself stops once. The last two apply only where a move can be left for review.
     private static readonly string[] SweepStyles = { "same", "reopen", "new", "reopen-stopped", "dismiss", "retry" };
 
+    // As reopen, while another program has the file at the new name open, for the kinds whose move the records may not
+    // show done: a file that the page dropped from them, and one that Archive recovery brings back.
+    private const string SweepReopenLocked = "reopen-locked";
+
     // What the operator does with the released file's waiting organize or rename after the stop, instead of the next
     // Commit: gives it another name or folder, or puts it back. No record names the file, so only the stopped Commit's
     // journal knows whether the move is done (PortableShareMovesSettle.cs). With reopen- the system is opened first, with
@@ -1030,6 +1034,21 @@ internal static partial class PortableStorageTests
             failure = RefusalMessage(() =>
                 result = run.Fixture.Storage.PublishWorkspace(run.Fixture.SystemId, run.Request)
             );
+        // A stop after the section of the receipts and before the list leaves entries that the list does not prove, so
+        // Commit checks each against its file, and refuses while another program has one open. It works once that file
+        // is closed.
+        if (
+            failure != null
+            && run.Case.Stop.StartsWith("receipt-section-written#", StringComparison.Ordinal)
+            && run.Case.Scenario.Lock == "plan"
+            && run.Locks.Count > 0
+            && failure.Contains("so the list was left as it is. Another program has the file open. Try again.")
+        )
+        {
+            SweepUnlock(run);
+            SweepCommit(run);
+            return;
+        }
         if (failure != null)
             throw run.Broken("I4", "the Commit failed: " + failure);
         SweepCheckListing(run, listed);
@@ -1061,6 +1080,13 @@ internal static partial class PortableStorageTests
                 break;
         }
         string result = null,
+            failure,
+            target = run.Case.Style == SweepReopenLocked ? SharePath(fixture, run.Main.Target) : null;
+        using (
+            target != null && File.Exists(target)
+                ? new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.None)
+                : null
+        )
             failure = RefusalMessage(() => result = fixture.Storage.VerifyLatest(fixture.SystemId, "system-1"));
         if (failure != null)
             throw run.Broken("I4", "the system cannot be opened: " + failure);
@@ -1262,7 +1288,7 @@ internal static partial class PortableStorageTests
             SweepRecorded(run);
             return;
         }
-        if (style == "reopen" || style == "reopen-stopped")
+        if (style == "reopen" || style == "reopen-stopped" || style == SweepReopenLocked)
         {
             SweepReopen(run, style == "reopen-stopped");
             SweepNewRequest(run);
@@ -1631,6 +1657,8 @@ internal static partial class PortableStorageTests
                     && !(style == "retry" && SweepUpdateNeedsReconciling(kind, stops.ToList(), stop, kill))
                 )
                     yield return item(style, null);
+            if (IsSweepDrop(kind) || kind == "restore-run" || kind == "restore-declined")
+                yield return item(SweepReopenLocked, null);
             if (SweepsAgain(scenario, kind))
                 foreach (string style in SweepAgainStyles.Concat(SweepRecordedStyles))
                     yield return item(style, null);
@@ -1849,6 +1877,21 @@ internal static partial class PortableStorageTests
                     || item.Stop == "publication-manifest-committed#1"
                     || item.Stop == "move-retire#1"
                 )
+                    ? item.Style + " " + item.Stop
+                    : "",
+                // Stopped as it wrote the records, and the archived file is open while the system is opened.
+                item.Style == SweepReopenLocked
+                && (
+                    item.Stop == "manifest-write-before-checksum#1"
+                    || item.Stop == "manifest-write#1"
+                    || item.Stop == "publication-manifest-committed#1"
+                )
+                    ? item.Style + " " + item.Kind + " " + item.Stop
+                    : "",
+                // Stopped between the writes of the receipts, and the move of the released file is then changed or cancelled.
+                (item.Stop == "receipt-section-written#1" || item.Stop == "receipt-list-before-checksum#1")
+                && item.Style.StartsWith("reopen-", StringComparison.Ordinal)
+                && SweepAgainStyles.Contains(item.Style)
                     ? item.Style + " " + item.Stop
                     : "",
                 // A record made at the old name once the old copy is gone, and once the move has left the local

@@ -174,8 +174,8 @@ internal sealed partial class PortableStorage
 
     // True only when the copy is proven not needed: nothing names it (records, ledger, receipt), it holds the bytes the
     // earlier run wrote, and the file it was copied from is still there with the same bytes. The receipt that run kept
-    // for the copy itself does not count while the records in the system folder (committed) do not name it. When any of
-    // this cannot be read, damaged receipts included, the copy is kept.
+    // for the copy itself (HasOwnReceipt) does not count while the records in the system folder (committed) do not name
+    // it. When any of this cannot be read, the copy is kept; so it is with damaged receipts and none of its own.
     private bool IsRedundantCopy(
         Dictionary<string, object> orphan,
         string sharedRoot,
@@ -184,10 +184,13 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> committed
     )
     {
-        string relative = MapField(orphan, "destination"),
-            sha256 = MapField(orphan, "sha256");
+        string relative = MapField(orphan, "destination");
         if (named.Contains(relative) || records.ContainsKey(relative) || IsLedgerOccupied(records, relative))
             return false;
+        if (HasOwnReceipt(sharedRoot, orphan))
+            return committed != null
+                && !RecordPaths(committed).Contains(relative)
+                && IsCopyOfPresentFile(orphan, sharedRoot);
         var damaged = new List<string>();
         Dictionary<string, Dictionary<string, object>> receipts;
         Dictionary<string, object> receipt;
@@ -206,6 +209,14 @@ internal sealed partial class PortableStorage
             )
         )
             return false;
+        return IsCopyOfPresentFile(orphan, sharedRoot);
+    }
+
+    // The copy holds the bytes the earlier run wrote, and the file it was copied from is still there with the same bytes.
+    private static bool IsCopyOfPresentFile(Dictionary<string, object> orphan, string sharedRoot)
+    {
+        string relative = MapField(orphan, "destination"),
+            sha256 = MapField(orphan, "sha256");
         try
         {
             return new[] { relative, MapField(orphan, "source") }

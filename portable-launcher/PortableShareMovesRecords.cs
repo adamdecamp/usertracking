@@ -272,13 +272,13 @@ internal sealed partial class PortableStorage
         var renamed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var plan = new ShareMovePlan();
         string root = LocalWorkspaceRoot(systemId);
+        HashSet<string> done = null;
         foreach (Dictionary<string, object> entry in records.Values.Where(HasPendingShareMove).ToArray())
         {
             string source = MapField(entry, "shareSource"),
                 destination = MapField(entry, "destination"),
                 action = MapField(entry, "shareMoveAction");
-            // Commit decides a restore by the records alone, also one that a relabel gave another name.
-            if (!before.Contains(source) || after.Contains(source) || IsRestore(entry))
+            if (!before.Contains(source) || after.Contains(source) || IsLeftToNextCommit(root, entry, ref done))
                 continue;
             HashSet<string> identity = ShareMoveIdentity(entry, baseDatabase, source);
             // A rework needs no record, so Commit decides it from the files alone, unless a record names the file
