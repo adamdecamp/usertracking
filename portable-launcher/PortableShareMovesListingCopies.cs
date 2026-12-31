@@ -80,8 +80,9 @@ internal sealed partial class PortableStorage
 
     // Before Commit removes any copy: this Document's own records at an earlier name of its waiting move (entry), or at
     // the archive name it gave up, are pointed at its new name, but not those of another Document that has the name by
-    // now (RecordsHeldAt), and none while a record names the file at its old or its new name. named: the paths in the
-    // records (database). True when a record was pointed at the new name.
+    // now (RecordsHeldAt), and none while a record names the file at its old or its new name. The earlier names of a
+    // restored file have their own rule (SettleRestoredNames). named: the paths in the records (database). True when a
+    // record was pointed at the new name.
     private static bool PointRecordsAtMove(
         Dictionary<string, Dictionary<string, object>> records,
         Dictionary<string, object> committed,
@@ -105,6 +106,7 @@ internal sealed partial class PortableStorage
             string name in Aliases(entry)
                 .Concat(new[] { reserved })
                 .Where(name => name != null && named.Contains(name))
+                .Except(RestoredNames(entry), StringComparer.OrdinalIgnoreCase)
                 .ToArray()
         )
             pointed |= RetargetRecordPaths(

@@ -93,7 +93,7 @@ internal sealed partial class PortableStorage
     )
     {
         Dictionary<string, object> entry = item.Entry;
-        if (!SettleRestoredNames(plan, item, records, database, renamed, waits, ref named))
+        if (!SettleRestoredNames(plan, item, sharedRoot, records, database, renamed, waits, ref named))
             return false;
         if (item.Reason != null)
             return true;

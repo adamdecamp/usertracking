@@ -18,7 +18,11 @@ internal static partial class PortableStorageTests
         RunRestoreDeclinedStopped(parent);
         RunRestoreLeftOut(parent);
         RunRestoreTwoRecords(parent);
+        RunRestoreLeftover(parent);
         RunRestoreNameTaken(parent);
+        RunRestoreNameReused(parent);
+        RunRestoreNameReusedLater(parent);
+        RunRestoreNameReusedInRun(parent);
         RunRestoreNamesKept(parent);
         RunRestoreOldCopyInUse(parent);
         RunRestoreReplaced(parent);
@@ -314,11 +318,13 @@ internal static partial class PortableStorageTests
                 );
             }
         }
-        // The new name was approved for one record only: the file has one name, so the other record follows. The same
-        // request is sent again after a stop.
-        foreach (string stop in new[] { null, "publication-manifest-committed" })
+        // The new name was approved for one record only: the file has one name, so the other record follows. After a stop
+        // the same request is sent again, or the records are saved again as they were and the system is opened.
+        string[] stops = { "publication-manifest-committed", "move-retire", "move-retire-map-written" };
+        for (int index = -1; index < 2 * stops.Length; index++)
         {
-            MoveFixture fixture = NewMoveFixture(parent, "two-names" + stop);
+            string stop = index < 0 ? null : stops[index / 2];
+            MoveFixture fixture = NewMoveFixture(parent, "two-names" + index);
             using (fixture.Storage)
             {
                 string target = DocumentPath("Both"),
@@ -334,6 +340,18 @@ internal static partial class PortableStorageTests
                 {
                     StopCommit(fixture, stop);
                     fixture.Revision--;
+                    if (index % 2 == 1)
+                    {
+                        SaveRecords(fixture);
+                        Dictionary<string, object> opened = Decode(
+                            fixture.Storage.VerifyLatest(fixture.SystemId, "system-1")
+                        );
+                        Assert(
+                            PublishedPathsText(opened)
+                                == String.Join(" | ", new[] { 1, 2 }.Select(_ => renamed + " " + sha256)),
+                            "The records saved after a stop at " + stop + " follow: " + PublishedPathsText(opened)
+                        );
+                    }
                 }
                 Publish(fixture);
                 Assert(
@@ -349,10 +367,51 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // Another file of the run got the name that the restored one gave up: the record goes back to the archived file.
+    // The Commit stopped after it copied the file to the approved name, and that record is gone since. The next Commit
+    // brings the file to the name that the other record gives, and removes the copy.
+    private static void RunRestoreLeftover(string parent)
+    {
+        foreach (string stop in new[] { "move-copy", "publication-prepared" })
+        {
+            MoveFixture fixture = NewMoveFixture(parent, "leftover" + stop.Length);
+            using (fixture.Storage)
+            {
+                // Only a list of published files can prove that nothing needs the copy.
+                CommitDocument(fixture, "First");
+                string target = DocumentPath("Both"),
+                    source = RestoreArchive + Path.GetFileName(target),
+                    sha256 = Sha256(AddSharedFile(fixture, source, "restore both"));
+                RecordFile(fixture, target, sha256);
+                Dictionary<string, object> approved = RecordFile(fixture, target, sha256);
+                Publish(fixture);
+                QueueRestore(fixture, target, source, target);
+                string renamed = RenameRestored(fixture, source, target);
+                PointArtifact(approved, renamed);
+                StopCommit(fixture, stop);
+                Assert(File.Exists(SharePath(fixture, renamed)), "The stopped Commit left its copy.");
+                fixture.Artifacts.Remove(approved);
+                Publish(fixture);
+                Assert(
+                    File.Exists(SharePath(fixture, target))
+                        && !File.Exists(SharePath(fixture, renamed))
+                        && !File.Exists(SharePath(fixture, source)),
+                    "The file is at its one name only: " + LoggedMoves(fixture)
+                );
+            }
+        }
+    }
+
+    // Another file of the run got the name that the restored one gave up: the record goes back to the archived file. Also
+    // when another Full Rescan starts before that Commit.
     private static void RunRestoreNameTaken(string parent)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "restored-name-taken");
+        foreach (bool rescan in new[] { false, true })
+            RunRestoreNameTakenCase(parent, rescan);
+    }
+
+    private static void RunRestoreNameTakenCase(string parent, bool rescan)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "name-taken" + rescan);
         using (fixture.Storage)
         {
             Dictionary<string, object> record;
@@ -367,6 +426,19 @@ internal static partial class PortableStorageTests
             );
             Assert(Equals(answer["queued"], true), "The other file gets the name: " + Json.Serialize(answer));
             PointArtifact(record, target);
+            if (rescan)
+            {
+                SaveRecords(fixture);
+                string entries = Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId));
+                StartFullRescan(fixture);
+                answer = RecoverActive(fixture, target, Path.GetFileName(target));
+                Assert(
+                    RestoreRows(answer).Length + RestoreRows(answer, "errors").Length == 0
+                        && Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == entries,
+                    "The Full Rescan leaves both moves to Commit: "
+                        + Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId))
+                );
+            }
             Dictionary<string, object> result = Publish(fixture);
             Assert(
                 MoveCount(result, "reviewed") == 1
@@ -379,6 +451,166 @@ internal static partial class PortableStorageTests
                     && ReadOnlyPaths(fixture).SequenceEqual(new[] { source }),
                 "The record keeps its own file: " + LoggedMoves(fixture)
             );
+        }
+    }
+
+    private static void AssertOwnFiles(
+        MoveFixture fixture,
+        string first,
+        string firstSha256,
+        string second,
+        string secondSha256,
+        string what
+    )
+    {
+        Assert(
+            ReadOnlyPaths(fixture).SequenceEqual(new[] { first, second })
+                && SharedSha256(fixture, first) == firstSha256
+                && SharedSha256(fixture, second) == secondSha256,
+            what + ": " + String.Join(" | ", ReadOnlyPaths(fixture)) + LoggedMoves(fixture)
+        );
+    }
+
+    // The record names the approved name, and before the Commit another file arrives at the name the restored one had. The
+    // next Full Rescan lists that file, and its record gives no hash: it stays with its file. Also when that Commit stops
+    // and the same request is sent again.
+    private static void RunRestoreNameReused(string parent)
+    {
+        foreach (string stop in new[] { null, "publication-manifest-committed", "move-retire-map-written" })
+        {
+            MoveFixture fixture = NewMoveFixture(parent, "reused" + (stop ?? "").Length);
+            using (fixture.Storage)
+            {
+                Dictionary<string, object> record;
+                string source,
+                    target;
+                NewRestore(fixture, "Reused", RestoreRecord.Target, out record, out source, out target);
+                string renamed = RenameRestored(fixture, source, target);
+                PointArtifact(record, renamed);
+                SaveRecords(fixture);
+                string other = Sha256(AddSharedFile(fixture, target, "restore other"));
+                StartFullRescan(fixture);
+                Assert(
+                    ScanPaths(RunRestorePipeline(fixture))
+                        .OrderBy(path => path)
+                        .SequenceEqual(new[] { renamed, target }),
+                    "The Full Rescan lists both files."
+                );
+                RecordFile(fixture, target, null);
+                if (stop != null)
+                {
+                    StopCommit(fixture, stop);
+                    fixture.Revision--;
+                }
+                Publish(fixture);
+                AssertOwnFiles(
+                    fixture,
+                    renamed,
+                    (string)record["sha256"],
+                    target,
+                    other,
+                    "The record of the file that arrived stays with it"
+                );
+                Publish(fixture);
+                AssertOwnFiles(fixture, renamed, (string)record["sha256"], target, other, "The next Commit keeps it");
+            }
+        }
+    }
+
+    // The Document's second record gives no hash and followed in a Commit that stopped after it wrote the records. Another
+    // file arrives at the earlier name, and the same request is sent again: it decides as that Commit did.
+    private static void RunRestoreNameReusedLater(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "reused-later");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> record;
+            string source,
+                target;
+            NewRestore(fixture, "Later", RestoreRecord.Target, out record, out source, out target);
+            string renamed = RenameRestored(fixture, source, target);
+            PointArtifact(record, renamed);
+            RecordFile(fixture, target, null);
+            StopCommit(fixture, "publication-manifest-committed");
+            fixture.Revision--;
+            AddSharedFile(fixture, target, "restore other");
+            Publish(fixture);
+            Assert(
+                ReadOnlyPaths(fixture).SequenceEqual(new[] { renamed, renamed })
+                    && !File.Exists(SharePath(fixture, source))
+                    && File.Exists(SharePath(fixture, target)),
+                "The Commit that is sent again keeps its records: " + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // In one run: another file gets the name that the restored one had, and a Commit with the review open moves it there.
+    // Its record gives no hash. apply: the restored file's new name is approved too; else its record stays as it was, and
+    // the restore is cancelled.
+    private static void RunRestoreNameReusedInRun(string parent)
+    {
+        foreach (RestoreRecord names in new[] { RestoreRecord.Archived, RestoreRecord.Elsewhere })
+        foreach (bool relabel in new[] { false, true })
+        foreach (bool apply in new[] { true, false })
+        {
+            MoveFixture fixture = NewMoveFixture(parent, "in-run" + (int)names + relabel + apply);
+            using (fixture.Storage)
+            {
+                Dictionary<string, object> record;
+                string source,
+                    target;
+                NewRestore(fixture, "Reused", names, out record, out source, out target);
+                string sha256 = (string)record["sha256"],
+                    path = (string)record["path"],
+                    renamed = OrganizeCyber + "Renamed_" + Path.GetFileName(target),
+                    other = OrganizeCyber + "Other_" + Path.GetFileName(target),
+                    otherSha256 = Sha256(AddSharedFile(fixture, other, "restore other"));
+                if (relabel)
+                    fixture.Storage.RelabelUserEvidence(
+                        fixture.SystemId,
+                        target,
+                        "GOV",
+                        "DoD Cyber Cert",
+                        Path.GetFileName(renamed),
+                        sha256,
+                        true
+                    );
+                else
+                    RenameRestored(fixture, source, target);
+                Decode(
+                    fixture.Storage.NormalizeEvidenceFilename(fixture.SystemId, other, Path.GetFileName(target), true)
+                );
+                SaveSyncReview(fixture);
+                Dictionary<string, object> open = Publish(fixture);
+                Assert(
+                    MoveCount(open, "applied") == 1 && MoveCount(open, "held") == 1,
+                    "The other file gets the name while the restore waits: " + Json.Serialize(open["moves"])
+                );
+                ClearSyncReview(fixture);
+                RecordFile(fixture, target, null);
+                if (apply)
+                    PointArtifact(record, renamed);
+                Dictionary<string, object> result = Publish(fixture);
+                if (apply)
+                {
+                    AssertOwnFiles(fixture, renamed, sha256, target, otherSha256, "Each record has its file");
+                    continue;
+                }
+                Assert(
+                    MoveCount(result, "applied") + MoveCount(result, "reviewed") == 0
+                        && MoveLines(result)
+                            == "COMMIT FILE MOVE CANCELLED: "
+                                + (
+                                    names == RestoreRecord.Archived
+                                        ? "records still name " + source
+                                        : "no record names " + renamed
+                                )
+                        && ReadOnlyPaths(fixture).SequenceEqual(new[] { path, target })
+                        && SharedSha256(fixture, target) == otherSha256
+                        && SharedSha256(fixture, source) == sha256,
+                    "The restore is cancelled and the other record stays: " + LoggedMoves(fixture)
+                );
+            }
         }
     }
 
@@ -497,15 +729,18 @@ internal static partial class PortableStorageTests
                 Assert(
                     RestoreRows(answer).Length == 0
                         && (string)RestoreRows(answer, "errors").Single()["message"]
-                            == "This archived file is the old copy of a document that is at another place. Choose Keep Where"
-                                + " It Is for it in the Recovery Center, or Commit first if it is not listed there. Then"
-                                + " run a Full Rescan again."
+                            == "This archived file is the old copy of a document that is at another place. In the Recovery"
+                                + " Center, choose Dismiss for it. If it has no Dismiss button there, Commit first and"
+                                + " look again. Then run a Full Rescan again."
+                        // The Recovery Center shows Dismiss for this kind only (RecoveryPanel.tsx).
+                        && ReviewItems(fixture).Count(row => (string)row["kind"] == "old-copy") == (listed ? 1 : 0)
                         && Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == entries,
                     "The old copy of a Document in use is not taken: " + Json.Serialize(answer)
                 );
                 Publish(fixture);
                 Assert(
-                    ReadOnlyPaths(fixture).SequenceEqual(new[] { own, source }) && ReviewItems(fixture).Length == 1,
+                    ReadOnlyPaths(fixture).SequenceEqual(new[] { own, source })
+                        && (string)ReviewItems(fixture).Single()["kind"] == "old-copy",
                     "Both records keep their files, and the old copy is listed: " + LoggedMoves(fixture)
                 );
                 PostReview(fixture, "dismiss", own, source);

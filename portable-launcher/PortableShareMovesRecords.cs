@@ -277,8 +277,8 @@ internal sealed partial class PortableStorage
             string source = MapField(entry, "shareSource"),
                 destination = MapField(entry, "destination"),
                 action = MapField(entry, "shareMoveAction");
-            // Commit decides a restore by the records alone.
-            if (!before.Contains(source) || after.Contains(source) || action == "restore")
+            // Commit decides a restore by the records alone, also one that a relabel gave another name.
+            if (!before.Contains(source) || after.Contains(source) || IsRestore(entry))
                 continue;
             HashSet<string> identity = ShareMoveIdentity(entry, baseDatabase, source);
             // A rework needs no record, so Commit decides it from the files alone, unless a record names the file

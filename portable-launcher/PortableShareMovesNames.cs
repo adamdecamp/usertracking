@@ -212,7 +212,7 @@ internal sealed partial class PortableStorage
                     || (
                         plan.Committed == null
                             ? !ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, name.To))
-                            : NamesOwnFile(plan.Committed, name.From, identity)
+                            : StillNamedInRecords(plan, name.From, identity)
                     )
                     || MovedToName(sharedRoot, name.From, name.To, identity)
                 )

@@ -220,8 +220,9 @@ internal sealed partial class PortableStorage
             && HasFileAt(root, MapField(holding, "destination"))
         )
             throw new InvalidDataException(
-                "This archived file is the old copy of a document that is at another place. Choose Keep Where It Is for it"
-                    + " in the Recovery Center, or Commit first if it is not listed there. Then run a Full Rescan again."
+                "This archived file is the old copy of a document that is at another place. In the Recovery Center, choose"
+                    + " Dismiss for it. If it has no Dismiss button there, Commit first and look again. Then run a Full"
+                    + " Rescan again."
             );
         bool atPlace = records.TryGetValue(destination, out entry);
         entry = entry ?? holding;

@@ -198,7 +198,8 @@ internal sealed partial class PortableStorage
     // was never saved (IsRestore), and the run finds the file in the Archive again.
     //
     // One that the run gave another name, which the records did not get, goes back to the name they give
-    // (PortableRestoreActiveNames.cs), with one line, and the next Commit makes it.
+    // (PortableRestoreActiveNames.cs), with one line, and the next Commit makes it. When another file of this computer
+    // has that name by now, the move stays as it is and the next Commit leaves it for review.
     //
     // Left as they are: a move whose records name Q or both names, or neither (a file no record names, a Rework, a
     // relabel that Apply left out of the records: Commit decides those, and they are listed at Q); a move that a

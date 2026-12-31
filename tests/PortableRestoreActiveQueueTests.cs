@@ -599,6 +599,53 @@ internal static partial class PortableStorageTests
                 "A restore that another Commit overtook is cancelled: " + Json.Serialize(result)
             );
         }
+        // Another computer put the file back, while this one's restore had another name. The record and the file are
+        // right, and nothing is left for review.
+        foreach (bool relabel in new[] { false, true })
+        {
+            fixture = NewMoveFixture(parent, "overtaken" + relabel);
+            using (fixture.Storage)
+            {
+                Dictionary<string, object> record;
+                string source,
+                    target;
+                NewRestore(fixture, "Overtaken", RestoreRecord.Archived, out record, out source, out target);
+                if (relabel)
+                    fixture.Storage.RelabelUserEvidence(
+                        fixture.SystemId,
+                        target,
+                        "GOV",
+                        "DoD Cyber Cert",
+                        "Renamed_" + Path.GetFileName(target),
+                        (string)record["sha256"],
+                        true
+                    );
+                else
+                    RenameRestored(fixture, source, target);
+                Func<Dictionary<string, object>> records = () =>
+                    (Dictionary<string, object>)Decode(Encoding.UTF8.GetString(MoveRequest(fixture)))["database"];
+                Dictionary<string, object> before = records();
+                PointArtifact(record, target);
+                Directory.CreateDirectory(Path.GetDirectoryName(SharePath(fixture, target)));
+                File.Move(SharePath(fixture, source), SharePath(fixture, target));
+                InvokePrivate(
+                    fixture.Storage,
+                    "ReviewShareMovesAfterRebase",
+                    fixture.SystemId,
+                    before,
+                    records(),
+                    records()
+                );
+                Publish(fixture);
+                Assert(
+                    ReviewItems(fixture).Length == 0
+                        && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                        && ReadOnlyPaths(fixture).SequenceEqual(new[] { target })
+                        && SharedSha256(fixture, target) == (string)record["sha256"],
+                    "A restore that another computer made is finished: " + LoggedMoves(fixture)
+                );
+            }
+        }
     }
 
     // The archived file changed after it was queued: the move is left for review with the record at the archived file.
