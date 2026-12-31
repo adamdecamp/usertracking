@@ -9,7 +9,9 @@ using System.Text;
 // of the recovery record of the records file (DropUnneededRecordsJournal). All names are synthetic.
 internal static partial class PortableStorageTests
 {
-    private const string ReceiptWarning = "was damaged or out of date for ";
+    private const string ReceiptWarning = "was damaged or out of date for ",
+        ReceiptLeftOut = "1 file(s) that changed or cannot be checked on this computer were left out of the list",
+        ReceiptKept = "1 file(s) that cannot be checked on this computer kept their entries in the list";
 
     private static void RunCommitRecovery(string parent)
     {
@@ -19,9 +21,15 @@ internal static partial class PortableStorageTests
         RunReceiptSectionDamaged(parent);
         RunReceiptListTorn(parent);
         RunReceiptFileHeld(parent);
+        RunReceiptReplaced(parent);
+        RunReceiptPathRefused(parent);
+        RunReceiptPathTooLong(parent);
+        RunReceiptFolderIsFile(parent);
         RunReceiptListOldFormat(parent);
         RunRecordsJournalKept(parent);
         RunRecordsJournalUnneeded(parent);
+        RunRecordsJournalsTwo(parent);
+        RunRecordsHashUnread(parent);
         RunCommitRecoveryJob(parent);
     }
 
@@ -329,7 +337,7 @@ internal static partial class PortableStorageTests
                 AssertReceipts(fixture, "The repair of a changed section", "A", "B", "C", "Dropped");
                 Dictionary<string, Dictionary<string, object>> receipts = Receipts(fixture);
                 Assert(
-                    answer.Contains(ReceiptWarning + "GOV. It was made again from 4 checked file(s).")
+                    answer.Contains(ReceiptWarning + "GOV. It was made again from 4 checked file(s). The repair")
                         && receipts[UploadFolder + UploadName("A")].ContainsKey("recovered")
                         && !receipts[UploadFolder + UploadName("Dropped")].ContainsKey("recovered"),
                     "The warning names the organization, and only the wrong entry is a new one: " + answer
@@ -412,7 +420,8 @@ internal static partial class PortableStorageTests
                         + String.Join("; ", receipts.Keys)
                 );
                 Assert(
-                    answer.Contains(ReceiptWarning + "GOV, LM. It was made again from 4 checked file(s)."),
+                    answer.Contains(ReceiptWarning + "GOV, LM. It was made again from 4 checked file(s).")
+                        && answer.Contains(ReceiptLeftOut),
                     damage + ": the warning names the organizations: " + answer
                 );
                 Assert(
@@ -442,6 +451,7 @@ internal static partial class PortableStorageTests
             WhileHeld(stored("A"), false, () => answer = fixture.Send("POST", "workspace-publish", fixture.Records()));
             Assert(
                 !answer.StartsWith("HTTP/1.1 200", StringComparison.Ordinal)
+                    && answer.Contains("File \"" + UploadName("A") + "\": The file's entry in the list")
                     && answer.Contains("cannot be checked right now")
                     && File.ReadAllText(section) == "damaged",
                 "A Document that cannot be read is not left out: " + answer
@@ -450,6 +460,236 @@ internal static partial class PortableStorageTests
             answer = fixture.Send("POST", "workspace-publish", fixture.Records());
             AssertAnswered(answer, "The Commit afterwards");
             AssertReceipts(fixture, "The Commit afterwards", "A", "C");
+        }
+        finally
+        {
+            fixture.Context.StopE2E();
+        }
+    }
+
+    private static string ReceiptSection(UploadFixture fixture)
+    {
+        return Directory.GetFiles(ReceiptFile(fixture, "Organization Shards")).Single();
+    }
+
+    // A Document that was replaced outside R.A.P.T.O.R. gets no entry when the list is made again, so a Full Rescan
+    // still asks about it.
+    private static void RunReceiptReplaced(string parent)
+    {
+        foreach (string damage in new[] { "stopped", "torn", "pdf-hash", "no-hash" })
+        {
+            UploadFixture fixture = NewReceiptFixture(parent, "rl-new-" + damage, "A", "B");
+            try
+            {
+                string list = ReceiptList(fixture),
+                    asked = UploadFolder + UploadName("A");
+                byte[][] earlier = { File.ReadAllBytes(list), File.ReadAllBytes(list + ".sha256") };
+                File.WriteAllBytes(
+                    Path.Combine(fixture.Shared, asked.Replace('/', '\\')),
+                    EvidenceZip(UploadName("A").Replace(".zip", ""), TaggedPdf("replaced outside"))
+                );
+                Assert(ReceiptUnknown(fixture).SequenceEqual(new[] { asked }), "A Full Rescan asks about A.");
+                var tags = new List<string> { "B" };
+                if (damage == "stopped")
+                {
+                    // The section is newer than the list, as after a stop between the two.
+                    ReceiptCommit(fixture, "C");
+                    tags.Add("C");
+                    File.WriteAllBytes(list, earlier[0]);
+                    File.WriteAllBytes(list + ".sha256", earlier[1]);
+                }
+                else if (damage == "torn")
+                    File.WriteAllText(list, File.ReadAllText(list).Substring(0, 60));
+                else
+                {
+                    foreach (Dictionary<string, object> artifact in (object[])fixture.User("user-1")["artifacts"])
+                        if (damage == "no-hash")
+                            artifact.Remove("sha256");
+                        else if ((string)artifact["filename"] == UploadName("B"))
+                            artifact["sha256"] = Sha256(fixture.Pdfs[UploadName("B")]);
+                    // Only the entry of A is left, so nothing but the record speaks for B.
+                    Dictionary<string, object> section = Decode(File.ReadAllText(ReceiptSection(fixture)));
+                    section["items"] = ((object[])section["items"])
+                        .Where(item => (string)((Dictionary<string, object>)item)["path"] == asked)
+                        .ToArray();
+                    File.WriteAllText(ReceiptSection(fixture), Json.Serialize(section));
+                }
+                string answer = ReceiptCommit(fixture, "D");
+                tags.Add("D");
+                Dictionary<string, Dictionary<string, object>> receipts = Receipts(fixture);
+                Assert(
+                    receipts
+                        .Keys.OrderBy(path => path)
+                        .SequenceEqual(tags.Select(tag => UploadFolder + UploadName(tag)).OrderBy(path => path)),
+                    damage + ": the replaced Document gets no entry: " + String.Join("; ", receipts.Keys)
+                );
+                Assert(
+                    ReceiptUnknown(fixture).SequenceEqual(new[] { asked }),
+                    damage + ": a Full Rescan still asks about the replaced Document only."
+                );
+                Assert(
+                    answer.Contains("made again from " + tags.Count + " checked file(s).")
+                        && answer.Contains(ReceiptLeftOut),
+                    damage + ": the warning says so: " + answer
+                );
+            }
+            finally
+            {
+                fixture.Context.StopE2E();
+            }
+        }
+    }
+
+    // A path that this computer refuses to open says nothing about the file: its entry stays, and the Commit goes on.
+    private static void RunReceiptPathRefused(string parent)
+    {
+        UploadFixture fixture = NewReceiptFixture(parent, "rl-link", "A", "B");
+        Func<string, uint?> tags = PortableStorage.ReparseTagOverrideForTests;
+        try
+        {
+            string entry = Json.Serialize(Receipts(fixture)[UploadFolder + UploadName("A")]),
+                answer;
+            File.AppendAllText(ReceiptSection(fixture), " ");
+            SendUserWithDocuments(fixture, "user-1", "MODIFY USER: link", "C");
+            // Only while the list is made again: other steps of a Commit refuse such a path themselves.
+            PortableStorage.StageReachedForTests = stage =>
+            {
+                if (stage == "publication-evidence-copy")
+                    PortableStorage.ReparseTagOverrideForTests = path =>
+                        path.EndsWith(UploadName("A"), StringComparison.OrdinalIgnoreCase) ? 0xA0000003 : (uint?)null;
+                else if (stage == "receipt-list-before-checksum")
+                    PortableStorage.ReparseTagOverrideForTests = tags;
+            };
+            answer = fixture.Send("POST", "workspace-publish", fixture.Records());
+            PortableStorage.StageReachedForTests = null;
+            PortableStorage.ReparseTagOverrideForTests = tags;
+            AssertAnswered(answer, "The Commit with a path that is refused");
+            AssertReceipts(fixture, "A path that is refused", "A", "B", "C");
+            Assert(
+                Json.Serialize(Receipts(fixture)[UploadFolder + UploadName("A")]) == entry
+                    && answer.Contains("from 2 checked file(s).")
+                    && answer.Contains(ReceiptKept)
+                    && !answer.Contains(ReceiptLeftOut),
+                "The entry is as it was, and the warning says so: " + answer
+            );
+        }
+        finally
+        {
+            PortableStorage.ReparseTagOverrideForTests = tags;
+            PortableStorage.StageReachedForTests = null;
+            fixture.Context.StopE2E();
+        }
+    }
+
+    // The same system folder reached by a longer path, where the path of one Document is too long for Windows.
+    private static void RunReceiptPathTooLong(string parent)
+    {
+        string longTag = "A" + new string('a', 40),
+            relative = UploadFolder + UploadName(longTag);
+        UploadFixture fixture = NewReceiptFixture(parent, "rl-long", longTag, "B");
+        try
+        {
+            string entry = Json.Serialize(Receipts(fixture)[relative]);
+            foreach (bool known in new[] { true, false })
+            {
+                string deep = Path.Combine(parent, "rl-deep-" + known);
+                deep = Path.Combine(deep, new string('d', 139 - deep.Length));
+                Assert(deep.Length + 1 + relative.Length > 259, "The path is too long there.");
+                foreach (
+                    string file in new[]
+                    {
+                        ReceiptList(fixture),
+                        ReceiptList(fixture) + ".sha256",
+                        ReceiptSection(fixture),
+                        Path.Combine(fixture.Shared, UploadFolder.Replace('/', '\\'), UploadName("B")),
+                    }
+                )
+                {
+                    string copy = Path.Combine(deep, file.Substring(fixture.Shared.Length + 1));
+                    Directory.CreateDirectory(Path.GetDirectoryName(copy));
+                    File.Copy(file, copy);
+                }
+                string receipts = Path.Combine(deep, "System", "Publication Receipts"),
+                    section = Directory.GetFiles(Path.Combine(receipts, "Organization Shards")).Single(),
+                    other = Path.Combine(deep, UploadFolder.Replace('/', '\\'), UploadName("B"));
+                if (known)
+                    File.AppendAllText(section, " ");
+                else
+                    File.WriteAllText(section, "damaged");
+                const BindingFlags any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+                Type evidence = typeof(PortableStorage).GetNestedType("PublicationEvidence", BindingFlags.NonPublic);
+                object item = Activator.CreateInstance(evidence, true);
+                var values = new Dictionary<string, object>
+                {
+                    { "Relative", UploadFolder + UploadName("B") },
+                    { "Destination", other },
+                    { "Sha256", Sha256(File.ReadAllBytes(other)) },
+                    { "SourceSha256", Sha256(File.ReadAllBytes(other)) },
+                    { "PdfSha256", "" },
+                };
+                foreach (KeyValuePair<string, object> value in values)
+                    evidence.GetField(value.Key, any).SetValue(item, value.Value);
+                var staged = (System.Collections.IList)
+                    Activator.CreateInstance(typeof(List<>).MakeGenericType(evidence));
+                staged.Add(item);
+                var warnings =
+                    (List<string>)
+                        typeof(PortableStorage)
+                            .GetMethod("RecordPublishedEvidence", any)
+                            .Invoke(
+                                fixture.Storage,
+                                new object[] { deep, staged, fixture.Database, (Action)(() => { }) }
+                            );
+                string warning = String.Join("|", warnings);
+                string[] kept = ((object[])Decode(File.ReadAllText(section))["items"])
+                    .Cast<Dictionary<string, object>>()
+                    .Where(value => (string)value["path"] == relative)
+                    .Select(value => Json.Serialize(value))
+                    .ToArray();
+                Assert(
+                    kept.SequenceEqual(known ? new[] { entry } : new string[0])
+                        && warnings.All(text => text.Length <= 300)
+                        && warning.Contains("from 1 checked file(s).")
+                        && warning.Contains(known ? ReceiptKept : ReceiptLeftOut)
+                        && !warning.Contains(known ? ReceiptLeftOut : ReceiptKept),
+                    "The entry of a path that is too long here stays when it is known: " + warning
+                );
+            }
+        }
+        finally
+        {
+            fixture.Context.StopE2E();
+        }
+    }
+
+    // A record names a file below something that is a file itself: nothing can be there, so no Commit waits for it.
+    private static void RunReceiptFolderIsFile(string parent)
+    {
+        UploadFixture fixture = NewReceiptFixture(parent, "rl-below", "A", "B");
+        try
+        {
+            Dictionary<string, object> user = fixture.User("user-1");
+            user["artifacts"] = ((object[])user["artifacts"])
+                .Concat(
+                    new[] { "/x.pdf", "/y/x.pdf" }.Select(end =>
+                        (object)
+                            new Dictionary<string, object>
+                            {
+                                { "kind", "DoD Cyber Cert" },
+                                { "filename", "x.pdf" },
+                                { "path", UploadFolder + UploadName("A") + end },
+                                { "sha256", new string('1', 64) },
+                            }
+                    )
+                )
+                .ToArray();
+            File.WriteAllText(ReceiptSection(fixture), "damaged");
+            string answer = ReceiptCommit(fixture, "C");
+            AssertReceipts(fixture, "A folder that is a file", "A", "B", "C");
+            Assert(
+                answer.Contains("from 3 checked file(s).") && !answer.Contains(ReceiptLeftOut),
+                "Nothing is there to leave out: " + answer
+            );
         }
         finally
         {
@@ -536,8 +776,11 @@ internal static partial class PortableStorageTests
         {
             string id = "rj-" + (restore ? "restore-" : "save-") + (torn ? "torn" : "held"),
                 shared;
+            using (var other = new PortableStorage("DOMAIN\\other", Path.Combine(parent, id, "other", "mappings.json")))
             using (PortableStorage storage = RepairStorage(parent, id, out shared))
             {
+                // Another computer that used the system before the stop.
+                other.Map(id, shared);
                 string catalog = GateCatalog(shared),
                     oldest = RepairBackups(storage, id).Last();
                 FileStream held = null;
@@ -577,8 +820,23 @@ internal static partial class PortableStorageTests
                     storage.Restore(id, "system-1", oldest);
                 }
                 else
-                    using (var next = new PortableStorage("DOMAIN\\next", Path.Combine(parent, id, "next.json")))
-                        next.Map(id, shared);
+                {
+                    // Full Access as the page opens it on that computer. Without it nothing is written.
+                    string checksum = File.ReadAllText(catalog + ".sha256");
+                    Assert(
+                        RepairError(() => other.VerifyLatest(id, "system-1", "quick")) != null
+                            && RecordsJournals(shared) == 1
+                            && File.ReadAllText(catalog + ".sha256") == checksum,
+                        id + ": a check without Full Access changes nothing."
+                    );
+                    Assert(other.AcquireLease(id, "session-other-0001"), id + ": the other computer gets Full Access.");
+                    Assert(
+                        other.VerifyLatest(id, "system-1", "quick").Contains(restore ? RepairFirst : third)
+                            && RecordsJournals(shared) == 0,
+                        id + ": the next opener finishes the write."
+                    );
+                    other.ReleaseLease(id, "session-other-0001");
+                }
                 Assert(
                     storage.VerifyLatest(id, "system-1").Contains(restore || torn ? RepairFirst : third)
                         && RecordsJournals(shared) == 0,
@@ -618,33 +876,6 @@ internal static partial class PortableStorageTests
                     && storage.VerifyLatest("rj-unwritten", "system-1").Contains(RepairSecond),
                 "The records of before are in place and nothing is left to recover. " + before
             );
-            MethodInfo hash = typeof(PortableStorage).GetMethod(
-                "RecordsHashBeforeWrite",
-                BindingFlags.Static | BindingFlags.NonPublic
-            );
-            string refused = null;
-            WhileHeld(
-                catalog,
-                false,
-                () =>
-                {
-                    try
-                    {
-                        hash.Invoke(null, new object[] { catalog });
-                    }
-                    catch (TargetInvocationException error)
-                    {
-                        refused = error.InnerException.Message;
-                    }
-                }
-            );
-            Assert(
-                refused != null
-                    && refused.Contains("the records were not changed")
-                    && (string)hash.Invoke(null, new object[] { catalog }) == Sha256(File.ReadAllBytes(catalog))
-                    && (string)hash.Invoke(null, new object[] { catalog + ".none" }) == "",
-                "No write begins over a records file whose hash cannot be read: " + refused
-            );
         }
         shared = Path.Combine(parent, "rj-first-share");
         Directory.CreateDirectory(shared);
@@ -663,6 +894,125 @@ internal static partial class PortableStorageTests
                 storage.VerifyLatest("rj-first", "system-1").Contains(RepairFirst),
                 "The first save works when it is sent again."
             );
+        }
+    }
+
+    // A recovery record that is kept although its write changed nothing, or whose records file is torn, is followed by a
+    // restore that stops as well. The restored records are whole, so later saves work.
+    private static void RunRecordsJournalsTwo(string parent)
+    {
+        foreach (string first in new[] { "held", "torn", "torn-last" })
+        {
+            bool torn = first != "held";
+            string id = "rj-two-" + first,
+                shared;
+            using (PortableStorage storage = RepairStorage(parent, id, out shared))
+            {
+                string catalog = GateCatalog(shared),
+                    oldest = RepairBackups(storage, id).Last();
+                FileStream held = null;
+                try
+                {
+                    StopRecordsWrite(
+                        torn ? "manifest-write-before-checksum" : "restore-before-write",
+                        torn,
+                        () =>
+                        {
+                            if (torn)
+                                File.WriteAllText(catalog, File.ReadAllText(catalog).Substring(0, 80));
+                            else
+                                held = new FileStream(catalog, FileMode.Open, FileAccess.Read, FileShare.None);
+                        },
+                        () => storage.Restore(id, "system-1", oldest)
+                    );
+                }
+                finally
+                {
+                    if (held != null)
+                        held.Dispose();
+                }
+                Assert(RecordsJournals(shared) == 1, id + ": the first recovery record is kept.");
+                // The recovery records are read by name.
+                string journal = Directory
+                    .GetFiles(Path.Combine(shared, "System", "Storage Transactions"), "transaction-*")
+                    .Single();
+                File.Move(
+                    journal,
+                    Path.Combine(
+                        Path.GetDirectoryName(journal),
+                        first == "torn" ? "transaction-0.json" : "transaction-z.json"
+                    )
+                );
+                StopRecordsWrite(
+                    "manifest-write-before-checksum",
+                    true,
+                    () => { },
+                    () => storage.Restore(id, "system-1", oldest)
+                );
+                Assert(
+                    RecordsJournals(shared) == (torn ? 2 : 1),
+                    id + ": the second restore leaves " + RecordsJournals(shared) + " recovery records."
+                );
+                storage.SaveManifest(id, MultiOrganizationDatabase("later@example.mil"));
+                Assert(
+                    storage.VerifyLatest(id, "system-1").Contains("later@example.mil") && RecordsJournals(shared) == 0,
+                    id + ": later saves work."
+                );
+            }
+        }
+    }
+
+    // The records file is locked just before its hash is taken for the recovery record: the write does not begin.
+    private static void RunRecordsHashUnread(string parent)
+    {
+        foreach (bool restore in new[] { false, true })
+        {
+            string id = "rj-hash-" + (restore ? "restore" : "save"),
+                shared,
+                refused = null;
+            using (PortableStorage storage = RepairStorage(parent, id, out shared))
+            {
+                string catalog = GateCatalog(shared),
+                    oldest = RepairBackups(storage, id).Last(),
+                    before = Sha256(File.ReadAllBytes(catalog));
+                FileStream held = null;
+                try
+                {
+                    StopRecordsWrite(
+                        "records-before-hash",
+                        false,
+                        () => held = new FileStream(catalog, FileMode.Open, FileAccess.Read, FileShare.None),
+                        () =>
+                        {
+                            try
+                            {
+                                if (restore)
+                                    storage.Restore(id, "system-1", oldest);
+                                else
+                                    storage.SaveManifest(id, MultiOrganizationDatabase("held@example.mil"));
+                            }
+                            catch (IOException error)
+                            {
+                                refused = error.Message;
+                                throw;
+                            }
+                        }
+                    );
+                }
+                finally
+                {
+                    if (held != null)
+                        held.Dispose();
+                }
+                Assert(
+                    refused.Contains("cannot be read right now, so the records were not changed. Try again.")
+                        && RecordsJournals(shared) == 0
+                        && Sha256(File.ReadAllBytes(catalog)) == before,
+                    id + ": no write begins over a records file whose hash cannot be read: " + refused
+                );
+                storage.SaveManifest(id, MultiOrganizationDatabase("later@example.mil"));
+                Assert(storage.VerifyLatest(id, "system-1").Contains("later@example.mil"), id + ": later saves work.");
+            }
         }
     }
 }

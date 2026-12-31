@@ -2893,6 +2893,7 @@ internal sealed partial class PortableStorage : IDisposable
             directory = SupportDirectory(Root(systemId), "backup");
         if (!File.Exists(manifestPath))
             throw new FileNotFoundException("The current records file is missing.");
+        FinishRecordsBeforeCheck(systemId, manifestPath);
         string fullyVerifiedCatalogHash,
             storedMinimum;
         var clock = new StageClock();
@@ -8635,13 +8636,13 @@ internal sealed partial class PortableStorage : IDisposable
             return warnings;
         string directory = SupportDirectory(root, PublicationDirectoryName);
         ReceiptList list = ReadReceiptList(root);
-        var repaired = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var repair = new ReceiptRepair();
         // The sections to write, by organization. They are written after everything that can fail was read.
         Dictionary<string, Dictionary<string, Dictionary<string, object>>> sections = ReceiptSectionsToWrite(
             root,
             list,
             database,
-            repaired
+            repair
         );
         foreach (
             var group in staged.GroupBy(
@@ -8652,7 +8653,7 @@ internal sealed partial class PortableStorage : IDisposable
         {
             Dictionary<string, Dictionary<string, object>> records;
             if (!sections.TryGetValue(group.Key, out records))
-                sections[group.Key] = records = ReceiptsOf(root, list, group.Key, database, repaired);
+                sections[group.Key] = records = ReceiptsOf(root, list, group.Key, database, repair);
             foreach (PublicationEvidence item in group)
             {
                 var info = new FileInfo(item.Destination);
@@ -8684,14 +8685,15 @@ internal sealed partial class PortableStorage : IDisposable
                     { "publishedAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
                     { "publishedBy", actor },
                 };
+                repair.LeftOut.Remove(relative);
                 if (item.Unproven)
                     records[relative]["recovered"] = true;
             }
         }
-        if (repaired.Count > 0)
+        if (repair.Organizations.Count > 0)
         {
             requireLease();
-            warnings.Add(ReceiptRepairWarning(repaired));
+            warnings.AddRange(ReceiptRepairWarnings(repair));
         }
         foreach (var section in sections)
             list.References[section.Key] = WritePublishedEvidenceShard(directory, section.Key, section.Value);
@@ -8730,7 +8732,7 @@ internal sealed partial class PortableStorage : IDisposable
             AddUnlistedReceipts(root, list, unproven);
         foreach (KeyValuePair<string, object[]> item in unproven)
             if (String.IsNullOrWhiteSpace(organization) || SamePath(item.Key, organization))
-                AddReceipts(result, CheckedReceipts(root, item.Key, item.Value, true));
+                AddReceipts(result, CheckedReceipts(root, item.Key, item.Value, null));
         return result;
     }
 
@@ -10124,25 +10126,19 @@ internal sealed partial class PortableStorage : IDisposable
                     continue;
                 }
                 string currentHash = Sha256Bytes(File.ReadAllBytes(destination));
-                if (
-                    !String.IsNullOrEmpty(destinationHash)
-                    && String.Equals(currentHash, destinationHash, StringComparison.OrdinalIgnoreCase)
-                )
-                {
-                    WriteManifestChecksum(destination, currentHash);
-                    EnsureCatalogRecoveryHeads(root, destination);
-                    CompleteTransaction(path);
-                    continue;
-                }
-                if (
-                    !String.IsNullOrEmpty(sourceHash)
-                    && String.Equals(currentHash, sourceHash, StringComparison.OrdinalIgnoreCase)
-                )
+                if (!SamePath(currentHash, destinationHash) && SamePath(currentHash, sourceHash))
                 {
                     // Nothing was written yet, so the checksum is still the one of before. It is not written again:
                     // when a restore was replacing damaged records, that would make them pass as whole.
                     CompleteTransaction(path);
                     continue;
+                }
+                // This journal, or the one of a later write, may say that the records file is whole. That settles every
+                // journal of the records at once.
+                if (FinishRecordsJournals(root, destination))
+                {
+                    RecoverTransactions(root);
+                    return;
                 }
                 throw new InvalidDataException("An interrupted manifest transaction could not be reconciled safely.");
             }

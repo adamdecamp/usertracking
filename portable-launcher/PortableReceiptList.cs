@@ -32,6 +32,20 @@ internal sealed partial class PortableStorage
         public object[] Items = new object[0];
     }
 
+    // What was made again of the list, for the warning.
+    private sealed class ReceiptRepair
+    {
+        public readonly SortedSet<string> Organizations = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        public int Entries;
+
+        // The files whose earlier entry was kept without a check, as this computer cannot open them.
+        public readonly HashSet<string> Kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // The files that are there but not in the list: not the one the entry or the record is about, or not to be
+        // checked on this computer.
+        public readonly HashSet<string> LeftOut = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    }
+
     private static string ReceiptListPath(string root)
     {
         return Path.Combine(root, SystemDirectoryName, PublicationDirectoryName, PublicationIndexFilename);
@@ -47,8 +61,8 @@ internal sealed partial class PortableStorage
         return new IOException(ReceiptListUnreadable + CleanLine(error.Message, 200), error);
     }
 
-    // True only when a folder that can be listed shows that the file, or a folder above it, is not there. A folder that
-    // cannot be listed now proves nothing.
+    // True only when a folder that can be listed shows that the file, or a folder above it, is not there, or when a file
+    // has the place of such a folder. A folder that cannot be listed now proves nothing.
     private static bool IsProvenGone(string root, string path)
     {
         string name = Path.GetFileName(path),
@@ -61,9 +75,13 @@ internal sealed partial class PortableStorage
                 .Any(item => String.Equals(Path.GetFileName(item), name, StringComparison.OrdinalIgnoreCase));
         }
         catch (DirectoryNotFoundException) { }
+        catch (PathTooLongException)
+        {
+            throw;
+        }
         catch (IOException)
         {
-            return false;
+            return File.Exists(folder);
         }
         catch (UnauthorizedAccessException)
         {
@@ -82,7 +100,7 @@ internal sealed partial class PortableStorage
             catch (DirectoryNotFoundException) { }
             catch (IOException)
             {
-                return false;
+                return File.Exists(folder);
             }
             catch (UnauthorizedAccessException)
             {
@@ -287,12 +305,13 @@ internal sealed partial class PortableStorage
     }
 
     // The entries among items that belong to the organization and describe a file as it is now, each checked by size and
-    // SHA-256. keepUnread is for a reader that writes nothing: it keeps the entry of a file that cannot be read now.
+    // SHA-256. The entry of a file that this computer cannot open at all stays as it is: other computers may. repair is
+    // null for a reader that writes nothing; that one also keeps the entry of a file that cannot be read now.
     private Dictionary<string, Dictionary<string, object>> CheckedReceipts(
         string root,
         string organization,
         object[] items,
-        bool keepUnread
+        ReceiptRepair repair
     )
     {
         var result = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
@@ -314,18 +333,30 @@ internal sealed partial class PortableStorage
                     long size,
                         modified;
                     string hash = ListedFileHash(root, item.Key, out size, out modified);
-                    if (
-                        hash == null
-                        || size != Convert.ToInt64(item.Value["size"], CultureInfo.InvariantCulture)
-                        || !SamePath(hash, MapField(item.Value, "sha256"))
-                    )
+                    if (hash == null)
                         continue;
-                    item.Value["lastModifiedUnixMs"] = modified;
+                    bool unopened = hash.Length == 0;
+                    if (
+                        !unopened
+                        && (
+                            size != Convert.ToInt64(item.Value["size"], CultureInfo.InvariantCulture)
+                            || !SamePath(hash, MapField(item.Value, "sha256"))
+                        )
+                    )
+                    {
+                        if (repair != null)
+                            repair.LeftOut.Add(item.Key);
+                        continue;
+                    }
+                    if (!unopened)
+                        item.Value["lastModifiedUnixMs"] = modified;
+                    else if (repair != null)
+                        repair.Kept.Add(item.Key);
                     result[item.Key] = item.Value;
                 }
                 catch (IOException)
                 {
-                    if (!keepUnread)
+                    if (repair != null)
                         throw;
                     result[item.Key] = item.Value;
                 }
@@ -333,8 +364,22 @@ internal sealed partial class PortableStorage
         return result;
     }
 
-    // The SHA-256, size and time of a file that the list or the records name; null when it is really gone, or when the
-    // name leads out of the system folder. A file that cannot be read now is an error, never a file to leave out.
+    // A file that the list or the records name cannot be read now. The name is written as for a path that is too long,
+    // so that audit lines and error reports leave it out (withoutPathLengthFile in app/error-utils.ts).
+    private static IOException ListedFileError(string relative, Exception error)
+    {
+        return new IOException(
+            "File \""
+                + CleanLine(relative.Substring(relative.LastIndexOfAny(new[] { '/', '\\' }) + 1), 180)
+                + "\": The file's entry in the list of files that R.A.P.T.O.R. added to the system folder cannot be checked right now, so the list was left as it is. Try again. "
+                + CleanLine(error.Message, 200),
+            error
+        );
+    }
+
+    // The SHA-256, size and time of a file that the list or the records name; null when it is really gone, or when no
+    // file of the system folder can have the name. "" when this computer cannot open it, now or later: its path is too
+    // long here, crosses a link, or is refused by Windows. A file that cannot be read now is an error, never a file to leave out.
     private static string ListedFileHash(string root, string relative, out long size, out long modified)
     {
         size = modified = 0;
@@ -343,10 +388,22 @@ internal sealed partial class PortableStorage
         {
             path = SafeRelativePath(root, relative);
         }
+        catch (PathTooLongException)
+        {
+            return "";
+        }
+        catch (IOException error)
+        {
+            throw ListedFileError(relative, error);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return LeavesRoot(relative) ? null : "";
+        }
         catch (Exception error)
         {
-            if (error is IOException && !(error is PathTooLongException))
-                throw ReceiptListError(error);
+            if (error is OutOfMemoryException)
+                throw;
             return null;
         }
         try
@@ -360,13 +417,17 @@ internal sealed partial class PortableStorage
             modified = new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds();
             return hash;
         }
+        catch (PathTooLongException)
+        {
+            return "";
+        }
         catch (IOException error)
         {
-            throw ReceiptListError(error);
+            throw ListedFileError(relative, error);
         }
         catch (UnauthorizedAccessException error)
         {
-            throw ReceiptListError(error);
+            throw ListedFileError(relative, error);
         }
     }
 }

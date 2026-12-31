@@ -7,13 +7,12 @@ using System.Linq;
 internal sealed partial class PortableStorage
 {
     // The sections Commit has to write before it adds its own entries: none when the list has its checksum, all of an
-    // old-format list, else those that the list does not prove. repaired gets each organization whose entries were made
-    // again, with their number.
+    // old-format list, else those that the list does not prove. repair gets what was made again.
     private Dictionary<string, Dictionary<string, Dictionary<string, object>>> ReceiptSectionsToWrite(
         string root,
         ReceiptList list,
         Dictionary<string, object> database,
-        Dictionary<string, int> repaired
+        ReceiptRepair repair
     )
     {
         var sections = new Dictionary<string, Dictionary<string, Dictionary<string, object>>>(
@@ -51,14 +50,21 @@ internal sealed partial class PortableStorage
                 unproven[organization] = new object[0];
         foreach (KeyValuePair<string, object[]> item in unproven)
         {
+            int leftOut = repair.LeftOut.Count;
             Dictionary<string, Dictionary<string, object>> records = RebuildPublishedEvidenceRecords(
                 root,
                 item.Key,
                 database,
-                item.Value
+                item.Value,
+                repair
             );
-            if (records.Count > 0 || item.Value.Length > 0 || list.References.ContainsKey(item.Key))
-                repaired[item.Key] = records.Count;
+            if (
+                records.Count > 0
+                || item.Value.Length > 0
+                || list.References.ContainsKey(item.Key)
+                || repair.LeftOut.Count > leftOut
+            )
+                repair.Organizations.Add(item.Key);
             if (records.Count > 0)
                 sections[item.Key] = records;
             else
@@ -73,7 +79,7 @@ internal sealed partial class PortableStorage
         ReceiptList list,
         string organization,
         Dictionary<string, object> database,
-        Dictionary<string, int> repaired
+        ReceiptRepair repair
     )
     {
         Dictionary<string, object> reference;
@@ -82,18 +88,35 @@ internal sealed partial class PortableStorage
         Dictionary<string, Dictionary<string, object>> records = ProvenReceipts(root, reference);
         if (records != null)
             return records;
-        records = RebuildPublishedEvidenceRecords(root, organization, database, UnprovenReceipts(root, reference));
-        repaired[organization] = records.Count;
-        return records;
+        repair.Organizations.Add(organization);
+        return RebuildPublishedEvidenceRecords(root, organization, database, UnprovenReceipts(root, reference), repair);
     }
 
-    private static string ReceiptRepairWarning(Dictionary<string, int> repaired)
+    // Each at most 300 characters, which is what a background Commit keeps of a warning.
+    private static IEnumerable<string> ReceiptRepairWarnings(ReceiptRepair repair)
     {
-        return "The list of files that R.A.P.T.O.R. added to the system folder was damaged or out of date for "
-            + String.Join(", ", repaired.Keys.OrderBy(name => name, StringComparer.OrdinalIgnoreCase))
+        const string list = "the list of files that R.A.P.T.O.R. added to the system folder";
+        Func<int, string> number = count => count.ToString(CultureInfo.InvariantCulture);
+        string names = String.Join(", ", repair.Organizations);
+        if (names.Length > 90)
+            names = number(repair.Organizations.Count) + " organization(s)";
+        yield return "T"
+            + list.Substring(1)
+            + " was damaged or out of date for "
+            + names
             + ". It was made again from "
-            + repaired.Values.Sum().ToString(CultureInfo.InvariantCulture)
+            + number(repair.Entries - repair.Kept.Count)
             + " checked file(s). The repair changed no Document and no record.";
+        if (repair.LeftOut.Count > 0)
+            yield return number(repair.LeftOut.Count)
+                + " file(s) that changed or cannot be checked on this computer were left out of "
+                + list
+                + ". A Full Rescan may ask about them.";
+        if (repair.Kept.Count > 0)
+            yield return number(repair.Kept.Count)
+                + " file(s) that cannot be checked on this computer kept their entries in "
+                + list
+                + ".";
     }
 
     // Adds the entries of sections the list does not name, and those of an old-format list, to unproven. Returns the names
@@ -169,20 +192,60 @@ internal sealed partial class PortableStorage
         );
     }
 
+    // True when the file with that SHA-256 is the Document the record is about: the file itself or the PDF in its ZIP has
+    // the recorded SHA-256. A record of an older release may give none; then only an earlier entry can say otherwise.
+    private static bool IsRecordedFile(string root, string relative, string hash, string recorded, bool contradicted)
+    {
+        if (String.IsNullOrEmpty(recorded))
+            return !contradicted;
+        if (SamePath(hash, recorded))
+            return true;
+        if (!relative.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            return false;
+        try
+        {
+            return SamePath(EvidencePdfSha256(SafeRelativePath(root, relative)), recorded);
+        }
+        // Not a ZIP with one PDF in it.
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+        catch (EndOfStreamException)
+        {
+            return false;
+        }
+        catch (IOException error)
+        {
+            throw ListedFileError(relative, error);
+        }
+        catch (UnauthorizedAccessException error)
+        {
+            throw ListedFileError(relative, error);
+        }
+    }
+
     // The entries of an organization made again: the earlier ones that still describe their file, then one for every
-    // other file the records name. Only a file that is really gone is left out; one that cannot be read now is an error.
+    // other Document of the records whose file is still the recorded one. A file that was replaced outside R.A.P.T.O.R.
+    // gets none, so a Full Rescan asks about it. One that cannot be read now is an error.
     private Dictionary<string, Dictionary<string, object>> RebuildPublishedEvidenceRecords(
         string root,
         string organization,
         Dictionary<string, object> database,
-        object[] earlier
+        object[] earlier,
+        ReceiptRepair repair
     )
     {
-        Dictionary<string, Dictionary<string, object>> records = CheckedReceipts(root, organization, earlier, false);
+        Dictionary<string, Dictionary<string, object>> records = CheckedReceipts(root, organization, earlier, repair);
         string now = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
-        if (database == null || !database.ContainsKey("users"))
-            return records;
-        foreach (object rawUser in ObjectArray(database["users"]))
+        object users = null;
+        if (database != null)
+            database.TryGetValue("users", out users);
+        foreach (object rawUser in ObjectArray(users ?? new object[0]))
         {
             Dictionary<string, object> user = ObjectDictionary(rawUser);
             if (!user.ContainsKey("artifacts"))
@@ -217,6 +280,20 @@ internal sealed partial class PortableStorage
                 string hash = ListedFileHash(root, relative, out size, out modified);
                 if (hash == null)
                     continue;
+                if (
+                    hash.Length == 0
+                    || !IsRecordedFile(
+                        root,
+                        relative,
+                        hash,
+                        MapField(artifact, "sha256"),
+                        repair.LeftOut.Contains(relative)
+                    )
+                )
+                {
+                    repair.LeftOut.Add(relative);
+                    continue;
+                }
                 records[relative] = new Dictionary<string, object>
                 {
                     {
@@ -233,6 +310,8 @@ internal sealed partial class PortableStorage
                 };
             }
         }
+        repair.LeftOut.ExceptWith(records.Keys);
+        repair.Entries += records.Count;
         return records;
     }
 }

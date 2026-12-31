@@ -333,6 +333,7 @@ internal sealed partial class PortableStorage
     // journal without it could not tell later that nothing was written, so a file that cannot be read now stops the write.
     private static string RecordsHashBeforeWrite(string manifestPath)
     {
+        FailAfter("records-before-hash");
         string hash = TryFileHash(manifestPath);
         if (!IsSha256(hash) && !FileIsAbsent(manifestPath))
             throw new IOException(
@@ -343,7 +344,8 @@ internal sealed partial class PortableStorage
 
     // After a write of the records failed: its journal goes only when nothing was written, which is so when the records
     // file was read and is the one of before, or when there was none and the folder still lists none. In every other
-    // case, a file that cannot be read now included, the next opener needs the journal to finish the write.
+    // case, a file that cannot be read now included, the journal stays: the next save, Commit, restore or complete check
+    // with Full Access needs it to finish the write.
     private static void DropUnneededRecordsJournal(string transaction, string manifestPath, string sourceHash)
     {
         if (
@@ -362,25 +364,44 @@ internal sealed partial class PortableStorage
             && String.Equals(operation as string, "manifest-write", StringComparison.Ordinal);
     }
 
-    // A save that wrote its records but stopped before their checksum left whole records. It is finished before a
-    // restore looks at them.
-    private void FinishRecordsJournals(string root, string manifestPath)
+    // For the journals of stopped writes of the records. When one of them wrote the records file that is in place, the
+    // file is whole: it gets its checksum, and every records journal goes, that one last, because an earlier one says
+    // nothing about this file. Else those go whose write changed nothing, without a new checksum (RecoverTransactions
+    // says why): after the next write they would fit no file and stop every later save. True when the file is whole.
+    private bool FinishRecordsJournals(string root, string manifestPath)
     {
-        foreach (var journal in StorageJournals(root).Where(item => IsRecordsJournal(item.Value)).ToArray())
+        var journals = StorageJournals(root).Where(item => IsRecordsJournal(item.Value)).ToArray();
+        if (journals.Length == 0)
+            return false;
+        string live = File.Exists(manifestPath) ? Sha256Bytes(ReadAllBytesWithRetry(manifestPath, ManifestLimit)) : "";
+        if (live.Length == 0 && !FileIsAbsent(manifestPath))
+            return false;
+        Func<KeyValuePair<string, Dictionary<string, object>>, bool> wroteIt = journal =>
+            live.Length > 0 && SamePath(MapField(journal.Value, "destinationHash"), live);
+        bool whole = journals.Any(wroteIt);
+        if (whole)
         {
-            object destinationHash;
-            string live = File.Exists(manifestPath)
-                ? Sha256Bytes(ReadAllBytesWithRetry(manifestPath, ManifestLimit))
-                : "";
-            if (
-                !journal.Value.TryGetValue("destinationHash", out destinationHash)
-                || !String.Equals(live, destinationHash as string, StringComparison.OrdinalIgnoreCase)
-            )
-                continue;
             WriteManifestChecksum(manifestPath, live);
             EnsureCatalogRecoveryHeads(root, manifestPath);
-            CompleteTransaction(journal.Key);
         }
+        foreach (var journal in journals.OrderBy(wroteIt))
+            if (whole || live.Length == 0 || SamePath(MapField(journal.Value, "sourceHash"), live))
+                CompleteTransaction(journal.Key);
+        return whole;
+    }
+
+    // A stopped write of the records is finished before the complete check reads them, or the check would call whole
+    // records damaged. Only with Full Access, as this writes the system folder.
+    private void FinishRecordsBeforeCheck(string systemId, string manifestPath)
+    {
+        string root = Root(systemId),
+            directory = SupportDirectory(root, "Storage Transactions");
+        if (
+            StartChecksMayRun(systemId, root)
+            && WithSharedDirectory(directory, () => Directory.EnumerateFiles(directory, "transaction-*.json").Any())
+        )
+            lock (RootLock(systemId))
+                FinishRecordsJournals(root, manifestPath);
     }
 
     // The restored records replaced whatever an interrupted save of the records left, so its journal, which would
