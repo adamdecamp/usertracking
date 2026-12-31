@@ -418,7 +418,7 @@ internal sealed partial class PortableStorage
         if (
             published != null
             && !PathInOrganizationScope(move.Source, view.Organization)
-            && LoadPublishedEvidence(view.Root, PublicationOrganization(move.Source))
+            && LoadPublishedEvidence(view.Root, PublicationOrganization(move.Source), new List<string>())
                 .TryGetValue(move.Source, out receipt)
         )
             published[move.Source] = receipt;

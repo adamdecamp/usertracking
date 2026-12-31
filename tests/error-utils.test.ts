@@ -66,6 +66,22 @@ test('the file named by a path length refusal is shown on screen but never audit
   assert.equal(launcher.match(/\? "The file's folder in "|: "The file's path in "/g)?.length, 2);
 });
 
+test('audit lines and error reports leave out the Document a list of added files cannot be checked for', () => {
+  const name = 'Sample_Person_(GOV)_GEN_SAAR_25SEP2026.pdf.zip',
+    sentence =
+      "The file's entry in the list of files that R.A.P.T.O.R. added to the system folder cannot be checked right now, so the list was left as it is. ",
+    detail = `File "${name}": ${sentence}Another program has the file open. Try again.`;
+  for (const kept of [errorAuditAction('Commit Session', detail), errorReportText(detail)]) {
+    assert.ok(!kept.includes(name), kept);
+    assert.ok(kept.includes(`${sentence}Another program has the file open. Try again.`), kept);
+  }
+  // The launcher's text is that one, without the text of Windows, which holds the whole path.
+  const launcher = readFileSync(new URL('../portable-launcher/PortableReceiptList.cs', import.meta.url), 'utf8'),
+    start = launcher.indexOf('private static IOException ListedFileError('),
+    text = launcher.slice(start, launcher.indexOf('\n    }\n', start));
+  assert.ok(start > 0 && text.includes(sentence) && !text.includes('error.Message'));
+});
+
 test('every audit line leaves out the file a path length refusal names, wherever the line was built', () => {
   const name = 'Sample_Person_(GOV)_GEN_SAAR_25SEP2026.pdf.zip',
     reason = "The file's path in the system folder is 3 characters too long (the limit is 259).",
