@@ -21,7 +21,7 @@ using System.Linq;
 internal sealed partial class PortableStorage
 {
     private const string ShareMoveHeldField = "shareMoveHeld";
-    private const string ShareMoveSettledLine = "FILE MOVE CANCELLED BEFORE FULL RESCAN: records still name ";
+    private const string ShareMoveSettledLine = "FILE MOVE CANCELLED BEFORE FULL RESCAN: ";
     private const string SyncRunFilename = "sync-run.json.dpapi";
     private const long SyncRunLimit = 4L * 1024;
     private static readonly TimeSpan SyncReviewLifetime = TimeSpan.FromDays(7);
@@ -194,11 +194,18 @@ internal sealed partial class PortableStorage
     // with one line that is kept and appended at the next Commit (PortableShareMovesAudit.cs). The run lists the file
     // at P and asks again.
     //
-    // Left as they are: a move whose records name Q, both names or neither (a file no record names, a Rework, a relabel
-    // that Apply left out of the records: Commit decides those, and they are listed at Q); a move that a stopped Commit
-    // did after it wrote its records, whose file is at Q; and a move with the token of the run that is open. The page
-    // ends the run before it starts a Full Rescan (EndSyncRun), so that token is of this run. A move left for review
-    // does not wait.
+    // A restore of Archive recovery is cancelled here also when they name neither name: it was made for a record that
+    // was never saved (IsRestore), and the run finds the file in the Archive again.
+    //
+    // One that the run gave another name, which the records did not get, goes back to the name they give
+    // (PortableRestoreActiveNames.cs), with one line, and the next Commit makes it. When another file of this computer
+    // has that name by now, the move stays as it is and the next Commit leaves it for review.
+    //
+    // Left as they are: a move whose records name Q or both names, or neither (a file no record names, a Rework, a
+    // relabel that Apply left out of the records: Commit decides those, and they are listed at Q); a move that a
+    // stopped Commit did after it wrote its records, whose file is at Q; and a move with the token of the run that is
+    // open. The page ends the run before it starts a Full Rescan (EndSyncRun), so that token is of this run. A move
+    // left for review does not wait.
     //
     // organization: the one organization that the Full Rescan covers, else null or empty. Only a move from or to its
     // folder is then cancelled: the run lists no other folder, so it could not ask for another move again. The others
@@ -217,27 +224,32 @@ internal sealed partial class PortableStorage
                 return;
             string workspaceRoot = LocalWorkspaceRoot(systemId),
                 run = ReadSyncRunToken(SyncRunPath(workspaceRoot));
-            HashSet<string> named = RecordPaths(ReadLocalWorkspaceDatabase(workspaceRoot)),
+            Dictionary<string, object> working = ReadLocalWorkspaceDatabase(workspaceRoot);
+            HashSet<string> named = RecordPaths(working),
                 done = CommittedMoveMarkers(PreviousJournalMoves(workspaceRoot));
-            List<Dictionary<string, object>> leftover = records
+            List<Dictionary<string, object>> earlier = records
                 .Values.Where(entry =>
                     HasPendingShareMove(entry)
                     && (
                         PathInOrganizationScope(MapField(entry, "shareSource"), organization)
                         || PathInOrganizationScope(MapField(entry, "destination"), organization)
                     )
-                    && named.Contains(MapField(entry, "shareSource"))
-                    && !named.Contains(MapField(entry, "destination"))
                     && !IsMoveIn(done, entry)
                     && (run == null || !SamePath(MapField(entry, ShareMoveHeldField), run))
                 )
                 .ToList();
-            if (leftover.Count == 0)
+            List<ShareMoveAuditLine> changed = TakeBackLeftoverNames(records, working, named, earlier);
+            List<Dictionary<string, object>> leftover = earlier
+                .Where(entry => SettledReason(named, entry) != null)
+                .ToList();
+            if (leftover.Count + changed.Count == 0)
                 return;
             // As DropLinesOfCancelledMove: a line that such a move was cancelled or left for review is of an outcome
             // that was not made final, also the line of this step when it stopped before its map write.
             var moves = new HashSet<string>(leftover.Select(entry => MapField(entry, "shareMoveId")));
             List<ShareMoveAuditLine> lines = ReadShareMoveAudit(workspaceRoot);
+            lines.RemoveAll(line => changed.Any(item => item.Key == line.Key));
+            lines.AddRange(changed);
             lines.RemoveAll(line =>
                 line.Move != null
                 && moves.Contains(line.Move)
@@ -250,7 +262,7 @@ internal sealed partial class PortableStorage
                 lines.Add(
                     NewShareMoveAuditLine(
                         "move:" + source,
-                        ShareMoveSettledLine + source,
+                        ShareMoveSettledLine + SettledReason(named, entry),
                         MapField(entry, "shareMoveId")
                     )
                 );

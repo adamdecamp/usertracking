@@ -180,7 +180,11 @@ test('a renamed document that is not recorded is named to storage once the recor
   assert.match(launcher('Program.cs'), /OptionalQueryValue\(target, "unrecorded"\), "1"/);
   assert.match(
     launcher('PortableShareMovesSettle.cs'),
-    /MapFlag\(entry, ShareMoveUnrecordedField\) \|\| \(action != "relabel" && action != "restore-saar"\)/
+    /MapFlag\(entry, ShareMoveUnrecordedField\) \|\| !NeedsRecord\(MapField\(entry, "shareMoveAction"\)\)/
+  );
+  assert.match(
+    launcher('PortableRestoreActiveQueue.cs'),
+    /return action == "relabel" \|\| action == "restore-saar" \|\| action == "restore";/
   );
 });
 

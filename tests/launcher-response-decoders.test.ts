@@ -122,13 +122,23 @@ test('active evidence recovery accepts restored and error entries', () => {
   const sample = {
     restored: [
       {userId: 'u1', kind: 'Training', filename: 'a.pdf', source: 'A/a.pdf', path: 'B/a.pdf', alreadyActive: true},
-      {userId: 'u2', kind: 'SAAR', filename: 'b.pdf', source: 'A/b.pdf', path: 'B/b.pdf', alreadyActive: false}
+      {userId: 'u2', kind: 'SAAR', filename: 'b.pdf', source: 'A/b.pdf', path: 'B/b.pdf', alreadyActive: false},
+      {
+        userId: 'u3',
+        kind: 'SAAR',
+        filename: 'c.pdf',
+        source: 'A/c.pdf',
+        path: 'B/c.pdf',
+        alreadyActive: false,
+        queued: true
+      }
     ],
     errors: [{userId: '', filename: '', message: 'An Archive candidate could not be hashed: denied'}],
     checked: 3
   };
   assert.deepEqual(decodeActiveEvidenceRecoveryResponse(sample), sample);
   rejects(() => decodeActiveEvidenceRecoveryResponse({...sample, checked: undefined}));
+  rejects(() => decodeActiveEvidenceRecoveryResponse({...sample, restored: [{...sample.restored[2], queued: 'yes'}]}));
 });
 
 const retention = {

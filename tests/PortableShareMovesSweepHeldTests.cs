@@ -4,9 +4,11 @@ using System.IO;
 using System.Linq;
 
 // The file move sweep's held moves (PortableShareMovesSweepTests.cs, local-first PR 9d): a move that a Full Rescan run
-// queued, with its Sync review open and the record still at the old name. held-organize and held-rename move Filed, a PDF
-// that only the system folder has; held-with-receipt organizes the scenario's own Document, which this computer
-// committed. In a scenario with a second move that one is an ordinary organize, which the records follow.
+// queued, with its Sync review open and the record still at the old name. held-organize and held-rename move Filed, a
+// PDF that only the system folder has; held-with-receipt organizes the scenario's own Document, which this computer
+// committed. held-restore and held-restore-lost are moves back of an archived file by Archive recovery (PR 9h,
+// PortableRestoreActiveQueue.cs): of one that the record names in the Archive, and of one that no record names. In a
+// scenario with a second move that one is an ordinary organize, which the records follow.
 //
 // However the Commit stops and is finished, the held move waits, its record and its file stay at the old name and it has
 // no line (SweepCheckHeld). Then the operator applies the review, and the next Commit does the move as any other. The
@@ -18,7 +20,21 @@ using System.Linq;
 //   never both.
 internal static partial class PortableStorageTests
 {
-    private static readonly string[] SweepHeldKinds = { "held-organize", "held-rename", "held-with-receipt" };
+    private static readonly string[] SweepHeldKinds =
+    {
+        "held-organize",
+        "held-rename",
+        "held-with-receipt",
+        "held-restore",
+        "held-restore-lost",
+    };
+    private static readonly string[] SweepRestores =
+    {
+        "held-restore",
+        "held-restore-lost",
+        "restore-run",
+        "restore-declined",
+    };
     private static readonly string[] SweepHeldStyles =
     {
         "same",
@@ -44,12 +60,15 @@ internal static partial class PortableStorageTests
         "never-hash",
     };
 
-    // Each once with a scenario that shows it: a file that has the new name already, which the receipt must not take for
-    // the Document, and a second move that is done.
+    // Each once with a scenario that shows it: a file that has the new name already, which the receipt must not take
+    // for the Document, and a second move that is done; a restore with a new Document in the same Commit, and one by
+    // itself.
     private static readonly string[][] SweepShippedHeld =
     {
         new[] { "taken", "held-with-receipt" },
         new[] { "two", "held-rename" },
+        new[] { "new-file", "held-restore" },
+        new[] { "plain", "held-restore-lost" },
     };
 
     private static IEnumerable<string> SweepHeldKindsOf(SweepScenario scenario)
@@ -86,25 +105,82 @@ internal static partial class PortableStorageTests
         MoveFixture fixture = run.Fixture;
         bool main = document == run.Main;
         string name = Path.GetFileName(document.Source);
-        document.Target =
-            main && run.Case.Kind == "held-rename"
-                ? SweepFolder + "Renamed_" + name
-                : "Organizations/GOV/GOV DTA Training/" + name;
-        QueueMove(
-            fixture.Storage,
-            fixture.SystemId,
-            document.Source,
-            document.Target,
-            main && run.Case.Kind == "held-rename" ? "rename" : "organize",
-            null,
-            SharedSha256(fixture, document.Source),
-            true
-        );
+        if (main && SweepRestores.Contains(run.Case.Kind))
+            SweepRestore(run, document);
+        else
+        {
+            document.Target =
+                main && run.Case.Kind == "held-rename"
+                    ? SweepFolder + "Renamed_" + name
+                    : "Organizations/GOV/GOV DTA Training/" + name;
+            QueueMove(
+                fixture.Storage,
+                fixture.SystemId,
+                document.Source,
+                document.Target,
+                main && run.Case.Kind == "held-rename" ? "rename" : "organize",
+                null,
+                SharedSha256(fixture, document.Source),
+                true
+            );
+        }
         if (!main || run.Where == "second operator")
             return;
         HoldMove(fixture, document.Target);
         if (!run.Case.Style.StartsWith("begin-", StringComparison.Ordinal))
             SaveSyncReview(fixture);
+    }
+
+    private static string SweepShelfPath(string name)
+    {
+        return RestoreArchive + Path.GetFileName(DocumentPath(name));
+    }
+
+    // Two archived files, on the system folder only; the records name one of them, where it is.
+    private static void SweepAddShelves(MoveFixture fixture, Dictionary<string, object> database)
+    {
+        AddSharedFile(fixture, SweepShelfPath("Shelf"), "sweep Shelf");
+        SweepRecord(
+            database,
+            "Shelved",
+            SweepShelfPath("Shelved"),
+            Sha256(AddSharedFile(fixture, SweepShelfPath("Shelved"), "sweep Shelved"))
+        );
+    }
+
+    // Archive recovery of a Full Rescan. A second Document is organized in the same run.
+    private static void SweepRestore(SweepRun run, SweepDocument document)
+    {
+        MoveFixture fixture = run.Fixture;
+        string name = Path.GetFileName(document.Source);
+        if (document != run.Main)
+        {
+            document.Target = (string)
+                Decode(fixture.Storage.OrganizeEvidence(fixture.SystemId, document.Source, "DTA Training", true))[
+                    "organized"
+                ];
+            return;
+        }
+        Dictionary<string, object> answer = RecoverActive(fixture, document.Recorded ? document.Source : null, name);
+        document.Target = SweepFolder + name;
+        bool copied =
+            run.Where == "second operator"
+            && SweepIsAtTarget(run)
+            && Equals(RestoreRows(answer).Single()["alreadyActive"], true);
+        if (!copied && !IsQueuedRestore(answer, document.Source, document.Target))
+            throw run.Broken("sweep", "the restore was not queued: " + Json.Serialize(answer));
+    }
+
+    // As Apply records an archived file that no record named.
+    private static void SweepRecordRestored(SweepRun run)
+    {
+        SweepRecord(
+            run.Page,
+            run.Main.Name,
+            run.Main.Target,
+            SweepShareFiles(run).First(file => file.Value.Value == run.Main.Pdf).Value.Key
+        );
+        run.Main.Recorded = true;
     }
 
     private static bool SweepHeldWaits(SweepRun run)
@@ -116,7 +192,10 @@ internal static partial class PortableStorageTests
     // As the page applies the review: the record follows the move, is saved, and the saved review is cleared.
     private static void SweepApplyHeld(SweepRun run)
     {
-        PointArtifact(SweepArtifact(run.Page, run.Main.Name), run.Main.Target);
+        if (run.Case.Kind == "held-restore-lost")
+            SweepRecordRestored(run);
+        else
+            PointArtifact(SweepArtifact(run.Page, run.Main.Name), run.Main.Target);
         run.Request = SweepRequest(run.Page);
         run.Fixture.Storage.SaveSystemState(run.Fixture.SystemId, run.Request);
         ClearSyncReview(run.Fixture);
@@ -173,7 +252,16 @@ internal static partial class PortableStorageTests
                 throw run.Broken("sweep", "the move still waits after its review ended");
         }
         ClearSyncReview(fixture);
-        run.Cancelled = Logged(fixture, "COMMIT FILE MOVE CANCELLED: records still name " + run.Main.Source) > 0;
+        run.Cancelled =
+            Logged(
+                fixture,
+                "COMMIT FILE MOVE CANCELLED: "
+                    + (
+                        run.Case.Kind == "held-restore-lost"
+                            ? "no record names " + run.Main.Target
+                            : "records still name " + run.Main.Source
+                    )
+            ) > 0;
         if (run.Cancelled ? waits && !dropped : dropped)
             throw run.Broken("I5", "a move that waited was cancelled, or a dropped one was not");
         if (run.Cancelled)
@@ -184,11 +272,20 @@ internal static partial class PortableStorageTests
     {
         MoveFixture fixture = run.Fixture;
         SweepDocument main = run.Main;
-        Dictionary<string, object> artifact = SweepArtifact(SweepReadOnly(run), main.Name);
+        Dictionary<string, object> artifact = SweepArtifacts(SweepReadOnly(run))
+            .Where(item => item.Key == main.Name)
+            .Select(item => item.Value)
+            .SingleOrDefault();
         Dictionary<string, KeyValuePair<string, string>> files = SweepShareFiles(run);
         if (
-            !SweepSame((string)artifact["path"], main.Source)
-            || (string)artifact["filename"] != Path.GetFileName(main.Source)
+            (artifact != null) != main.Recorded
+            || (
+                artifact != null
+                && (
+                    !SweepSame((string)artifact["path"], main.Source)
+                    || (string)artifact["filename"] != Path.GetFileName(main.Source)
+                )
+            )
             || !files.ContainsKey(main.Source)
             || files[main.Source].Value != main.Pdf
         )
@@ -198,7 +295,8 @@ internal static partial class PortableStorageTests
         if (
             AuditActions(fixture)
                 .Any(action =>
-                    action.StartsWith("COMMIT FILE MOVE ", StringComparison.Ordinal) && action.Contains(main.Source)
+                    action.StartsWith("COMMIT FILE MOVE ", StringComparison.Ordinal)
+                    && (action.Contains(main.Source) || action.Contains(main.Target))
                 )
         )
             throw run.Broken("I5", "a held move has a line: " + LoggedMoves(fixture));

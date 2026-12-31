@@ -343,7 +343,8 @@ internal sealed partial class PortableStorage
 
     // For an alias of entry, a name its file had or was to get before: true when another file has the name by now, so
     // that name no longer stands for this one. The records decide first:
-    // - one that gives this Document's hash is its own, unless the last committed records have it there;
+    // - one that gives this Document's hash is its own, unless the last committed records have it there. A
+    //   file that Archive recovery brings back has its place in those too (RestoredNames);
     // - any other record the last committed records have there is another file's, as this Document is not committed
     //   under that name, and so is one that gives another hash;
     // - one with no hash that is not committed yet (a file a Sync found) is decided as at Commit
@@ -371,7 +372,10 @@ internal sealed partial class PortableStorage
         Func<Dictionary<string, object>, bool> givesOwnHash = database =>
             database != null
             && ArtifactsAt(database, name).Any(artifact => identity.Contains(MapField(artifact, "sha256") ?? ""));
-        if (givesOwnHash(working) && !givesOwnHash(committed))
+        if (
+            givesOwnHash(working)
+            && (!givesOwnHash(committed) || RestoredNames(entry).Contains(name, StringComparer.OrdinalIgnoreCase))
+        )
             return false;
         if (
             (committed != null && ArtifactsAt(committed, name).Any())

@@ -111,12 +111,14 @@ internal static partial class PortableStorageTests
             reviewed = listed("move");
         var differ = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // A cancelled move still has its file at the old name, and one left for review may have none. A file that was at
-        // neither name has no row, also when the Commit after a stopped one finds its bytes in the local copy.
+        // neither name has no row, also when the Commit after a stopped one finds its bytes in the local copy. A restored
+        // file whose new name was declined goes to the name before.
         foreach (KeyValuePair<string, string> move in before.Waiting)
             if (
                 reviewed.Contains(move.Key)
                 || (after.Files.Contains(move.Key) && !pending.Contains(move.Key))
                 || (!before.Files.Contains(move.Key) && !before.Files.Contains(move.Value))
+                || (run.Case.Kind == "restore-declined" && !after.Files.Contains(move.Value))
             )
                 differ.UnionWith(new[] { move.Key, move.Value });
         differ.UnionWith(

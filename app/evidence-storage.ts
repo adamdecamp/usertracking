@@ -1100,7 +1100,7 @@ export async function restoreActiveArchivedEvidence(
             filename: 'Archive Recovery Scan',
             message: errorDetail(
               error,
-              'The Archive recovery scan could not be completed. Sync continued without moving archived evidence.'
+              'The Archive recovery scan could not be completed. Sync continued. The next Full Rescan checks the Archive folders again.'
             )
           }
         ],

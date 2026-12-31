@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import {
   preflightQueuedMoves,
   preflightSummary,
+  recoveryQueuedMoves,
   unacceptedFormatRejections,
-  writePreflightAudits
+  writePreflightAudits,
+  writeRecoveryAudits
 } from '../app/application/archive-preflight.ts';
 import {waitsForCommit} from '../app/application/audit-timing.ts';
 import {syncRunMoves} from '../app/application/sync-run-moves.ts';
@@ -115,6 +117,16 @@ test('the run counts the queued moves, and Apply checks the one that a disabled 
     true,
     'the old name is free only after the Commit'
   );
+  const named = run(),
+    back = `${folder}DoD Cyber Cert/a.pdf`;
+  named.queued([{from: `${folder}GOV Archive/a.pdf`, to: back}]);
+  assert.equal(named.waitsForName('Filename Normalization', {path: 'x', filename: 'x'}, back), false);
+  named.apply({path: back}, {path: `${folder}DoD Cyber Cert/b.pdf`, queued: true});
+  assert.equal(
+    named.waitsForName('Filename Normalization', {path: 'x', filename: 'x'}, back),
+    true,
+    'a recorded name of a file that Archive recovery brings back is free only after the Commit'
+  );
   const person = (id: string, disabled: boolean) => ({
       id,
       disabled,
@@ -136,11 +148,65 @@ test('the run counts the queued moves, and Apply checks the one that a disabled 
   );
 });
 
+// Local-first PR 9h: Archive recovery. The launcher's part is in PortableRestoreActiveQueueTests.cs.
+test('a move back from the Archive is counted, checked by Apply and logged as queued', async () => {
+  const file = (name: string, more: {alreadyActive?: boolean; queued?: boolean} = {}) => ({
+      userId: 'user-1',
+      kind: 'SAAR',
+      filename: name,
+      source: `${folder}GOV Archive/2026-01-02/${name}`,
+      path: `${folder}GOV SAAR/${name}`,
+      ...more
+    }),
+    result = {
+      restored: [
+        file('waits.pdf.zip', {alreadyActive: false, queued: true}),
+        file('there.pdf.zip', {alreadyActive: true}),
+        file('moved.pdf.zip')
+      ],
+      errors: [{userId: 'user-1', filename: 'left.pdf.zip', message: 'It is in use.'}],
+      checked: 4
+    },
+    given: [string[], boolean][] = [],
+    append = async (lines: string[], atOnce: boolean) => {
+      given.push([lines, atOnce]);
+    },
+    place = `${folder}GOV SAAR/waits.pdf.zip`,
+    moves = run();
+  await writeRecoveryAudits(result, append);
+  assert.deepEqual(given[0], [
+    [
+      `RESTORE ACTIVE ASSOCIATED EVIDENCE: ${folder}GOV Archive/2026-01-02/waits.pdf.zip queued to move to ${place} at Commit, once the records name it there; user user-1; artifact SAAR; recorded association retained`
+    ],
+    false
+  ]);
+  assert.ok(given[0]?.[0].every(waitsForCommit));
+  assert.equal(given.length, 2);
+  assert.equal(given[1]?.[1], true, 'a file that moved and an error are written at once');
+  assert.equal(given[1]?.[0].length, 2);
+  assert.match(given[1]?.[0][0] ?? '', /moved\.pdf\.zip moved to .*GOV SAAR\/moved\.pdf\.zip; user user-1;/);
+  assert.match(given[1]?.[0][1] ?? '', /^ERROR: .*left\.pdf\.zip/);
+  moves.queued(recoveryQueuedMoves(result));
+  assert.equal(moves.summary(), ' 1 file move on the system folder waits for Commit.');
+  assert.deepEqual(moves.review(), {queuedMoves: [place]});
+  given.length = 0;
+  await writeRecoveryAudits({restored: [file('there.pdf.zip', {alreadyActive: true})], errors: [], checked: 1}, append);
+  assert.deepEqual(given, []);
+  assert.match(readSource('app/components/RecoveryPanel.tsx', 'utf8'), /restore:'Restore from Archive'/);
+});
+
 test('the page gives the launcher answer to these steps', () => {
   const page = readSource('app/page.tsx', 'utf8');
   assert.match(page, /run\.queued\(preflightQueuedMoves\(retention\.moved\)\);/);
-  assert.match(page, /writePreflightAudits\(retention,/);
-  assert.match(page, /appendAudits\(lines,sourceSystem\.id,atOnce\)/);
+  assert.match(page, /await writePreflightAudits\(retention,appendRunAudits\)/);
+  assert.match(
+    page,
+    /appendRunAudits=async\(lines:string\[\],atOnce:boolean\)=>warnAuditFailure\(await appendAudits\(lines,sourceSystem\.id,atOnce\)\);/
+  );
+  assert.match(
+    page,
+    /run\.queued\(recoveryQueuedMoves\(recovery\.result\)\);await writeRecoveryAudits\(recovery\.result,appendRunAudits\)/
+  );
   assert.match(page, /unacceptedFormatRejections\(retention\.moved\)/);
   assert.match(page, /\$\{preflightSummary\(retention\.moved\)\}/);
 });

@@ -126,6 +126,7 @@ const moveActionLabels: Record<string, string> = {
   organize: 'Organize',
   rename: 'Rename',
   'restore-saar': 'Restore SAAR',
+  restore: 'Restore from Archive',
   rework: 'Rework',
   'old-copy-left': 'Old Copy Left',
   'retire-skipped': 'Old Copy Still Named',

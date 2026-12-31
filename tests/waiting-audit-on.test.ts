@@ -70,7 +70,6 @@ const atOnce: Record<string, string> = {
   'READ-ONLY SESSION START': 'a session',
   'RECOVERY CENTER': 'a restore',
   'RESOLVE EVIDENCE COLLISION': 'file work',
-  'RESTORE ACTIVE ASSOCIATED EVIDENCE': 'file work',
   'RESTORE BACKUP': 'a restore',
   'SAAR DRAFT PREPARED': 'an Outlook draft',
   'SET UP SYSTEM': 'a session',

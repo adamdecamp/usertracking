@@ -150,6 +150,8 @@ export type ActiveEvidenceRecovery = {
     source: string;
     path: string;
     alreadyActive?: boolean | undefined;
+    /** The launcher left the move for Commit. */
+    queued?: boolean | undefined;
   }[];
   errors: {userId: string; filename: string; message: string}[];
   checked: number;
