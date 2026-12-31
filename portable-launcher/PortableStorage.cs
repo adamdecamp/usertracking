@@ -12525,6 +12525,13 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static void AtomicWrite(string path, byte[] bytes)
     {
+        WriteAndVerify(path, bytes, false);
+    }
+
+    // renameFirst is for the Full Access record alone (WriteLeaseFence): its first try renames the temporary file onto
+    // the record, and goes on as every other write when that is refused.
+    private static void WriteAndVerify(string path, byte[] bytes, bool renameFirst)
+    {
         ShareTouchProbe.Record("write", path);
         string expectedHash = Sha256Bytes(bytes);
         for (int attempt = 0; ; attempt++)
@@ -12551,12 +12558,14 @@ internal sealed partial class PortableStorage : IDisposable
                     FlushCompatible(stream);
                 }
                 FenceWriteStage("replace");
-                if (File.Exists(path))
+                bool renamed = renameFirst && attempt == 0 && FenceRenamed(temporary, path, expectedHash);
+                if (!renamed && File.Exists(path))
                 {
                     TryDelete(previous);
                     try
                     {
                         File.Replace(temporary, path, previous, true);
+                        FencePlaced("replace");
                     }
                     catch (PlatformNotSupportedException)
                     {
@@ -12567,8 +12576,11 @@ internal sealed partial class PortableStorage : IDisposable
                         VerifiedCopyReplace(temporary, path, previous, bytes);
                     }
                 }
-                else
+                else if (!renamed)
+                {
                     File.Move(temporary, path);
+                    FencePlaced("move");
+                }
                 FenceWriteStage("readBack");
                 if (
                     !String.Equals(
@@ -12619,6 +12631,7 @@ internal sealed partial class PortableStorage : IDisposable
             )
                 throw new IOException("The fallback write failed its SHA-256 verification.");
             TryDelete(temporary);
+            FencePlaced("copy");
         }
         catch
         {

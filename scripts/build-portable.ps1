@@ -104,6 +104,7 @@ $compilerArgs.Add((Join-Path $portableRoot "PortablePublicationReceiptRecovery.c
 $compilerArgs.Add((Join-Path $portableRoot "PortableEvidenceRelabelRecovery.cs"))
 $compilerArgs.Add((Join-Path $portableRoot "PortableLastLogon.cs"))
 $compilerArgs.Add((Join-Path $portableRoot "PortableLeaseTimes.cs"))
+$compilerArgs.Add((Join-Path $portableRoot "PortableLeaseFenceRename.cs"))
 $compilerArgs.Add((Join-Path $portableRoot "PortableAuditContinue.cs"))
 $compilerArgs.Add((Join-Path $portableRoot "PortableAuditAnchors.cs"))
 $compilerArgs.Add((Join-Path $portableRoot "PortableAuditCheckpoint.cs"))
