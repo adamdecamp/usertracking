@@ -159,6 +159,7 @@ internal sealed partial class PortableStorage
             Records = ReadLocalEvidenceMap(systemId),
             Journal = MovesOfStoppedCommit(LocalWorkspaceRoot(systemId)),
         };
+        TakeBackMovesForListing(systemId, view.Journal, view.Records);
         var waiting = new HashSet<string>();
         foreach (Dictionary<string, object> entry in view.Records.Values)
         {

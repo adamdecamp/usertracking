@@ -203,16 +203,18 @@ internal sealed partial class PortableStorage
     //
     // Left as they are: a move whose records name Q or both names, or neither (a file no record names, a Rework, a
     // relabel that Apply left out of the records: Commit decides those, and they are listed at Q); a move that a
-    // stopped Commit did after it wrote its records, whose file is at Q; and a move with the token of the run that is
-    // open. The page ends the run before it starts a Full Rescan (EndSyncRun), so that token is of this run. A move
-    // left for review does not wait.
+    // stopped Commit did after it wrote its records, whose file is at Q, unless newer records take it back
+    // (TakeBackMovesOfNewerRecords); and a move with the token of the run that is open. The page ends the run before it
+    // starts a Full Rescan (EndSyncRun), so that token is of this run. A move left for review does not wait.
     //
     // organization: the one organization that the Full Rescan covers, else null or empty. Only a move from or to its
     // folder is then cancelled: the run lists no other folder, so it could not ask for another move again. The others
     // wait as before, and the next Commit, or a Full Rescan that covers them, cancels them.
     //
-    // Local reads and writes only. When the working records, the journal of a stopped Commit or the kept lines cannot
-    // be read, nothing is cancelled and the error stops the Full Rescan.
+    // Local reads and writes only, but for a move that a stopped Commit did: whether newer records take it back is
+    // asked of the system folder (the checksum of the records file, then the old file). When the working records, the
+    // journal of a stopped Commit or the kept lines cannot be read, nothing is cancelled and the error stops the Full
+    // Rescan.
     private void SettleMovesBeforeFullRescan(string systemId, string organization)
     {
         if (!String.IsNullOrWhiteSpace(organization))
@@ -225,8 +227,10 @@ internal sealed partial class PortableStorage
             string workspaceRoot = LocalWorkspaceRoot(systemId),
                 run = ReadSyncRunToken(SyncRunPath(workspaceRoot));
             Dictionary<string, object> working = ReadLocalWorkspaceDatabase(workspaceRoot);
+            List<Dictionary<string, object>> stopped = PreviousJournalMoves(workspaceRoot);
+            TakeBackMovesForListing(systemId, stopped, ReadLocalEvidenceMap(systemId));
             HashSet<string> named = RecordPaths(working),
-                done = CommittedMoveMarkers(PreviousJournalMoves(workspaceRoot));
+                done = CommittedMoveMarkers(stopped);
             List<Dictionary<string, object>> earlier = records
                 .Values.Where(entry =>
                     HasPendingShareMove(entry)

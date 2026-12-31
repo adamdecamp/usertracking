@@ -52,7 +52,7 @@ internal sealed partial class PortableStorage
                         { "orphanCandidate", false },
                     }
             )
-            .Concat(plan.Orphans.Cast<object>())
+            .Concat(plan.Orphans.Concat(plan.Finished).Cast<object>())
             .ToArray();
     }
 
@@ -160,6 +160,8 @@ internal sealed partial class PortableStorage
     {
         foreach (Dictionary<string, object> orphan in plan.Orphans.ToArray())
         {
+            if (committed == plan.Committed && plan.TakenBack.Contains(orphan))
+                continue;
             requireLease();
             if (IsRedundantCopy(orphan, sharedRoot, named, WithoutLeftMoves(plan, records), committed))
             {
@@ -210,30 +212,6 @@ internal sealed partial class PortableStorage
         )
             return false;
         return IsCopyOfPresentFile(orphan, sharedRoot);
-    }
-
-    // The copy holds the bytes the earlier run wrote, and the file it was copied from is still there with the same bytes.
-    private static bool IsCopyOfPresentFile(Dictionary<string, object> orphan, string sharedRoot)
-    {
-        string relative = MapField(orphan, "destination"),
-            sha256 = MapField(orphan, "sha256");
-        try
-        {
-            return new[] { relative, MapField(orphan, "source") }
-                .Select(path => SafeRelativePath(sharedRoot, path))
-                .All(path => ShareFileExists(sharedRoot, path) && SamePath(ShareHash(path), sha256));
-        }
-        catch (InvalidDataException)
-        {
-            // Larger than any Document may be: it changed.
-            return false;
-        }
-        catch (Exception error)
-        {
-            if (!IsPerFileShareError(error))
-                throw;
-            return false;
-        }
     }
 
     // The copy a stopped Commit made for this move under a free archive name (start + _N) and did not record: it is still
@@ -415,6 +393,7 @@ internal sealed partial class PortableStorage
                     artifact["sha256"] = item.Sha256;
         }
         RecordShareMoveAudit(LocalWorkspaceRoot(systemId), plan);
+        WriteNamesTakenBack(plan);
         if (plan.MapChanged)
             WriteLocalEvidenceMap(systemId, records);
     }

@@ -405,19 +405,11 @@ internal sealed partial class PortableStorage
 
     // Whether SettleCommittedMoves (PortableShareMovesSettle.cs) has anything to do and may do it. Settling can retire
     // files in the system folder, so like every other writer it waits for the start-up checks. The checks are asked
-    // last: with no move waiting nothing is looked up. An old copy that waits to be removed counts while the journal of
-    // a stopped Commit is there: newer records can take its move back (TakeBackMovesOfNewerRecords).
+    // last: with no move waiting nothing is looked up.
     private bool MovesMaySettle(string systemId, LocalWorkspaceState state)
     {
         return state != null
-            && (
-                state.PendingMoveCount != 0
-                || state.MoveReviewCount != 0
-                || (
-                    state.RetirePendingCount != 0
-                    && File.Exists(LocalWorkspacePublicationPath(LocalWorkspaceRoot(systemId)))
-                )
-            )
+            && (state.PendingMoveCount != 0 || state.MoveReviewCount != 0)
             && StartChecksAllowWrites(systemId);
     }
 

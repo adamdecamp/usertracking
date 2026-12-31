@@ -8835,7 +8835,6 @@ internal sealed partial class PortableStorage : IDisposable
         if (bytes.LongLength > SyncIndexLimit)
             throw new InvalidDataException("A published-evidence organization shard exceeds its size limit.");
         AtomicWrite(path, bytes);
-        FailAfter("receipt-section-written");
         return new Dictionary<string, object>
         {
             { "organization", cleanOrganization },

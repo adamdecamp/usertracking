@@ -53,8 +53,8 @@ internal sealed partial class PortableStorage
             internal Action[] Files;
             internal int Next;
 
-            // The stop point between the last two files, which belong together; null when no two do.
-            internal string StopPoint;
+            // The stop point before each file, null for a file without one. Null when the files do not belong together.
+            internal string[] StopPoints;
             internal volatile bool Stop;
             internal volatile bool Failed;
             internal ExceptionDispatchInfo Error;
@@ -62,9 +62,20 @@ internal sealed partial class PortableStorage
             internal long Ticks;
             internal Thread Thread;
 
-            internal bool AtLastOfTwo
+            internal string StopPoint
             {
-                get { return StopPoint != null && Next == Files.Length - 1; }
+                get { return StopPoints == null ? null : StopPoints[Next]; }
+            }
+
+            // The files that a test's stop point left. stop: reaches each stop point first.
+            internal void WriteRest(bool stop)
+            {
+                for (; StopPoints != null && Next < Files.Length; Next++)
+                {
+                    if (stop && StopPoint != null)
+                        FailAfter(StopPoint);
+                    Files[Next]();
+                }
             }
         }
 
@@ -90,7 +101,7 @@ internal sealed partial class PortableStorage
         }
 
         // Writes files, in their order, on a thread of their own.
-        internal void Start(string step, List<Action> files, string stopPoint)
+        internal void Start(string step, List<Action> files, string[] stopPoints)
         {
             if (files.Count == 0)
                 return;
@@ -98,7 +109,7 @@ internal sealed partial class PortableStorage
             {
                 Step = step,
                 Files = files.ToArray(),
-                StopPoint = stopPoint,
+                StopPoints = stopPoints,
                 Times = commitTimes == null ? null : commitTimes.ForHelper(),
             };
             work.Thread = new Thread(() => Run(work)) { IsBackground = true, Name = "R.A.P.T.O.R. Commit " + step };
@@ -114,8 +125,8 @@ internal sealed partial class PortableStorage
             {
                 for (; work.Next < work.Files.Length; work.Next++)
                 {
-                    // A test asked for the stop point here: the thread of the Commit reaches it and writes the last file.
-                    if (work.AtLastOfTwo ? StopPointAsked(work.StopPoint) : work.Stop)
+                    // A test asked for the stop point here: the thread of the Commit reaches it and writes the rest.
+                    if (work.StopPoint != null ? StopPointAsked(work.StopPoint) : work.Stop)
                         return;
                     work.Files[work.Next]();
                 }
@@ -151,11 +162,7 @@ internal sealed partial class PortableStorage
                 works.RemoveAt(0);
                 if (work.Error != null)
                     work.Error.Throw();
-                if (work.AtLastOfTwo)
-                {
-                    FailAfter(work.StopPoint);
-                    work.Files[work.Next]();
-                }
+                work.WriteRest(true);
                 CommitStep(step);
             }
         }
@@ -203,14 +210,14 @@ internal sealed partial class PortableStorage
         {
             current = null;
             foreach (Work work in works)
-                work.Stop |= work.StopPoint == null;
+                work.Stop |= work.StopPoints == null;
             foreach (Work work in works)
             {
                 Ended(work);
-                if (work.Error == null && work.AtLastOfTwo)
+                if (work.Error == null)
                     try
                     {
-                        work.Files[work.Next]();
+                        work.WriteRest(false);
                     }
                     catch (Exception) { }
             }
@@ -279,15 +286,19 @@ internal sealed partial class PortableStorage
         byte[] written = null;
         files.Add(() => written = WritePublishedEvidenceCatalog(directory, list.References));
         files.Add(() => WritePublishedEvidenceChecksum(directory, written));
+        // A stop point after each section, and one before the checksum.
+        var stopPoints = new string[files.Count];
+        for (int index = 1; index < files.Count; index++)
+            stopPoints[index] = index == files.Count - 1 ? "receipt-list-before-checksum" : "receipt-section-written";
         if (beside != null)
         {
-            beside.Start("receipts", files, "receipt-list-before-checksum");
+            beside.Start("receipts", files, stopPoints);
             return;
         }
         for (int index = 0; index < files.Count; index++)
         {
-            if (index == files.Count - 1)
-                FailAfter("receipt-list-before-checksum");
+            if (stopPoints[index] != null)
+                FailAfter(stopPoints[index]);
             files[index]();
         }
     }

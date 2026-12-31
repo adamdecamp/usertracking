@@ -37,6 +37,30 @@ internal sealed partial class PortableStorage
         }
     }
 
+    // The copy holds the bytes the earlier run wrote, and the file it was copied from is still there with the same bytes.
+    private static bool IsCopyOfPresentFile(Dictionary<string, object> orphan, string sharedRoot)
+    {
+        string relative = MapField(orphan, "destination"),
+            sha256 = MapField(orphan, "sha256");
+        try
+        {
+            return new[] { relative, MapField(orphan, "source") }
+                .Select(path => SafeRelativePath(sharedRoot, path))
+                .All(path => ShareFileExists(sharedRoot, path) && SamePath(ShareHash(path), sha256));
+        }
+        catch (InvalidDataException)
+        {
+            // Larger than any Document may be: it changed.
+            return false;
+        }
+        catch (Exception error)
+        {
+            if (!IsPerFileShareError(error))
+                throw;
+            return false;
+        }
+    }
+
     // When the system is opened (ReviewShareMovesAfterRebase): true for a waiting move that stays as it is although the
     // records do not name its old name any more. The next Commit decides it:
     // - a restore, also one that a relabel gave another name, by the records alone;
@@ -64,7 +88,6 @@ internal sealed partial class PortableStorage
     {
         SetCommittedInJournal(
             workspaceRoot,
-            true,
             journal =>
             {
                 if (
@@ -79,162 +102,268 @@ internal sealed partial class PortableStorage
                             ShareMoveMarker(MapField(entry, "shareMoveId"), MapField(entry, "destination"))
                         )
                 );
-                return move => waiting.Contains(MarkerInJournal(move));
+                return move =>
+                    waiting.Contains(ShareMoveMarker(MapField(move, "moveId"), MapField(move, "destination")));
             }
         );
     }
 
-    // When the system is opened, or records are restored (SettleCommittedMoves): shared, the records in the system
-    // folder, can be newer than the ones the stopped Commit of this computer wrote, and name a Document again at the old
-    // name of a move which that Commit did. Another operator recorded the file there, or a backup was restored. While
-    // the old file is still there, that move is not taken for done any more, and the copy it made is a leftover that the
-    // next Commit removes (IsRedundantCopy):
-    // - a move that waits stays so, and the next Commit decides it as any other (RuleOfRecords): when the records still
-    //   name the old name then, it is cancelled with a line;
-    // - one that opening the system finished before, and whose old copy waits to be removed, is cancelled here, with
-    //   the same line. The file is at its old name again, so no record follows it to the new one.
-    // A record made on this computer is not looked at: it follows the file (FollowMoveOfStoppedCommit). The journal is
-    // written first: until the map is written too, the next opening finds the same.
-    private void TakeBackMovesOfNewerRecords(
-        string systemId,
-        Dictionary<string, Dictionary<string, object>> records,
-        Dictionary<string, object> before,
-        Dictionary<string, object> shared
-    )
+    private sealed partial class ShareMovePlan
     {
-        string workspaceRoot = LocalWorkspaceRoot(systemId);
-        var waiting = new HashSet<string>();
-        var finished = new Dictionary<string, Dictionary<string, object>>();
-        foreach (Dictionary<string, object> entry in records.Values)
-        {
-            bool waits = HasPendingShareMove(entry);
-            string source = MapField(entry, waits ? "shareSource" : "retireSource"),
-                destination = MapField(entry, "destination");
-            if (source == null || (waits ? !AppliesWithoutRecord(entry) : records.ContainsKey(source)))
-                continue;
-            HashSet<string> identity = ShareMoveIdentity(entry, before, source, MapField(entry, "retireSha256"));
-            if (!NamesOwnFile(shared, source, identity) || NamesOwnFile(shared, destination, identity))
-                continue;
-            if (waits)
-                waiting.Add(ShareMoveMarker(MapField(entry, "shareMoveId"), destination));
-            else
-                finished[NamesInJournal(source, destination)] = entry;
-        }
-        if (waiting.Count + finished.Count == 0)
-            return;
-        string root = Root(systemId);
-        Dictionary<string, object>[] taken = SetCommittedInJournal(
-            workspaceRoot,
-            false,
-            journal =>
-                move =>
-                    (
-                        waiting.Contains(MarkerInJournal(move))
-                        || finished.ContainsKey(NamesInJournal(MapField(move, "source"), MapField(move, "destination")))
-                    ) && IsOldFileThere(root, move)
-        );
-        var plan = new ShareMovePlan();
-        List<ShareMoveName> names = null;
-        foreach (Dictionary<string, object> move in taken)
-        {
-            Dictionary<string, object> entry;
-            string source = MapField(move, "source"),
-                destination = MapField(move, "destination");
-            if (!finished.TryGetValue(NamesInJournal(source, destination), out entry))
-                continue;
-            HashSet<string> identity = ShareMoveIdentity(entry, null, null, MapField(entry, "retireSha256"));
-            names = names ?? ReadShareMoveNames(workspaceRoot);
-            names.RemoveAll(name =>
-                SamePath(name.From, source) && SamePath(name.To, destination) && name.Identity.Any(identity.Contains)
-            );
-            foreach (ShareMoveName name in names)
-                if (SamePath(name.To, destination) && name.Identity.Any(identity.Contains))
-                    name.To = source;
-            ClearRetire(entry);
-            entry["shareSource"] = source;
-            RevertLedgerEntry(records, entry, null, null);
-            ForgetReceiptStamps(entry);
-            plan.Audit(
-                "move:" + source,
-                "COMMIT FILE MOVE CANCELLED: " + ShareMoveStillNamed + source,
-                MapField(move, "moveId")
-            );
-        }
-        if (names == null)
-            return;
-        RecordShareMoveAudit(workspaceRoot, plan);
-        WriteShareMoveNames(workspaceRoot, names);
-        WriteLocalEvidenceMap(systemId, records);
+        // The moves in a stopped Commit's journal that newer records take back (TakeBackMovesOfNewerRecords). Their copies
+        // are removed after the records file is written: until then the local evidence map can still name them.
+        public readonly HashSet<Dictionary<string, object>> TakenBack = new HashSet<Dictionary<string, object>>();
+
+        // The moves that opening the system finished and whose old copy still waits to be removed. The next journal lists
+        // them too, so newer records can take them back also after another Commit that stopped.
+        public readonly List<Dictionary<string, object>> Finished = new List<Dictionary<string, object>>();
+        public bool NamesTakenBack;
     }
 
-    // True when the old name of a move in the journal still has the file that Commit copied. A file that another program
-    // has open counts as that file: nothing is removed for it, and Commit reads it again.
-    private static bool IsOldFileThere(string sharedRoot, Dictionary<string, object> move)
+    // At Commit, before any move is planned: the records in the system folder that this Commit starts from
+    // (plan.Committed) can be newer than the ones that a stopped Commit of this computer wrote, and name a Document again
+    // at the old name of a move which that Commit did. Another operator recorded the file there, or a backup was
+    // restored. While the old file is still there, that move does not count as done any more, and the copy it made is a
+    // leftover (IsRedundantCopy):
+    // - a move that waits is decided as any other (RuleOfRecords): when the records still name the old name, and not the
+    //   new one, it is cancelled with a line;
+    // - one that opening the system finished, and whose old copy waits to be removed, is cancelled here on the same
+    //   condition, with the same line (TakeBackFinishedMove).
+    // Decided only here, because the records can change again before the Commit: a wrong backup is restored, then the right
+    // one. Until then the map and the journal keep the move as it was. The Full Rescan listings ask the same, and write
+    // nothing. A record made on this computer alone does not count: it follows the file (FollowMoveOfStoppedCommit).
+    // moves: those of that Commit's journal. database: the records about to be written; null when the ones in the system
+    // folder are not the starting point, as for a Commit that is sent again: nothing is taken back then.
+    private static void TakeBackMovesOfNewerRecords(
+        ShareMovePlan plan,
+        List<Dictionary<string, object>> moves,
+        string sharedRoot,
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> database
+    )
     {
-        string path = RecordedPathUnder(sharedRoot, MapField(move, "source"));
-        if (path == null || !ShareFileExists(sharedRoot, path))
-            return false;
+        foreach (Dictionary<string, object> move in moves.Where(item => MapFlag(item, "committed")))
+        {
+            Dictionary<string, object> entry = FinishedEntryOf(records, move);
+            HashSet<string> identity =
+                database == null ? null : IdentityInNewerRecords(sharedRoot, plan.Committed, records, move, entry);
+            if (
+                identity != null
+                && (entry == null || TakeBackFinishedMove(plan, records, database, move, entry, identity))
+            )
+            {
+                move["committed"] = false;
+                plan.TakenBack.Add(move);
+            }
+            else if (entry != null)
+                plan.Finished.Add(move);
+        }
+    }
+
+    // The entry of a move that opening the system finished (SettleCommittedMoves), while no Commit has tried to remove its
+    // old copy. Its file can have another waiting move by now. Null when there is none.
+    private static Dictionary<string, object> FinishedEntryOf(
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> move
+    )
+    {
+        return records.Values.FirstOrDefault(entry =>
+            SamePath(MapField(entry, "retireSource"), MapField(move, "source"))
+            && SamePath(MapField(entry, "shareSource") ?? MapField(entry, "destination"), MapField(move, "destination"))
+            && MapField(entry, "retireAttempts") == "0"
+        );
+    }
+
+    // The hashes of the Document of a move when committed names it at the move's old name and not at the new one, and the
+    // old name still has the file that the stopped Commit copied; else null. entry: from FinishedEntryOf. A file that
+    // another program has open counts as that file only for a record with a hash known for the Document. Nothing is
+    // removed for it, and Commit reads it again.
+    private static HashSet<string> IdentityInNewerRecords(
+        string sharedRoot,
+        Dictionary<string, object> committed,
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> move,
+        Dictionary<string, object> entry
+    )
+    {
+        string source = MapField(move, "source"),
+            sha256 = MapField(move, "sha256"),
+            path = RecordedPathUnder(sharedRoot, source);
+        if (
+            committed == null
+            || path == null
+            || !ArtifactsAt(committed, source).Any()
+            || !ShareFileExists(sharedRoot, path)
+        )
+            return null;
+        entry =
+            entry
+            ?? records.Values.FirstOrDefault(item => MapField(item, "shareMoveId") == MapField(move, "moveId"))
+            ?? new Dictionary<string, object>();
+        HashSet<string> identity = ShareMoveIdentity(entry, null, null, sha256);
+        bool read = false;
         try
         {
-            return SamePath(ShareHash(path), MapField(move, "sha256"));
+            read = SamePath(ShareHash(path), sha256);
+            if (!read)
+                return null;
+            identity.UnionWith(
+                ArtifactsAt(committed, source)
+                    .Select(artifact => MapField(artifact, "sha256"))
+                    .Where(hash => IsSha256(hash) && MatchesExpected(path, sha256, hash))
+            );
         }
         catch (InvalidDataException)
         {
             // Larger than any Document may be: another file.
-            return false;
+            return null;
         }
         catch (Exception error)
         {
             if (!IsPerFileShareError(error))
                 throw;
-            return true;
         }
+        return
+            (read ? NamesOwnFile(committed, source, identity) : GivesOwnHash(committed, source, identity))
+            && !NamesOwnFile(committed, MapField(move, "destination"), identity)
+            ? identity
+            : null;
     }
 
-    private static string MarkerInJournal(Dictionary<string, object> move)
+    // False, with nothing changed, when the records about to be written do not name the file at its old name any more, or
+    // name it at the new one or at that of a move that waits since: the move then stays done. When the restored
+    // Document got a move of its own, from the old name, its entry goes on with that move.
+    private static bool TakeBackFinishedMove(
+        ShareMovePlan plan,
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> database,
+        Dictionary<string, object> move,
+        Dictionary<string, object> entry,
+        HashSet<string> identity
+    )
     {
-        return ShareMoveMarker(MapField(move, "moveId"), MapField(move, "destination"));
+        string source = MapField(move, "source"),
+            destination = MapField(move, "destination"),
+            key = MapField(entry, "destination");
+        Dictionary<string, object> next = records.Values.FirstOrDefault(item =>
+            SamePath(MapField(item, "shareSource"), source)
+        );
+        if (
+            records.ContainsKey(source)
+            || (next == null ? !NamesOwnFile(database, source, identity) : !IsMoveOnlyEntry(next))
+            || NamesOwnFile(database, destination, identity)
+            || NamesOwnFile(database, key, identity)
+        )
+            return false;
+        if (HasPendingShareMove(entry))
+        {
+            plan.Audit(
+                "move:" + destination,
+                "COMMIT FILE MOVE CANCELLED: " + ShareMoveNotNamed + key,
+                MapField(entry, "shareMoveId")
+            );
+            RevertLedgerEntry(records, entry, null, null);
+        }
+        plan.Names.RemoveAll(name =>
+            SamePath(name.From, source) && SamePath(name.To, destination) && name.Identity.Any(identity.Contains)
+        );
+        foreach (ShareMoveName name in plan.Names)
+            if (SamePath(name.To, destination) && name.Identity.Any(identity.Contains))
+                name.To = source;
+        // A name that led to the old name already would now lead from it to itself.
+        plan.Names.RemoveAll(name => SamePath(name.From, name.To) && name.Sha256 == null);
+        plan.NamesTakenBack = plan.MapChanged = true;
+        ClearRetire(entry);
+        entry["shareSource"] = source;
+        RevertLedgerEntry(records, entry, null, null);
+        ForgetReceiptStamps(entry);
+        if (next != null && records.Remove(source))
+        {
+            foreach (string field in ShareMoveFields.Where(next.ContainsKey))
+                entry[field] = next[field];
+            entry["destination"] = MapField(next, "destination");
+            SetAliases(entry, Aliases(entry).Concat(Aliases(next)));
+            records[MapField(next, "destination")] = entry;
+        }
+        plan.Audit(
+            "move:" + source,
+            "COMMIT FILE MOVE CANCELLED: " + ShareMoveStillNamed + source,
+            MapField(move, "moveId")
+        );
+        return true;
     }
 
-    private static string NamesInJournal(string source, string destination)
+    // Before the map is written without a move that was taken back: its kept name goes first. Until the map is written
+    // too, the next Commit finds the same.
+    private void WriteNamesTakenBack(ShareMovePlan plan)
     {
-        return (source + "\n" + destination).ToUpperInvariant();
+        if (plan.NamesTakenBack)
+            WriteShareMoveNames(plan.LocalRoot, plan.Names);
     }
 
-    // Marks the chosen moves of a stopped Commit's journal as done (committed) or not, and returns them. choose: which
-    // ones, null for none. None, and the journal stays as it is, when a file cannot be read or written now.
-    private Dictionary<string, object>[] SetCommittedInJournal(
+    // For the Full Rescan (moves: those of the stopped Commit's journal, records: the map, both as read for this call
+    // only): what the next Commit decides about them, so the listing has the Document where the records name it.
+    // Nothing is written. Nothing changes while the last committed records are not those in the system folder, as after a
+    // Commit that stopped (as at Commit), or when either or the working records cannot be read: Commit decides.
+    private void TakeBackMovesForListing(
+        string systemId,
+        List<Dictionary<string, object>> moves,
+        Dictionary<string, Dictionary<string, object>> records
+    )
+    {
+        string workspaceRoot = LocalWorkspaceRoot(systemId),
+            committedHash;
+        var plan = new ShareMovePlan();
+        if (
+            !moves.Any(move => MapFlag(move, "committed"))
+            || !TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out plan.Committed, out committedHash)
+        )
+            return;
+        Dictionary<string, object> working;
+        try
+        {
+            string manifest = SystemFile(Root(systemId), ManifestFilename);
+            if (!SamePath(committedHash, ReadManifestChecksumHash(manifest, true)))
+                return;
+            working = ReadLocalWorkspaceDatabase(workspaceRoot);
+        }
+        catch (Exception)
+        {
+            return;
+        }
+        TakeBackMovesOfNewerRecords(plan, moves, Root(systemId), records, working);
+    }
+
+    // Marks the chosen moves of a stopped Commit's journal as done. choose: which ones, null for none. The journal stays as
+    // it is when a file cannot be read or written now.
+    private void SetCommittedInJournal(
         string workspaceRoot,
-        bool committed,
         Func<Dictionary<string, object>, Func<Dictionary<string, object>, bool>> choose
     )
     {
         string path = LocalWorkspacePublicationPath(workspaceRoot);
-        var none = new Dictionary<string, object>[0];
         try
         {
             if (!File.Exists(path))
-                return none;
+                return;
             Dictionary<string, object> journal = ObjectDictionary(
                 json.DeserializeObject(ReadProtectedLocalJson(path, "workspace-publication", JournalLimit))
             );
             Func<Dictionary<string, object>, bool> chosen = journal.ContainsKey("moves") ? choose(journal) : null;
             if (chosen == null)
-                return none;
+                return;
             Dictionary<string, object>[] moves = ObjectArray(journal["moves"])
                 .Select(ObjectDictionary)
                 .Where(move => !MapFlag(move, "orphanCandidate") && chosen(move))
                 .ToArray();
-            if (moves.All(move => MapFlag(move, "committed") == committed))
-                return moves;
+            if (moves.All(move => MapFlag(move, "committed")))
+                return;
             foreach (Dictionary<string, object> move in moves)
-                move["committed"] = committed;
+                move["committed"] = true;
             WriteProtectedLocalJson(path, "workspace-publication", json.Serialize(journal));
-            return moves;
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
         catch (InvalidDataException) { }
-        return none;
     }
 }

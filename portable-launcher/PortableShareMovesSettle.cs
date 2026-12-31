@@ -322,7 +322,6 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> before;
         string beforeHash;
         TryReadLocalWorkspaceBaseDatabase(LocalWorkspaceRoot(systemId), out before, out beforeHash);
-        TakeBackMovesOfNewerRecords(systemId, records, before, shared);
         var plan = new ShareMovePlan();
         List<ShareMoveName> names = null;
         List<Dictionary<string, object>> stopped = null;

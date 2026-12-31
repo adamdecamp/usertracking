@@ -28,6 +28,16 @@ internal static partial class PortableStorageTests
             RunShareMoveStoppedNewerRecord(parent, stop, opened, restored);
         foreach (bool replaced in new[] { false, true })
             RunShareMoveStoppedNewerRecordFileGone(parent, replaced);
+        foreach (string kind in new[] { "dropped", "relabel", "archive" })
+        {
+            foreach (string then in new[] { "", "scan", "back", "back-opened" })
+            foreach (bool opened in new[] { false, true })
+                RunShareMoveStoppedRestore(parent, kind, opened, then);
+            foreach (string then in new[] { "stopped", "stopped-map", "renamed", "relabelled" })
+                RunShareMoveStoppedRestore(parent, kind, true, then);
+        }
+        foreach (bool recorded in new[] { false, true })
+            RunShareMovePutBack(parent, recorded);
         RunShareMoveStoppedOtherRecords(parent);
         RunShareMoveStoppedOvertaken(parent);
         foreach (string stop in new[] { "publication-evidence-verified", "receipt-section-written" })
@@ -162,6 +172,206 @@ internal static partial class PortableStorageTests
                         + log
                 );
             }
+        }
+    }
+
+    // The newest backup whose records name path, or (named false) do not.
+    private static string BackupWith(MoveFixture fixture, string path, bool named)
+    {
+        return RepairBackups(fixture.Storage, fixture.SystemId)
+            .First(backup =>
+                Json.Serialize(
+                        (
+                            (Dictionary<string, object>)
+                                InvokePrivate(
+                                    fixture.Storage,
+                                    "VerifySnapshot",
+                                    Directory.GetFiles(fixture.Shared, backup, SearchOption.AllDirectories)[0]
+                                )
+                        )["database"]
+                    )
+                    .Contains(Json.Serialize(path).Trim('"')) == named
+            );
+    }
+
+    // A Document is archived and dropped from the records ("dropped"), or archived or relabelled with its record, and the
+    // Commit stops with the records written. Then a backup that names the old name is restored: the record and the file
+    // stay there, one line says so, and the copy at the new name goes, whether or not the system was opened before
+    // (opened). then: what comes between:
+    // - "scan": a Full Rescan, which lists the Document at its old name;
+    // - "back", "back-opened": it was the wrong backup. The one that the restore made is restored as well, and the
+    //   move stays done, with the file at its new name only. The system is opened between the two, or not;
+    // - "stopped", "stopped-map": another Commit stops before the restore, or the first one after it does;
+    // - "renamed": the moved file gets another waiting move before the restore;
+    // - "relabelled": the restored Document gets one after it, and goes to that name.
+    private static void RunShareMoveStoppedRestore(string parent, string kind, bool opened, string then)
+    {
+        string what = kind + (opened ? ", opened, " : ", ") + then;
+        MoveFixture fixture = NewMoveFixture(
+            parent,
+            "stopped-restore-" + kind + (opened ? "-o-" : "-") + (then.Length == 0 ? "once" : then)
+        );
+        using (fixture.Storage)
+        {
+            string moved;
+            byte[] bytes;
+            Dictionary<string, object> artifact;
+            if (kind == "dropped")
+                artifact = StopDroppedArchive(fixture, "publication-manifest-committed", out moved, out bytes);
+            else
+            {
+                CommitDocument(fixture, "Stays");
+                artifact = CommitDocument(fixture, "Dropped");
+                string from = (string)artifact["path"];
+                bytes = File.ReadAllBytes(SharePath(fixture, from));
+                moved = kind == "archive" ? ArchivePath(fixture, artifact) : DocumentPath("Relabelled");
+                Queue(fixture, from, moved, kind, (string)artifact["sha256"]);
+                PointArtifact(artifact, moved);
+                SaveRecords(fixture);
+                StopCommit(fixture, "publication-manifest-committed");
+                PointArtifact(artifact, from);
+            }
+            string source = (string)artifact["path"],
+                place = source;
+            // The rename of a recorded file is left for review by the restore, whose records do not name that file.
+            int reviews = then == "renamed" && kind != "dropped" ? 1 : 0;
+            if (opened)
+                fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+            if (then == "renamed")
+                Queue(fixture, moved, moved.Replace("/Sample_", "/Renamed_"), "rename", null);
+            if (then == "stopped")
+                StopOpenedCommit(fixture, "moves-staging");
+            fixture.Storage.Restore(fixture.SystemId, "system-1", BackupWith(fixture, source, true));
+            if (then == "back-opened")
+                fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+            if (then.StartsWith("back", StringComparison.Ordinal))
+            {
+                fixture.Storage.Restore(fixture.SystemId, "system-1", BackupWith(fixture, source, false));
+                place = moved;
+            }
+            if (then == "stopped-map")
+                StopOpenedCommit(fixture, "publication-prepared");
+            if (then == "scan")
+            {
+                RunFullRescan(fixture);
+                var rows = RowsOf(fixture, () => FullScanItems(fixture.Storage, fixture.SystemId, null));
+                Assert(
+                    rows.ContainsKey(source) && !rows.ContainsKey(moved),
+                    "A Full Rescan lists the Document at its old name (" + what + "): " + String.Join(", ", rows.Keys)
+                );
+            }
+            if (then == "relabelled")
+            {
+                place = DocumentPath("Next");
+                Queue(fixture, source, place, "relabel", (string)artifact["sha256"]);
+                PointArtifact(artifact, place);
+                if (kind == "dropped")
+                    fixture.Artifacts.Add(artifact);
+                SaveRecords(fixture);
+            }
+            for (int commit = 1; commit <= 2; commit++)
+            {
+                string[] paths = PublishOpened(fixture),
+                    files = Directory
+                        .GetFiles(
+                            Path.Combine(fixture.Shared, "Organizations"),
+                            "*.pdf.zip",
+                            SearchOption.AllDirectories
+                        )
+                        .Where(file => File.ReadAllBytes(file).SequenceEqual(bytes))
+                        .Select(file => file.Substring(fixture.Shared.Length + 1).Replace('\\', '/'))
+                        .ToArray();
+                string log = LoggedMoves(fixture);
+                Assert(
+                    files.SequenceEqual(new[] { place })
+                        && paths.Length == (kind == "dropped" && place == moved ? 1 : 2)
+                        && (paths.Length == 1 || paths.Contains(place))
+                        && ReviewItems(fixture).Length == reviews
+                        && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                        && log.Contains("CANCELLED: records still name " + source)
+                            == (place != moved && (opened || then != "scan"))
+                        && AuditActions(fixture)
+                            .Any(line => line.Contains("BEFORE FULL RESCAN") && line.Contains(source))
+                            == (then == "scan" && !opened),
+                    "The file is only where the records say ("
+                        + what
+                        + ", Commit "
+                        + commit
+                        + "): "
+                        + String.Join(", ", paths)
+                        + " | "
+                        + String.Join(", ", files)
+                        + " | "
+                        + log
+                        + " | "
+                        + Json.Serialize(ReviewItems(fixture))
+                );
+            }
+        }
+    }
+
+    // As PublishOpened, for a Commit that stops.
+    private static void StopOpenedCommit(MoveFixture fixture, string at)
+    {
+        bool stopped = false;
+        SweepWatch(
+            stage =>
+            {
+                if (stage != at)
+                    return;
+                stopped = true;
+                throw new IOException(SweepStop);
+            },
+            () => RefusalMessage(() => PublishOpened(fixture))
+        );
+        Assert(stopped, "The Commit stops at " + at + ".");
+    }
+
+    // This computer archived a Document, dropped from the records or with its record (recorded), and the Commit ended.
+    // Another operator then puts the same file back at the old name and records it there with its hash. The next Commit
+    // of this computer leaves that record at that file.
+    private static void RunShareMovePutBack(string parent, bool recorded)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "archive-put-back" + (recorded ? "-recorded" : ""));
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Stays");
+            Dictionary<string, object> document = CommitDocument(fixture, "Dropped"),
+                back = new Dictionary<string, object>(document);
+            string source = (string)document["path"],
+                archived = ArchivePath(fixture, document);
+            byte[] bytes = File.ReadAllBytes(SharePath(fixture, source));
+            QueueMove(
+                fixture.Storage,
+                fixture.SystemId,
+                source,
+                archived,
+                "archive",
+                fixture.Today,
+                (string)document["sha256"],
+                recorded
+            );
+            if (recorded)
+                PointArtifact(document, archived);
+            else
+                fixture.Artifacts.Remove(document);
+            Publish(fixture);
+            Assert(!File.Exists(SharePath(fixture, source)), "The archive ended.");
+            File.WriteAllBytes(SharePath(fixture, source), bytes);
+            OtherUserCommitted(fixture, parent, back);
+            var database =
+                (Dictionary<string, object>)
+                    Decode(fixture.Storage.VerifyLatest(fixture.SystemId, "system-1"))["manifest"];
+            ((Dictionary<string, object>)((object[])database["users"])[0])["middle"] = "Edited";
+            PublishDatabase(fixture, database);
+            string[] paths = ReadOnlyPaths(fixture);
+            Assert(
+                paths.Count(path => path == source) == 1
+                    && paths.Count(path => path == archived) == (recorded ? 1 : 0)
+                    && File.ReadAllBytes(SharePath(fixture, source)).SequenceEqual(bytes)
+                    && File.ReadAllBytes(SharePath(fixture, archived)).SequenceEqual(bytes),
+                "A record of a file that was put back stays with it (" + recorded + "): " + String.Join(", ", paths)
+            );
         }
     }
 
