@@ -844,7 +844,9 @@ export default function Home() {
     backgroundCommitOffered = useRef(new Set<string>()),
     commitHandedOff = useRef(new Set<string>()),
     syncReviewBases = useRef(new Map<string, Promise<string>>()).current,
-    syncReviewWrites = useRef(createKeyedSerialQueue()).current;
+    syncReviewWrites = useRef(createKeyedSerialQueue()).current,
+    // The saves that the records of this render include; a Commit asks whether there was another since.
+    savedChanges = commitSaves.changes();
   useEffect(
     () =>
       installGlobalErrorReporting(async (context, error) => {
@@ -1189,7 +1191,7 @@ export default function Home() {
       clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- disconnectForInactivity is redefined every render; as a dependency it would restart the idle and lease timers on every render
-  }, [accessMode, sessionId, sessionState, systems, users]);
+  }, [accessMode, sessionId, sessionState, systems, users, savedChanges]);
   // A Full Access loss warning belongs to the session that had it: leaving Full Access or the active session clears it,
   // so a later Full Access session starts without it (adjusting state during render, as React recommends).
   const [fullAccessWasActive, setFullAccessWasActive] = useState(fullAccessActive);
@@ -2372,6 +2374,7 @@ export default function Home() {
   ): Promise<PreparedPublishResponse> {
     return commitSaves.commit(
       systemId,
+      savedChanges,
       async () =>
         (await systemCommitState(nextSystems, nextUsers, systemId)).stateHash ===
         committedStateHashes.current.get(systemId),
@@ -2746,7 +2749,7 @@ export default function Home() {
       window.removeEventListener('pagehide', closing);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- prepareShutdown is redefined every render; as a dependency it would re-register the listeners on every render
-  }, [accessMode, systems, users, recognitionAliases, sessionId, sessionState]);
+  }, [accessMode, systems, users, recognitionAliases, sessionId, sessionState, savedChanges]);
   /**
    * Maps the system folder. R.A.P.T.O.R. keeps one information system per computer: `replace` opens another system's folder
    * in its place. That asks first and, in Full Access, publishes the current system's pending changes and maps the new folder
@@ -8320,6 +8323,7 @@ export default function Home() {
                 system={system}
                 organizations={orgs}
                 existingUsers={users.filter(item => item.systemId === system.id)}
+                beforeStore={() => commitSaves.refuseWhileRunning(system.id)}
                 onAdd={async u => {
                   const root = rootFor(u.systemId);
                   if (!root) throw new Error('The system folder is not mapped.');
@@ -8376,6 +8380,7 @@ export default function Home() {
                 onInitialSaarUsed={() => setHandoffSaar(undefined)}
                 system={systems.find(s => s.id === activeUser.systemId) ?? system}
                 organizations={orgs}
+                beforeStore={() => commitSaves.refuseWhileRunning(activeUser.systemId)}
                 onSave={saveUser}
                 onSaved={() => {
                   setCloseAfterFiling(saarReturn);

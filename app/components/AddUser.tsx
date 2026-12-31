@@ -41,6 +41,7 @@ import {
 } from '../application/extraction-provenance';
 import {appendAudit, currentActor, reportOperationalError, rootFor} from '../storage-session';
 import {warnAuditFailure} from '../system-storage';
+import {refusalAfterStoring} from '../application/commit-save-guard';
 import {storeEvidenceArtifact, validateManualEvidenceSelection} from '../evidence-storage';
 import {showOperationalError, uid, validEmail} from '../page-helpers';
 
@@ -48,6 +49,7 @@ export function AddUser({
   system,
   organizations = [],
   existingUsers = [],
+  beforeStore,
   onAdd,
   initialSaar,
   onInitialSaarUsed
@@ -57,6 +59,8 @@ export function AddUser({
   /** The user records already in this system, Active and Disabled. */
   existingUsers?:
     readonly Pick<UserRecord, 'email' | 'last' | 'first' | 'organization' | 'disabled' | 'accountStatus'>[] | undefined;
+  /** Throws while a Commit runs, which would refuse the new user: called before each document is stored. */
+  beforeStore: () => void;
   /** Saves the new user in the records and closes this window; throws when it could not be saved. */
   onAdd: (u: UserRecord) => Promise<void>;
   /** A completed SAAR handed over from SAAR Requests > File on User Record / Add User and File SAAR. */ initialSaar?:
@@ -287,6 +291,7 @@ export function AddUser({
       return;
     }
     setSaving(true);
+    const artifacts: Artifact[] = [];
     try {
       const decision = manualAddEvidenceGate({
           requiredKinds: fileKinds,
@@ -327,10 +332,11 @@ export function AddUser({
       const emailSource = saarEmail.email
           ? 'verified from the uploaded SAAR'
           : 'entered manually because the uploaded SAAR Official Email field was blank or invalid',
-        artifacts: Artifact[] = [],
         user: UserRecord = {...u, organization: existingOrganizationName(u.organization, organizations)};
-      for (const {kind, file} of uploaded)
+      for (const {kind, file} of uploaded) {
+        beforeStore();
         artifacts.push(await storeEvidenceArtifact(root, user, kind, file, 'Manual Add'));
+      }
       const cleanJustification = oneLine(decision.justification),
         overrideDetail = decision.overrideApplied
           ? `; missing evidence override for ${decision.missingKinds.join(', ')}; justification: ${cleanJustification}`
@@ -368,7 +374,7 @@ export function AddUser({
       }
       await showOperationalError(
         `Add user failed for ${u.last || 'unknown'}, ${u.first || 'unknown'}.`,
-        error,
+        refusalAfterStoring(error, artifacts, 'add the user again'),
         system.id,
         {fallback: 'Unable to validate and store the uploaded PDF evidence.'}
       );

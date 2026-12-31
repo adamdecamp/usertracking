@@ -62,7 +62,10 @@ test('missing supporting evidence does not change the single-SAAR storage path',
     addUser,
     /const uploaded=fileKinds\.flatMap\(kind=>\{const file=uploads\[kind\];return file\?\[\{kind,file\}\]:\[\]\}\)/
   );
-  assert.match(addUser, /for\(const\{kind,file\} of uploaded\)artifacts\.push\(await storeEvidenceArtifact/);
+  assert.match(
+    addUser,
+    /for\(const\{kind,file\} of uploaded\)\{beforeStore\(\);artifacts\.push\(await storeEvidenceArtifact/
+  );
   assert.match(addUser, /missing evidence override/);
 });
 
@@ -82,7 +85,7 @@ test('manual disable stores a disabled-name SAAR now and archives it with the ot
   );
   assert.match(
     page,
-    /if\(saar\)replacements\.set\('SAAR',await storeEvidenceArtifact\(root,draft,'SAAR',saar,'Manual Update',disabling\)\)/
+    /if\(saar\)\{beforeStore\(\);replacements\.set\('SAAR',await storeEvidenceArtifact\(root,draft,'SAAR',saar,'Manual Update',disabling\)\)/
   );
   assert.match(page, /moves=disabling\?\[newPendingEvidenceMove\('archive-user',draft,currentActor\(\)\)\]/);
   assert.match(page, /queued its evidence files for the organization Archive at the next Commit/);

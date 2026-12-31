@@ -71,6 +71,7 @@ import {falseEmailHistoryNote} from '../application/change-history-notes';
 import {IndividualEmailCc} from './IndividualEmailCc';
 import {newPendingEvidenceMove, type PendingEvidenceMove} from '../domain/pending-evidence-moves';
 import {appendAudit, currentActor, rootFor, trackerWindow} from '../storage-session';
+import {refusalAfterStoring} from '../application/commit-save-guard';
 import {storeEvidenceArtifact, validateManualEvidenceSelection} from '../evidence-storage';
 import {baseKinds, showOperationalError, uid, validEmail} from '../page-helpers';
 import {baseRequirementKinds} from '../user-requirements';
@@ -87,6 +88,7 @@ export function UserModal({
   user,
   system,
   organizations,
+  beforeStore,
   onSave,
   onSaved,
   onEditInfo,
@@ -107,6 +109,8 @@ export function UserModal({
   onSaved: () => void;
   system: SystemRecord;
   organizations: string[];
+  /** Throws while a Commit runs, which would refuse the update: called before each document is stored. */
+  beforeStore: () => void;
   onSave: (u: UserRecord, action: string, uploaded?: Artifact[], moves?: PendingEvidenceMove[]) => Promise<void>;
   onEditInfo: (
     user: UserRecord,
@@ -725,17 +729,20 @@ export function UserModal({
     )
       return;
     setSaving(true);
+    const replacements = new Map<string, Artifact>();
     try {
       if (!user.email.trim() && draft.email.trim() && !emailUpdateReady) throw new Error(missingEmailUpdate.reason);
       // File moves wait for Session Commit; only uploads are stored now.
-      const disabling = statusChange && !user.disabled,
-        replacements = new Map<string, Artifact>();
+      const disabling = statusChange && !user.disabled;
       for (const [kind, file] of Object.entries(uploads)) {
         if (kind === 'SAAR' && saar) continue;
+        beforeStore();
         replacements.set(kind, await storeEvidenceArtifact(root, draft, kind, file, 'Manual Update'));
       }
-      if (saar)
+      if (saar) {
+        beforeStore();
         replacements.set('SAAR', await storeEvidenceArtifact(root, draft, 'SAAR', saar, 'Manual Update', disabling));
+      }
       const restoreQueued = reactivating && !replacements.has('SAAR'),
         moves = disabling
           ? [newPendingEvidenceMove('archive-user', draft, currentActor())]
@@ -822,9 +829,12 @@ export function UserModal({
       );
       onSaved();
     } catch (error) {
-      await showOperationalError(`User update failed for ${user.last}, ${user.first}.`, error, system.id, {
-        fallback: 'Unable to store the updated documents.'
-      });
+      await showOperationalError(
+        `User update failed for ${user.last}, ${user.first}.`,
+        refusalAfterStoring(error, [...replacements.values()]),
+        system.id,
+        {fallback: 'Unable to store the updated documents.'}
+      );
     } finally {
       setSaving(false);
     }

@@ -15,7 +15,7 @@ test('Add User refuses an Official Email another user in the system already has,
   assert.ok(check < addUser.indexOf('storeEvidenceArtifact(root,'), 'it runs before any evidence is stored');
   assert.match(
     readPageSource(),
-    /<AddUser system=\{system\} organizations=\{orgs\} existingUsers=\{users\.filter\(item=>item\.systemId===system\.id\)\} onAdd=/
+    /<AddUser system=\{system\} organizations=\{orgs\} existingUsers=\{users\.filter\(item=>item\.systemId===system\.id\)\} beforeStore=\{\(\)=>commitSaves\.refuseWhileRunning\(system\.id\)\} onAdd=/
   );
 });
 
