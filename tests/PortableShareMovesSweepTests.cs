@@ -17,6 +17,8 @@ using System.Text.RegularExpressions;
 // stop point and goes on from them in a new launcher, as after a power loss.
 //
 // Test-PortableStorage.ps1 runs a fixed part of the cases that still covers every stop point (SweepShipped).
+// All the cases are more than 300,000 and take days, so a larger check before a merge runs one part of a hundred
+// (=full:7/100, about 3,100 cases) and says which.
 // With RAPTOR_MOVE_SWEEP set, only the sweep runs: =shipped runs that part, =full:1/8 the first of eight equal parts of
 // all the cases (=full:1/8:restore-saar the same of one kind of move only), and =case:plain/archive/move-copy the cases
 // whose name starts with that text (archive-user, archive-panel, archive-file and archive-deleted are archives;
