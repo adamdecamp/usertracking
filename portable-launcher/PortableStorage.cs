@@ -5372,48 +5372,17 @@ internal sealed partial class PortableStorage : IDisposable
                     bool supported =
                         filename.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
                         || filename.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+                    bool waits = RetentionWaits(localWorkspace, root, source);
                     if (!supported)
                     {
                         if (current.Item3 || HasReworkMarker(filename) || IsRootControlFile(root, source))
                             continue;
+                        if (waits && IsOfficeLockFile(filename))
+                            continue;
                         scanned++;
                         try
                         {
-                            Tuple<string, string> orgLocation = OrganizationStorageLocation(root, source);
-                            string directory = orgLocation.Item1;
-                            string destination = UniqueDestination(
-                                    directory,
-                                    WithReworkMarker(Path.GetFileName(source)),
-                                    held
-                                ),
-                                sourceHash = Sha256Bytes(File.ReadAllBytes(source)),
-                                transaction = BeginTransaction(root, "rework", source, destination, sourceHash, "");
-                            File.Move(source, destination);
-                            FailAfter("rework-retention-move");
-                            if (
-                                !MoveKeepsContents(root, source, destination)
-                                && !String.Equals(
-                                    sourceHash,
-                                    Sha256Bytes(File.ReadAllBytes(destination)),
-                                    StringComparison.OrdinalIgnoreCase
-                                )
-                            )
-                                throw new InvalidDataException(
-                                    "The unaccepted-file REWORK rename failed its SHA-256 integrity check."
-                                );
-                            CompleteTransaction(transaction);
-                            moved.Add(
-                                new Dictionary<string, object>
-                                {
-                                    { "source", Relative(root, source).Replace(Path.DirectorySeparatorChar, '/') },
-                                    {
-                                        "archived",
-                                        Relative(root, destination).Replace(Path.DirectorySeparatorChar, '/')
-                                    },
-                                    { "bucket", "Unaccepted File Format" },
-                                    { "evidenceDate", "Not Applicable" },
-                                }
-                            );
+                            moved.Add(ReworkUnacceptedFile(systemId, root, source, waits, held));
                         }
                         catch (Exception error)
                         {
@@ -5426,10 +5395,18 @@ internal sealed partial class PortableStorage : IDisposable
                     if (
                         HasReworkMarker(filename)
                         && effectiveSource.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                        && !(waits && current.Item3)
                     )
                     {
                         try
                         {
+                            if (waits)
+                            {
+                                Dictionary<string, object> extraction = ExtractRetentionZip(systemId, root, source);
+                                if (extraction != null)
+                                    moved.Add(extraction);
+                                continue;
+                            }
                             string original = Relative(root, effectiveSource).Replace(Path.DirectorySeparatorChar, '/');
                             string extractedPath = ExtractEvidenceZip(
                                 root,
@@ -5444,16 +5421,13 @@ internal sealed partial class PortableStorage : IDisposable
                             effectiveSource = extractedPath;
                             filename = Path.GetFileName(extractedPath);
                             moved.Add(
-                                new Dictionary<string, object>
-                                {
-                                    { "source", original },
-                                    {
-                                        "archived",
-                                        Relative(root, extractedPath).Replace(Path.DirectorySeparatorChar, '/')
-                                    },
-                                    { "bucket", "Rework Extraction" },
-                                    { "evidenceDate", "Not Applicable" },
-                                }
+                                RetentionRow(
+                                    original,
+                                    RetentionName(root, extractedPath),
+                                    "Rework Extraction",
+                                    "Not Applicable",
+                                    false
+                                )
                             );
                         }
                         catch (Exception error)
@@ -5497,88 +5471,32 @@ internal sealed partial class PortableStorage : IDisposable
                     }
                     try
                     {
+                        string dated = evidenceDate.HasValue
+                            ? evidenceDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                            : "Permanent SAAR";
                         if (localWorkspace)
                         {
                             string original = LocalPublicEvidencePath(systemId, effectiveSource),
-                                archived = StageLocalArchive(systemId, effectiveSource, null);
-                            moved.Add(
-                                new Dictionary<string, object>
-                                {
-                                    { "source", original },
-                                    { "archived", archived },
-                                    {
-                                        "bucket",
-                                        saar ? "Permanent SAAR"
-                                        : insideSuperseded ? "Superseded"
-                                        : today
-                                    },
-                                    {
-                                        "evidenceDate",
-                                        evidenceDate.HasValue
-                                            ? evidenceDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-                                            : "Permanent SAAR"
-                                    },
-                                }
-                            );
+                                archived = StageLocalArchive(systemId, effectiveSource, null),
+                                localBucket = saar ? "Permanent SAAR"
+                                : insideSuperseded ? "Superseded"
+                                : today;
+                            moved.Add(RetentionRow(original, archived, localBucket, dated, false));
                             continue;
                         }
-                        Tuple<string, string> orgLocation = OrganizationStorageLocation(root, effectiveSource);
+                        // A dated repair is never older than five years, so it goes to the folder of this day.
                         bool permanentSaar = disabledSaar || archivedSaar;
-                        string bucket =
-                            permanentSaar ? "Permanent SAAR"
-                            : evidenceDate.HasValue && evidenceDate.Value < DateTime.UtcNow.Date.AddYears(-5)
-                                ? "Superseded"
-                            : DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                        string directory = permanentSaar
-                                ? Path.Combine(orgLocation.Item1, SafePart(orgLocation.Item2, 60) + " SAAR Archive")
-                                : Path.Combine(orgLocation.Item1, SafePart(orgLocation.Item2, 60) + " Archive", bucket),
-                            destination;
-                        Directory.CreateDirectory(directory);
-                        destination = UniqueArchivePath(
-                            root,
-                            LocalWorkspaceRoot(systemId),
-                            directory,
-                            Relative(root, directory),
-                            filename,
-                            held
-                        );
-                        string sourceHash = Sha256Bytes(File.ReadAllBytes(effectiveSource)),
-                            transaction = BeginTransaction(
-                                root,
-                                "retention-preflight",
-                                effectiveSource,
-                                destination,
-                                sourceHash,
-                                ""
-                            );
-                        File.Move(effectiveSource, destination);
-                        FailAfter("rework-retention-move");
-                        if (
-                            !MoveKeepsContents(root, effectiveSource, destination)
-                            && !String.Equals(
-                                sourceHash,
-                                Sha256Bytes(File.ReadAllBytes(destination)),
-                                StringComparison.OrdinalIgnoreCase
-                            )
-                        )
-                            throw new InvalidDataException(
-                                "The Archive preflight evidence failed its SHA-256 integrity check."
-                            );
-                        CompleteTransaction(transaction);
                         moved.Add(
-                            new Dictionary<string, object>
-                            {
-                                { "source", Relative(root, effectiveSource).Replace(Path.DirectorySeparatorChar, '/') },
-                                { "archived", Relative(root, destination).Replace(Path.DirectorySeparatorChar, '/') },
-                                { "bucket", bucket },
-                                {
-                                    "evidenceDate",
-                                    evidenceDate.HasValue
-                                        ? evidenceDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-                                    : permanentSaar ? "Permanent SAAR"
-                                    : "Recognized Filename Year"
-                                },
-                            }
+                            ArchiveRetentionFile(
+                                systemId,
+                                root,
+                                effectiveSource,
+                                permanentSaar,
+                                permanentSaar ? "Permanent SAAR" : today,
+                                dated,
+                                waits,
+                                held
+                            )
                         );
                     }
                     catch (Exception error)
@@ -5678,8 +5596,9 @@ internal sealed partial class PortableStorage : IDisposable
                     )
                 );
                 retentionTimer.Stop();
+                // A move that waits for Commit, and a PDF extracted into the local copy, leave the system folder as listed.
                 int mutations =
-                    ObjectArray(retention["moved"]).Length
+                    ObjectArray(retention["moved"]).Count(item => !MapFlag(ObjectDictionary(item), "queued"))
                     + ObjectArray(retention["compressed"]).Length
                     + ObjectArray(retention["deleted"]).Length;
                 bool snapshotInvalidated = mutations > 0;
@@ -6047,6 +5966,24 @@ internal sealed partial class PortableStorage : IDisposable
         };
     }
 
+    // The name of the PDF in the ZIP at source, which is valid evidence, with marker.
+    private static string ExtractedPdfName(string source, string marker)
+    {
+        string embeddedName,
+            sourceName = SafePart(Path.GetFileName(source), 180);
+        using (Stream input = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        using (var archive = new ZipArchive(input, ZipArchiveMode.Read, false))
+            embeddedName = Path.GetFileName(
+                archive.Entries.Single(entry => !entry.FullName.EndsWith("/", StringComparison.Ordinal)).FullName
+            );
+        string filename = sourceName.EndsWith(".pdf.zip", StringComparison.OrdinalIgnoreCase)
+            ? sourceName.Substring(0, sourceName.Length - 4)
+            : SafePart(embeddedName, 180);
+        if (!filename.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            filename = SafePart(Path.GetFileNameWithoutExtension(filename), 175) + ".pdf";
+        return marker != null ? WithReworkMarker(filename) : filename;
+    }
+
     private string ExtractEvidenceZip(
         string root,
         string source,
@@ -6063,20 +6000,7 @@ internal sealed partial class PortableStorage : IDisposable
             throw new InvalidDataException(
                 String.IsNullOrWhiteSpace(validationError) ? "The selected ZIP evidence is invalid." : validationError
             );
-        string embeddedName,
-            sourceName = SafePart(Path.GetFileName(source), 180);
-        using (Stream input = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-        using (var archive = new ZipArchive(input, ZipArchiveMode.Read, false))
-            embeddedName = Path.GetFileName(
-                archive.Entries.Single(entry => !entry.FullName.EndsWith("/", StringComparison.Ordinal)).FullName
-            );
-        string filename = sourceName.EndsWith(".pdf.zip", StringComparison.OrdinalIgnoreCase)
-            ? sourceName.Substring(0, sourceName.Length - 4)
-            : SafePart(embeddedName, 180);
-        if (!filename.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
-            filename = SafePart(Path.GetFileNameWithoutExtension(filename), 175) + ".pdf";
-        if (marker != null)
-            filename = WithReworkMarker(filename);
+        string filename = ExtractedPdfName(source, marker);
         bool extracted;
         string destination = ExtractedPdfPath(directory, filename, EvidencePdfSha256(source), held, out extracted);
         RequireExtractedPdfFits(root, destination, noteLength);

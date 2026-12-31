@@ -13,8 +13,9 @@ using System.Linq;
 // local copy, under the REWORK name and recorded there: a new Document; in rework-same that PDF has the bytes of the
 // marked one, and in rework-same-back it is put at the old name. rework-zip-fixed is rework-zip-waiting and then the
 // corrected PDF, filed and recorded in the folder the ZIP moves to; in rework-zip-back it goes to the folder the ZIP is
-// in. Commit would store it under a name the ZIP has, so it gets another one. The PDFs are Filed and Spare, which
-// records name, and Loose, which none does; the ZIPs are the sweep's other Documents.
+// in. Commit would store it under a name the ZIP has, so it gets another one. rework-unsupported is what Archive
+// Preflight queues for a file that is neither a PDF nor a ZIP (PortableRetentionQueue.cs). The PDFs are Filed and Spare,
+// which records name, and Loose, which none does; Memo is that other file; the ZIPs are the sweep's other Documents.
 internal static partial class PortableStorageTests
 {
     private static readonly string[] SweepPdfReworks =
@@ -26,6 +27,7 @@ internal static partial class PortableStorageTests
         "rework-fixed",
         "rework-same",
         "rework-same-back",
+        "rework-unsupported",
     };
     private static readonly string[] SweepReworks =
     {
@@ -36,12 +38,13 @@ internal static partial class PortableStorageTests
         "rework-fixed",
         "rework-same",
         "rework-same-back",
+        "rework-unsupported",
         "rework-zip-waiting",
         "rework-zip-relabel",
         "rework-zip-fixed",
         "rework-zip-back",
     };
-    private static readonly string[] SweepPdfDocuments = { "Filed", "Spare", "Loose" };
+    private static readonly string[] SweepPdfDocuments = { "Filed", "Spare", "Loose", "Memo" };
 
     // Each once with a scenario that shows it: a plain move, a name taken on the system folder only, a second waiting
     // move, a changed file, and a file no record names. The page that did not save the rework also has it with the name
@@ -55,6 +58,7 @@ internal static partial class PortableStorageTests
         new[] { "two", "rework-zip-fixed" },
         new[] { "changed", "rework-zip-relabel" },
         new[] { "released", "rework-pdf" },
+        new[] { "plain", "rework-unsupported" },
     };
 
     // A PDF has no container of its own, so the scenarios about one do not have the PDF kinds. The page has no record of
@@ -76,15 +80,18 @@ internal static partial class PortableStorageTests
         bool held = SweepHeldKinds.Contains(item.Kind),
             pdf = SweepPdfReworks.Contains(item.Kind) || (held && item.Kind != "held-with-receipt");
         string main =
-            !pdf ? item.Scenario.Main
+            item.Kind == "rework-unsupported" ? "Memo"
+            : !pdf ? item.Scenario.Main
             : item.Scenario.Main == "Released" ? "Loose"
             : "Filed";
         return item.Scenario.Second ? new[] { main, pdf && !held ? "Spare" : "Beta" } : new[] { main };
     }
 
+    // Not a ZIP: a PDF, or Memo.
     private static bool IsSweepPdf(string path)
     {
-        return path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
+        return path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".docx", StringComparison.OrdinalIgnoreCase);
     }
 
     // Under any name it is given, such as with REWORK_ in front or _1 after it.
@@ -96,7 +103,8 @@ internal static partial class PortableStorageTests
 
     private static string SweepPdfPath(string name)
     {
-        return SweepFolder + ReworkPdfName(name);
+        return SweepFolder
+            + (name == "Memo" ? Path.ChangeExtension(ReworkPdfName(name), ".docx") : ReworkPdfName(name));
     }
 
     // The PDFs, on the system folder only; the records name two of them.
@@ -104,8 +112,8 @@ internal static partial class PortableStorageTests
     {
         foreach (string name in SweepPdfDocuments)
         {
-            AddSharedPdf(fixture, name);
-            if (name != "Loose")
+            AddSharedPdf(fixture, name, SweepPdfPath(name));
+            if (name != "Loose" && name != "Memo")
                 SweepRecord(database, name, SweepPdfPath(name), SharedSha256(fixture, SweepPdfPath(name)));
         }
     }
@@ -128,7 +136,13 @@ internal static partial class PortableStorageTests
         MoveFixture fixture = run.Fixture;
         string kind = run.Case.Kind,
             path = document.Source;
-        if (kind != "rework-pdf" && kind != "rework-fixed" && !kind.StartsWith("rework-same", StringComparison.Ordinal))
+        bool preflight = kind == "rework-unsupported";
+        if (
+            kind != "rework-pdf"
+            && kind != "rework-fixed"
+            && !preflight
+            && !kind.StartsWith("rework-same", StringComparison.Ordinal)
+        )
         {
             Dictionary<string, object> first =
                 kind == "rework-zip-relabel"
@@ -140,10 +154,21 @@ internal static partial class PortableStorageTests
                 throw run.Broken("sweep", "the first move was not queued: " + Json.Serialize(first));
             path = (string)first[kind == "rework-zip-relabel" ? "path" : "organized"];
         }
-        Dictionary<string, object> answer = ReworkBatch(fixture, path, kind == "rework-run");
+        Dictionary<string, object> answer = preflight
+            ? (Dictionary<string, object>)
+                InvokePrivate(
+                    fixture.Storage,
+                    "ReworkUnacceptedFile",
+                    fixture.SystemId,
+                    fixture.Shared,
+                    SharePath(fixture, path),
+                    true,
+                    (Func<string, bool>)(taken => false)
+                )
+            : ReworkBatch(fixture, path, kind == "rework-run");
         if (SweepPdfReworks.Contains(kind) != answer.ContainsKey("queued"))
             throw run.Broken("sweep", "the rework was not queued: " + Json.Serialize(answer));
-        document.Target = SweepPdfReworks.Contains(kind) ? (string)answer["reworked"] : path;
+        document.Target = SweepPdfReworks.Contains(kind) ? (string)answer[preflight ? "archived" : "reworked"] : path;
         Dictionary<string, object> entry = MoveLedgerMap(fixture.Storage, fixture.SystemId)[document.Target];
         if ((string)entry["shareMoveAction"] != "rework" || !Equals(entry["shareMoveRecordsNamedSource"], false))
             throw run.Broken(

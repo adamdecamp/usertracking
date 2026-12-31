@@ -378,7 +378,7 @@ internal static partial class PortableStorageTests
     }
 
     // Archive Preflight in a Full Rescan beside waiting moves: it leaves their files alone, and gives no file a name
-    // one of them has.
+    // one of them has. It queues its own moves beside them.
     private static void RunListingPreflight(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "listing-preflight");
@@ -446,6 +446,14 @@ internal static partial class PortableStorageTests
                     "GEN_SAAR",
                     "_DISABLED.pdf.zip"
                 );
+            string fitted = (string)InvokePrivate(
+                null,
+                "FitFilenameForDirectory",
+                SharePath(fixture, right).TrimEnd('\\'),
+                disabled,
+                ".pdf.zip",
+                false
+            );
             Func<int, string> shortened = index =>
                 right
                 + (string)InvokePrivate(
@@ -454,7 +462,7 @@ internal static partial class PortableStorageTests
                     fixture.Shared,
                     workspace,
                     right,
-                    disabled,
+                    fitted,
                     ".pdf.zip",
                     index,
                     0
@@ -470,25 +478,29 @@ internal static partial class PortableStorageTests
                 Sha256(AddSharedFile(fixture, second, "preflight second")),
                 false
             );
+            string before = ShareSnapshot(fixture);
             Dictionary<string, object> answer = Decode(
                 fixture.Storage.ProcessReworkRetention(fixture.SystemId, "listing-rules", true)
             );
-            string numbered = named.Replace(".pdf.zip", ".pdf_1.zip"),
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Func<string, string> sourceOf = name => map.ContainsKey(name) ? (string)map[name]["shareSource"] : null;
+            string numbered = named.Replace(".pdf.zip", "_1.pdf.zip"),
                 extracted = marked.Replace(".pdf", "_1.pdf");
             Assert(
                 ((object[])answer["errors"]).Length == 0
                     && ((object[])answer["moved"]).Length == 4
-                    && File.Exists(SharePath(fixture, wrong + waiting))
-                    && File.Exists(SharePath(fixture, loose))
-                    && File.Exists(SharePath(fixture, pdf))
-                    && !File.Exists(SharePath(fixture, right + named))
-                    && File.Exists(SharePath(fixture, right + numbered))
-                    && !File.Exists(SharePath(fixture, marked))
-                    && File.Exists(SharePath(fixture, extracted))
-                    && !File.Exists(SharePath(fixture, noteName))
-                    && File.Exists(SharePath(fixture, noteName.Replace(".docx", "_1.docx")))
-                    && !File.Exists(SharePath(fixture, shortened(0)))
-                    && File.Exists(SharePath(fixture, shortened(1))),
+                    && ShareSnapshot(fixture) == before
+                    && LedgerCount(map) == 8
+                    && sourceOf("Organizations/GOV/GOV SAAR/" + waiting) == wrong + waiting
+                    && sourceOf(right + named) == loose
+                    && sourceOf(marked) == pdf
+                    && sourceOf(noteName) == first
+                    && sourceOf(shortened(0)) == second
+                    && sourceOf(right + numbered) == wrong + named
+                    && sourceOf(noteName.Replace(".docx", "_1.docx")) == note
+                    && sourceOf(shortened(1)) == "Organizations/GOV/" + disabled
+                    && !File.Exists(Path.Combine(workspace, marked.Replace('/', Path.DirectorySeparatorChar)))
+                    && File.Exists(Path.Combine(workspace, extracted.Replace('/', Path.DirectorySeparatorChar))),
                 "Archive Preflight leaves waiting files and names alone: " + Json.Serialize(answer)
             );
         }

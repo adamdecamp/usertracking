@@ -176,7 +176,8 @@ export const decodeReworkRetentionResponse: RuntimeDecoder<ReworkRetentionRespon
         source: stringValue(entry.source, context, `${path}.source`),
         archived: stringValue(entry.archived, context, `${path}.archived`),
         bucket: stringValue(entry.bucket, context, `${path}.bucket`, 200),
-        evidenceDate: stringValue(entry.evidenceDate, context, `${path}.evidenceDate`, 100)
+        evidenceDate: stringValue(entry.evidenceDate, context, `${path}.evidenceDate`, 100),
+        ...(entry.queued === undefined ? {} : {queued: optionalBoolean(entry, 'queued', context)})
       };
     }),
     compressed: listValue(record.compressed, context, `${at}.compressed`, unboundedItems, (item, path) => {

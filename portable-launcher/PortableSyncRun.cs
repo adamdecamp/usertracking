@@ -265,7 +265,8 @@ internal sealed partial class PortableStorage
     // confirm-move, an item of the evidence batch: whether anything stands behind a path that Apply is about to record
     // and that the review got from the answer of a queued move. A move that waits has the name, or this computer knows a
     // file by it, or, for a name it does not know, the system folder has a file there (one existence check). The name a
-    // move left for review did not get is not confirmed: a file there is another one.
+    // move left for review did not get is not confirmed: a file there is another one. Nor is a name that a finished move
+    // gave up at Commit because another file had it (PortableShareMovesNames.cs).
     private string ConfirmMove(string systemId, string relative)
     {
         string path = (relative ?? "").Replace('\\', '/');
@@ -276,7 +277,12 @@ internal sealed partial class PortableStorage
                 records.ContainsKey(path)
                 || WaitingMoveAt(systemId, records, path) != null
                 || HasNewLocalFile(systemId, records, path)
-                || (!records.Values.Any(entry => WasToGet(entry, path)) && HasFileAt(Root(systemId), path));
+                || (
+                    !records.Values.Any(entry => WasToGet(entry, path))
+                    && HasFileAt(Root(systemId), path)
+                    && !ReadShareMoveNames(LocalWorkspaceRoot(systemId))
+                        .Any(name => !name.Moved && SamePath(name.From, path) && !SamePath(name.To, path))
+                );
             return json.Serialize(new Dictionary<string, object> { { "path", path }, { "confirmed", confirmed } });
         }
     }

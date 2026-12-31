@@ -198,7 +198,7 @@ internal static partial class PortableStorageTests
                         Name = tag,
                         Source = source,
                         Pdf = SweepPdfHash(File.ReadAllBytes(SharePath(fixture, source)), source),
-                        Recorded = tag != "Released" && tag != "Loose",
+                        Recorded = tag != "Released" && tag != "Loose" && tag != "Memo",
                     }
                 );
             }
@@ -426,7 +426,7 @@ internal static partial class PortableStorageTests
     {
         if (document.Target == null)
             return false;
-        string extension = IsSweepPdf(document.Target) ? ".pdf" : ".pdf.zip";
+        string extension = IsSweepPdf(document.Target) ? Path.GetExtension(document.Target) : ".pdf.zip";
         return Regex.IsMatch(
             path,
             "^" + Regex.Escape(document.Target.Replace(extension, "")) + "(_[0-9]+)?" + Regex.Escape(extension) + "$",
