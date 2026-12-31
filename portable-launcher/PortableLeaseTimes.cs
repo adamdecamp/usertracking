@@ -134,16 +134,18 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // Called by AtomicWrite; nothing happens for any write but a timed fence write. A try that fails ends its running
-    // stage, so the wait before the next try is in no stage.
+    // Called by WriteAndVerify; for any write but a timed fence write only a Commit's own times are told
+    // (PortableCommitTimes.cs). A try that fails ends its running stage, so the wait before the next try is in no stage.
     private static void FenceWriteStage(string stage)
     {
+        CommitFileStage(stage);
         if (fenceWriteTimes != null)
             fenceWriteTimes.Begin(stage);
     }
 
     private static void FenceWriteAttempt(int attempt)
     {
+        CommitFileStage("write");
         if (fenceWriteTimes == null)
             return;
         fenceWriteTimes.Begin("write");

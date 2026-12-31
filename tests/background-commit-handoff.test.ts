@@ -248,7 +248,7 @@ test('Commit Session and Log Off ask for the background path; the page writes CO
   assert.equal(commitSession.match(/COMMIT LOCAL WORKSPACE:/g)?.length, 1);
   assert.match(
     commitSession,
-    /if\(!result\.noChanges&&!handOff\.started\)warnAuditFailure\(await appendAudit\(`COMMIT LOCAL WORKSPACE:/
+    /if\(!result\.noChanges&&!handOff\.started\)warnAuditFailure\(await appendAudit\(withCommitTimes\(`COMMIT LOCAL WORKSPACE:/
   );
   assert.ok(commitSession.indexOf('publishSystemWorkspace(') < commitSession.indexOf('COMMIT LOCAL WORKSPACE:'));
   // Log Off: the request and its audit lines come from log-off-commit.ts (background-commit-start.test.ts runs them).

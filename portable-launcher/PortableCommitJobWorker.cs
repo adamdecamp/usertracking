@@ -55,7 +55,7 @@ internal sealed partial class PortableStorage
     internal static Action<string> BeforeCommitJobPublishForTests { get; set; }
     internal static Action<string> BeforeCommitJobFinishForTests { get; set; }
 
-    internal sealed class CommitJobWorkerOptions
+    internal sealed partial class CommitJobWorkerOptions
     {
         // The clock for the retry schedule; tests pass a fixed one.
         public Func<DateTime> UtcNow = () => DateTime.UtcNow;
@@ -113,9 +113,9 @@ internal sealed partial class PortableStorage
     // One pass over the system's job. Blocks for as long as the publish runs: call it from a worker thread, never the
     // UI thread (CommitJobRunner runs it on a dedicated thread, PortableCommitJobStartup.cs). A job that cannot be
     // read is left untouched and reported. A stopped, needs-reconciliation or failed job is reported and not run again.
-    internal CommitJobRunResult RunCommitJobOnce(string systemId, CommitJobWorkerOptions options)
+    // RunCommitJobOnce (PortableCommitJobAudit.cs) calls it and times it.
+    private CommitJobRunResult RunCommitJobPass(string systemId, CommitJobWorkerOptions options)
     {
-        options = options ?? new CommitJobWorkerOptions();
         ValidateSystemId(systemId);
         lock (mapGate)
             if (!roots.ContainsKey(systemId))

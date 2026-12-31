@@ -28,6 +28,8 @@ internal sealed partial class CommitJobRunner
     private bool resumed;
     private bool retryNow;
     private bool pauseNotified;
+    private bool laterRun;
+    private long requestStart;
     private int mapAttempts;
     private CancellationTokenSource cancel;
     private Task loop;
@@ -96,14 +98,16 @@ internal sealed partial class CommitJobRunner
 
     // Starts driving the system's job. False when a job is already being driven. handBack is the page session that
     // takes the lease back when the job completes (Commit Session); null releases it (Log Off, or a resumed job).
-    // unc is the job's stored UNC path, used while the stored folder does not answer (BG-6). Writes the startup entry.
+    // unc is the job's stored UNC path, used while the stored folder does not answer (BG-6). commitRequestStart is when
+    // the launcher began the commit-start request, for the Commit's times. Writes the startup entry.
     internal bool Start(
         string system,
         string job,
         string path,
         bool resumedAtStartup,
         string handBack = null,
-        string unc = null
+        string unc = null,
+        long commitRequestStart = 0
     )
     {
         lock (gate)
@@ -119,6 +123,8 @@ internal sealed partial class CommitJobRunner
             handBackSession = resumedAtStartup ? null : handBack;
             resumed = resumedAtStartup;
             retryNow = resumedAtStartup;
+            laterRun = resumedAtStartup;
+            requestStart = commitRequestStart;
             pauseNotified = false;
             mapAttempts = 0;
             phase = "lease";
@@ -206,13 +212,21 @@ internal sealed partial class CommitJobRunner
                         options.KeepLease = handBack != null;
                         options.IgnoreRetryTime = retryNow;
                         retryNow = false;
+                        options.LaterRun = laterRun;
+                        options.RequestStart = requestStart;
+                        laterRun = true;
+                        requestStart = 0;
                         outcome = "running";
                         phase = s3 == null ? "publish" : "marker-clear-pending";
                     }
                     Raise(null, false);
                     result = await RunOnceAsync(system, options).ConfigureAwait(false);
                     if (options.KeepLease)
+                    {
+                        long handedBack = System.Diagnostics.Stopwatch.GetTimestamp();
                         HandLeaseBack(system, result, handBack);
+                        storage.AddCommitLockEnding(system, result.Job, handedBack);
+                    }
                 }
             }
             catch (Exception failure)

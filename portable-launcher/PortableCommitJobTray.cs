@@ -91,7 +91,7 @@ internal sealed partial class TrackerContext
     // the lease back to the page session when it completes; otherwise (Log Off) it releases it.
     // Refusals answered before any job existed carry the refusal mark (CommitStartConflictException); the page then
     // commits in the foreground. Any other exception is a plain 400, after which the page cannot know the job state.
-    private string StartCommitJob(string systemId, byte[] body, string leaseSession, string target)
+    private string StartCommitJob(string systemId, byte[] body, string leaseSession, string target, long requestStart)
     {
         if (!PortableStorage.BackgroundCommitEnabled)
             throw new CommitStartConflictException(LauncherPolicy.CommitStartOffMessage);
@@ -135,7 +135,8 @@ internal sealed partial class TrackerContext
             job.JobId,
             job.MappedPath,
             false,
-            OptionalQueryValue(target, "keep") == "1" ? leaseSession : null
+            OptionalQueryValue(target, "keep") == "1" ? leaseSession : null,
+            commitRequestStart: requestStart
         );
         return "{\"accepted\":true,\"handedOff\":true,\"jobId\":\"" + Json(job.JobId) + "\"}";
     }

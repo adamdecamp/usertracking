@@ -390,6 +390,7 @@ internal sealed partial class PortableStorage
         out string csvSaved
     )
     {
+        CommitStep("backup");
         csvWritten = false;
         csvSaved = "";
         try

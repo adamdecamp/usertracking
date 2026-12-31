@@ -230,6 +230,7 @@ internal sealed partial class PortableStorage
     // checks that nobody acquired in between. job.FenceGeneration is set to the generation in force.
     private CommitJobLeaseState EnsureCommitJobLease(CommitJob job, out string reason)
     {
+        CommitStep("lock");
         string systemId = job.SystemId;
         lock (LeaseLock(systemId))
         {

@@ -1,6 +1,7 @@
 import type {RecognitionAlias, SystemRecord, UserRecord} from '../domain/tracker-models';
 import {applicationVersion, minimumApplicationVersionForAccountStatus} from '../version.ts';
 import {compareApplicationVersions, currentManifestVersion} from '../data-migrations.ts';
+import {auditEntryLimit} from './audit-entry.ts';
 
 export type SystemCommitDatabase = {
   version: typeof currentManifestVersion;
@@ -175,10 +176,21 @@ export class SystemCommitPayloadCache {
 /**
  * Text appended to an existing Commit audit line when the Commit returned warnings, in the
  * same form as the Commit Session line: "; N publication warnings; <first three details>".
- * Empty when there is nothing to report, so the original wording is unchanged.
+ * Empty when there is nothing to report, so the original wording is unchanged. times: the launcher's step times of a
+ * foreground Commit, from the fullest text to the shortest; the first that fits is added (withCommitTimes). The line
+ * before the suffix is counted as lineLength characters, so that the times add no audit entry to it. The lines with
+ * fixed words are shorter than the 200 taken here; the one with a system name gives its length.
  */
-export function commitWarningsAuditSuffix(queuedWarnings: readonly string[], completionErrors: readonly string[] = []) {
-  if (!queuedWarnings.length && !completionErrors.length) return '';
-  const details = [...queuedWarnings, ...completionErrors].slice(0, 3).join(' | ');
-  return `; ${completionErrors.length} publication warnings${details ? `; ${details}` : ''}`;
+export function commitWarningsAuditSuffix(
+  queuedWarnings: readonly string[],
+  completionErrors: readonly string[] = [],
+  times: readonly string[] = [],
+  lineLength = 200
+) {
+  const details = [...queuedWarnings, ...completionErrors].slice(0, 3).join(' | '),
+    warnings =
+      queuedWarnings.length || completionErrors.length
+        ? `; ${completionErrors.length} publication warnings${details ? `; ${details}` : ''}`
+        : '';
+  return warnings + (times.find(text => lineLength + warnings.length + text.length <= auditEntryLimit) ?? '');
 }
