@@ -400,7 +400,7 @@ export function SyncReview({
           <h3>DISABLED SAARs {pending.fullRescan ? 'Going to the SAAR Archive' : 'Already Archived'}</h3>
           <p className="hint">
             {pending.fullRescan
-              ? 'This Full Rescan moves these DISABLED SAARs to the SAAR Archive; those on the system folder can wait for the next Commit. Apply this review to disable each user or add the disabled user. Later Syncs do not read the SAAR Archive and will not offer a SAAR that is in it.'
+              ? 'This Full Rescan moves these DISABLED SAARs to the SAAR Archive; those on the system folder can wait for the next Commit. Apply this review to disable each user or add the disabled user. Later Syncs may not offer these again, even before the files move.'
               : 'This Sync moved these DISABLED SAARs to the SAAR Archive before this review. Apply this review to disable each user or add the disabled user. Later Syncs do not read the SAAR Archive and will not offer these again.'}
           </p>
           <div className="unmatched-list">

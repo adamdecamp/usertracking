@@ -308,5 +308,7 @@ test('the Sync review names the proposals whose DISABLED SAAR this Sync already 
   );
   const review = readSource(new URL('../app/components/SyncReview.tsx', import.meta.url), 'utf8');
   assert.match(review, /Later Syncs do not read the SAAR Archive and will not offer these again\./);
+  // After a Full Rescan the move of a file no record names waits for Commit, and is not offered again either.
+  assert.match(review, /Later Syncs may not offer these again, even before the files move\./);
   assert.match(review, /those on the system folder can wait for the next Commit\./);
 });

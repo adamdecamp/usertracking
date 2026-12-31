@@ -5342,6 +5342,8 @@ internal sealed partial class PortableStorage : IDisposable
                     {
                         if (current.Item3 || HasReworkMarker(filename) || IsRootControlFile(root, source))
                             continue;
+                        if (waits && IsOfficeLockFile(filename))
+                            continue;
                         scanned++;
                         try
                         {

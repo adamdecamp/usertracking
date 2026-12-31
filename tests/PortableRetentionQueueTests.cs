@@ -14,6 +14,8 @@ internal static partial class PortableStorageTests
         RunRetentionOtherTypeAtCommit(parent);
         RunRetentionPipeline(parent);
         RunRetentionHeld(parent);
+        RunRetentionTakenName(parent);
+        RunRetentionLockFile(parent);
         RunRetentionZips(parent);
         RunRetentionRefusals(parent);
         RunRetentionOlderLayout(parent);
@@ -265,6 +267,91 @@ internal static partial class PortableStorageTests
         }
     }
 
+    // The page records the name of a proposed disabled user's SAAR from the answer, and no record names the file, so a
+    // Commit moves it while the review is open. A name that another file has in the SAAR Archive is therefore not given.
+    // The name of the same file is: Commit uses the copy, also when a record gives the hash of the PDF in it. A name that
+    // another file took after the scan is not confirmed once Commit gave it up.
+    private static void RunRetentionTakenName(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "retention-taken");
+        using (fixture.Storage)
+        {
+            string clash = DisabledSaarName("Clash"),
+                same = DisabledSaarName("Same"),
+                inner = DisabledSaarName("Inner"),
+                late = DisabledSaarName("Late");
+            Func<string, string> numbered = name =>
+                RetentionSaarArchive + name.Substring(0, name.Length - ".pdf.zip".Length) + "_1.pdf.zip";
+            byte[] older = AddSharedFile(fixture, RetentionSaarArchive + clash, "retention older scan"),
+                newer = AddSharedFile(fixture, "Organizations/GOV/" + clash, "retention newer scan"),
+                lateBytes = AddSharedFile(fixture, "Organizations/GOV/" + late, "retention late");
+            foreach (string name in new[] { same, inner })
+            {
+                AddSharedFile(fixture, "Organizations/GOV/" + name, "retention twice " + name);
+                File.Copy(
+                    SharePath(fixture, "Organizations/GOV/" + name),
+                    SharePath(fixture, RetentionSaarArchive + name)
+                );
+            }
+            RecordFile(fixture, "Organizations/GOV/" + inner, Sha256(TaggedPdf("retention twice " + inner)))["kind"] =
+                "SAAR";
+            Publish(fixture);
+            Dictionary<string, string> archived = RetentionRows(RunFullRescan(fixture))
+                .ToDictionary(row => Path.GetFileName((string)row["source"]), row => (string)row["archived"]);
+            Assert(
+                archived.Count == 4
+                    && archived[clash] == numbered(clash)
+                    && archived[same] == RetentionSaarArchive + same
+                    && archived[inner] == RetentionSaarArchive + inner
+                    && archived[late] == RetentionSaarArchive + late,
+                "A name that another file has in the SAAR Archive is not given: " + Json.Serialize(archived)
+            );
+            SaveSyncReview(fixture);
+            byte[] other = AddSharedFile(fixture, RetentionSaarArchive + late, "retention other");
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                MoveCount(result, "applied") == 3
+                    && MoveCount(result, "held") == 1
+                    && File.ReadAllBytes(SharePath(fixture, archived[clash])).SequenceEqual(newer)
+                    && File.ReadAllBytes(SharePath(fixture, RetentionSaarArchive + clash)).SequenceEqual(older)
+                    && !File.Exists(SharePath(fixture, "Organizations/GOV/" + same))
+                    && !File.Exists(SharePath(fixture, numbered(same))),
+                "A Commit with the review open moves the file to the name the review has: " + LoggedMoves(fixture)
+            );
+            Assert(
+                File.ReadAllBytes(SharePath(fixture, RetentionSaarArchive + late)).SequenceEqual(other)
+                    && File.ReadAllBytes(SharePath(fixture, numbered(late))).SequenceEqual(lateBytes)
+                    && ConfirmMoves(fixture, archived[clash], archived[same], archived[late], numbered(late))
+                        == "yes yes no yes",
+                "A name that the move gave up is not confirmed, although another file has it: "
+                    + ConfirmMoves(fixture, archived[clash], archived[same], archived[late], numbered(late))
+            );
+        }
+    }
+
+    // The lock file of an open Office document is not queued: it is gone by the next Commit.
+    private static void RunRetentionLockFile(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "retention-lock");
+        using (fixture.Storage)
+        {
+            string file = SharePath(fixture, "Organizations/GOV/~$mple_Note.docx");
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            File.WriteAllText(file, "retention lock");
+            Dictionary<string, object> run = RunFullRescan(fixture);
+            bool left = File.Exists(file);
+            File.Delete(file);
+            Assert(
+                left
+                    && RetentionRows(run).Length == 0
+                    && RetentionRows(run, "errors").Length == 0
+                    && MoveCount(Publish(fixture), "reviewed") == 0
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
+                "The lock file of an open document is left alone: " + Json.Serialize(run["retention"])
+            );
+        }
+    }
+
     // The REWORK ZIPs whose PDF is there already, one in an Archive folder and one that cannot be read.
     private static void RunRetentionZips(string parent)
     {
@@ -318,13 +405,26 @@ internal static partial class PortableStorageTests
             none("under another name in the local copy");
             string organized = (string)
                 Decode(fixture.Storage.OrganizeEvidence(fixture.SystemId, renamed, "DoD Cyber Cert"))["organized"];
-            RecordFile(fixture, organized, Sha256(TaggedPdf("retention other")));
+            none("filed in the local copy and waiting for Commit");
+            Dictionary<string, object> artifact = RecordFile(fixture, organized, Sha256(TaggedPdf("retention other")));
             Publish(fixture);
             Assert(
                 Directory.GetFiles(local, "*.pdf").Length == 0 && File.Exists(SharePath(fixture, organized + ".zip")),
                 "A Commit publishes the corrected PDF: " + String.Join(", ", Directory.GetFiles(local))
             );
             none("a Document this computer committed");
+            // Its file is renamed by hand to a REWORK ZIP and its record removed: the map still has the hash, but the PDF
+            // is only in the ZIPs. One of them is extracted, and the other has the same PDF.
+            fixture.Artifacts.Remove(artifact);
+            File.Move(SharePath(fixture, organized + ".zip"), SharePath(fixture, ReworkMarked("Renamed") + ".zip"));
+            Publish(fixture);
+            run = RunFullRescan(fixture);
+            Assert(
+                RetentionRows(run).Length == 1
+                    && (string)RetentionRows(run)[0]["bucket"] == "Rework Extraction"
+                    && Directory.GetFiles(local, "REWORK_*").Length == 1,
+                "The PDF of a Document whose file is gone is extracted: " + Json.Serialize(run["retention"])
+            );
         }
     }
 

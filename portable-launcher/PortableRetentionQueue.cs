@@ -10,9 +10,11 @@ using System.Linq;
 //   run's records, or points a disabled user's record at the new name, so the move needs no record: Apply saves
 //   that, and the next Commit does the move. While a record names the file, the move is held with the run's
 //   review (RunHold). When the review is dropped, the records still name the old place and the move is cancelled, at
-//   Commit or by the next Full Rescan, which then finds the file again;
+//   Commit or by the next Full Rescan, which then finds the file again. The page may record the new name for a new
+//   disabled user, so a name that another file has on the system folder is not given (IsRetentionNameTaken);
 // - a file that is neither a PDF nor a ZIP is queued as a rework move to its REWORK name (QueueRework). Commit checks,
-//   copies and records such a file like any other;
+//   copies and records such a file like any other. The lock file that Office keeps beside an open document (~$name) is
+//   left alone: it is gone by the next Commit;
 // - the PDF of a REWORK ZIP is extracted into the local copy, as Rework does for a ZIP (PortableReworkLocal.cs). The ZIP
 //   stays, so every later Full Rescan meets it again: it is left alone when the PDF is there already. The
 //   PDF is a new local file, which the next daily Sync lists, and no other check of this run is made for it. A REWORK
@@ -26,6 +28,11 @@ internal sealed partial class PortableStorage
 {
     private const string RetentionNewLocalFileRefusal =
         "The local copy has a new file with this name, so this one was left where it is. Sync and commit the new file, then run a Full Rescan again.";
+
+    private static bool IsOfficeLockFile(string filename)
+    {
+        return filename.StartsWith("~$", StringComparison.Ordinal);
+    }
 
     private static bool RetentionWaits(bool localWorkspace, string root, string source)
     {
@@ -155,6 +162,15 @@ internal sealed partial class PortableStorage
             bool legacy = !IsSha256(expected);
             if (legacy)
                 expected = QueuedSourceSha256(systemId, source, archived, false, named, out stamp, true);
+            archived = LocallyFreeArchivePath(
+                systemId,
+                records,
+                root,
+                directory,
+                filename,
+                ArchiveExtension(filename),
+                name => IsRetentionNameTaken(systemId, name, expected, QueuedLength(stamp, expected))
+            );
             archived = QueueHashedShareMove(
                 systemId,
                 source,
@@ -173,9 +189,30 @@ internal sealed partial class PortableStorage
         }
     }
 
+    // Whether another file has the archive name on the system folder. A Commit with the review open would give the move
+    // another name, and the review would keep this one. As at Commit (ClassifyShareMove), a file with the expected hash,
+    // or with a PDF that has it, is this file: the copy of a stopped Commit, which Commit uses, or a duplicate.
+    private bool IsRetentionNameTaken(string systemId, string name, string expected, long length)
+    {
+        if (!IsTakenOnSystemFolder(systemId, name, expected, length))
+            return false;
+        try
+        {
+            return !MatchesExpected(SafeRelativePath(Root(systemId), name), null, expected);
+        }
+        catch (IOException)
+        {
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
     // Null when the PDF of the REWORK ZIP is there already: in the organization's folder of the local copy, under
-    // any name, as the file of an entry in the evidence map (also after a Commit moved it), or beside the ZIP on the
-    // system folder.
+    // any name, as the file of an entry in the evidence map (also after a Commit moved it) that is still at its place,
+    // or beside the ZIP on the system folder.
     private Dictionary<string, object> ExtractRetentionZip(string systemId, string root, string file)
     {
         string source = RetentionName(root, file),
@@ -196,8 +233,10 @@ internal sealed partial class PortableStorage
                 return Directory.EnumerateFiles(directory, "*.pdf").Any(path => SamePath(TryFileHash(path), pdfSha256))
                     || ReadLocalEvidenceMap(systemId)
                         .Values.Any(item =>
-                            SamePath(MapField(item, "pdfSha256"), pdfSha256)
-                            || SamePath(MapField(item, "sha256"), pdfSha256)
+                            (
+                                SamePath(MapField(item, "pdfSha256"), pdfSha256)
+                                || SamePath(MapField(item, "sha256"), pdfSha256)
+                            ) && HasFileOfEntry(systemId, item, source)
                         )
                     || (
                         File.Exists(beside)
@@ -209,6 +248,20 @@ internal sealed partial class PortableStorage
         return extracted == null
             ? null
             : RetentionRow(source, RetentionName(localRoot, extracted), "Rework Extraction", "Not Applicable", true);
+    }
+
+    // Whether the file of an evidence map entry is where the entry says: in the local copy while it waits for Commit,
+    // else on the system folder, at its old name while a move waits. zip, the ZIP that is looked at, is not that file. A
+    // committed file that is gone from the system folder is not there, whatever the local copy keeps of it.
+    private bool HasFileOfEntry(string systemId, Dictionary<string, object> entry, string zip)
+    {
+        if (MapFlag(entry, "pending"))
+        {
+            string local = RecordedPathUnder(LocalWorkspaceRoot(systemId), MapField(entry, "localPath"));
+            return local != null && File.Exists(local);
+        }
+        string place = MapField(entry, "shareSource") ?? MapField(entry, "destination");
+        return !SamePath(place, zip) && HasFileAt(Root(systemId), place);
     }
 
     // moved: what the refusal calls the file.
