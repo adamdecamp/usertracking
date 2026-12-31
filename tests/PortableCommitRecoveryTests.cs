@@ -781,7 +781,7 @@ internal static partial class PortableStorageTests
                             .GetMethod("RecordPublishedEvidence", any)
                             .Invoke(
                                 fixture.Storage,
-                                new object[] { deep, staged, fixture.Database, (Action)(() => { }) }
+                                new object[] { deep, staged, fixture.Database, (Action)(() => { }), null }
                             );
                 string warning = String.Join("|", warnings);
                 string[] kept = ((object[])Decode(File.ReadAllText(section))["items"])

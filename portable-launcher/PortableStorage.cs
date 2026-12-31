@@ -1287,13 +1287,14 @@ internal sealed partial class PortableStorage : IDisposable
     }
 
     // replaceDamaged is for a restore only: a section file whose content is not what its name says is written again. A
-    // save refuses it.
+    // save refuses it. sectionWrites, when given, gets the check and write of each section instead of making them here.
     private byte[] BuildShardedManifest(
         string root,
         Dictionary<string, object> database,
         string updated,
         out HashSet<string> activeShardFiles,
-        bool replaceDamaged = false
+        bool replaceDamaged = false,
+        List<Action> sectionWrites = null
     )
     {
         string systemDirectory = Path.Combine(root, SystemDirectoryName),
@@ -1341,13 +1342,20 @@ internal sealed partial class PortableStorage : IDisposable
                     + ".json",
                 path = Path.Combine(shardDirectory, filename);
             activeShardFiles.Add(filename);
-            bool found = File.Exists(path),
-                intact = found && String.Equals(TryFileHash(path), hash, StringComparison.OrdinalIgnoreCase);
-            if (found && !intact && !replaceDamaged)
-                throw new InvalidDataException("An existing records section failed its SHA-256 integrity check.");
-            // AtomicWrite reads the section back and compares its SHA-256 before it returns.
-            if (!intact)
-                AtomicWrite(path, bytes);
+            Action write = () =>
+            {
+                bool found = File.Exists(path),
+                    intact = found && String.Equals(TryFileHash(path), hash, StringComparison.OrdinalIgnoreCase);
+                if (found && !intact && !replaceDamaged)
+                    throw new InvalidDataException("An existing records section failed its SHA-256 integrity check.");
+                // AtomicWrite reads the section back and compares its SHA-256 before it returns.
+                if (!intact)
+                    AtomicWrite(path, bytes);
+            };
+            if (sectionWrites == null)
+                write();
+            else
+                sectionWrites.Add(write);
             references.Add(
                 new Dictionary<string, object>
                 {
@@ -1471,8 +1479,15 @@ internal sealed partial class PortableStorage : IDisposable
     }
 
     // Session Commit passes deferBackup false and writes the snapshot and CSV itself (WriteCommitBackup); saved is the
-    // database as written, or null when the records were unchanged.
-    private string SaveManifest(string systemId, string text, bool deferBackup, out Dictionary<string, object> saved)
+    // database as written, or null when the records were unchanged. beside: what the Commit writes at the same time
+    // (PortableCommitBeside.cs), or null.
+    private string SaveManifest(
+        string systemId,
+        string text,
+        bool deferBackup,
+        out Dictionary<string, object> saved,
+        CommitBeside beside = null
+    )
     {
         saved = null;
         Dictionary<string, object> database = ValidateDatabase(text);
@@ -1494,6 +1509,8 @@ internal sealed partial class PortableStorage : IDisposable
                 Dictionary<string, object> existing = ValidateDatabase(existingText);
                 if (String.Equals(StateHash(existing), requestedStateHash, StringComparison.OrdinalIgnoreCase))
                 {
+                    if (beside != null)
+                        beside.JoinBeforeRecords(null, () => RequireRecordsAfterWait(manifest, checkedHash));
                     CommitStep("catalog");
                     EnsureCatalogRecoveryHeads(root, manifest);
                     string existingSaved = existing.ContainsKey("updated")
@@ -1516,7 +1533,17 @@ internal sealed partial class PortableStorage : IDisposable
             string canonical = json.Serialize(database);
             HashSet<string> activeShardFiles;
             CommitStep("sections");
-            byte[] manifestBytes = BuildShardedManifest(root, database, now, out activeShardFiles);
+            List<Action> sectionWrites = beside == null ? null : new List<Action>();
+            byte[] manifestBytes = BuildShardedManifest(
+                root,
+                database,
+                now,
+                out activeShardFiles,
+                false,
+                sectionWrites
+            );
+            if (beside != null)
+                beside.Start("sections", sectionWrites, null);
             CommitStep("records");
             // A first save has no database to hash, and hashing a file that is not there waits out the whole network
             // retry budget (about 15 seconds).
@@ -1532,6 +1559,8 @@ internal sealed partial class PortableStorage : IDisposable
             FailAfter("records-journal");
             CommitStep("catalog");
             CatalogRecoveryHead previousCatalog = CaptureCatalogRecoveryHead(root, manifest, inPlace, checkedHash);
+            if (beside != null)
+                beside.JoinBeforeRecords(transaction, () => RequireJournalAfterWait(transaction));
             CommitStep("records");
             try
             {
@@ -1678,7 +1707,7 @@ internal sealed partial class PortableStorage : IDisposable
     }
 
     // Session Commit only. The snapshot and CSV are written here, inside the Commit, instead of 30 seconds later.
-    private string SaveSharedSystemState(string systemId, byte[] bytes, List<string> warnings)
+    private string SaveSharedSystemState(string systemId, byte[] bytes, List<string> warnings, CommitBeside beside)
     {
         if (bytes == null || bytes.LongLength <= 0 || bytes.LongLength > ManifestLimit * 2)
             throw new InvalidDataException("The combined records save is empty or exceeds the 100 MB safety limit.");
@@ -1701,7 +1730,7 @@ internal sealed partial class PortableStorage : IDisposable
         var timer = Stopwatch.StartNew();
         Dictionary<string, object> savedDatabase;
         Dictionary<string, object> result = ObjectDictionary(
-            json.DeserializeObject(SaveManifest(systemId, json.Serialize(database), false, out savedDatabase))
+            json.DeserializeObject(SaveManifest(systemId, json.Serialize(database), false, out savedDatabase, beside))
         );
         bool unchanged =
             result.ContainsKey("unchanged") && Convert.ToBoolean(result["unchanged"], CultureInfo.InvariantCulture);
@@ -1769,10 +1798,11 @@ internal sealed partial class PortableStorage : IDisposable
 
     // leaseHeld, when given, is asked before the records in the system folder are checked (the Commit gate), before
     // each evidence file is copied to the system folder, before the evidence
-    // receipts, before the SAAR copies and before the records file is written. A false answer throws
-    // PublicationLeaseLostException, so nothing more is written to the system folder and the records file is not
-    // written. The foreground Commit has none: the route checked the lease once after queueing, and it is checked again
-    // when Commit had to wait for the start-up checks or make them (sessionId, PortableStartChecksCommit.cs).
+    // receipts, before the SAAR copies, before the records are written and, when files were written at the same time,
+    // once more when all of them are there. A false answer throws PublicationLeaseLostException, so nothing more is
+    // written to the system folder, but for the receipts of another thread (PortableCommitBeside.cs), and the records
+    // file is not written. The foreground Commit has none: the route checked the lease once after queueing, and it is
+    // checked again when Commit had to wait for the start-up checks or make them (sessionId, PortableStartChecksCommit.cs).
     internal string PublishWorkspace(string systemId, byte[] bytes, Func<bool> leaseHeld)
     {
         return PublishWorkspace(systemId, bytes, leaseHeld, null);
@@ -2196,9 +2226,7 @@ internal sealed partial class PortableStorage : IDisposable
                         StringComparison.OrdinalIgnoreCase
                     );
                 if (!manifestAlreadyCommitted)
-                    throw PublicationBaseMoved(
-                        "The records file in the system folder changed during this session. No local records were committed. Reopen the system and reconcile the newer records in the system folder before retrying."
-                    );
+                    throw PublicationBaseMoved(RecordsChangedInSession);
                 CommitStep("preparation");
             }
             // SAAR copies of requests open in these records whose local copy waits for Commit; read locally only.
@@ -2257,57 +2285,74 @@ internal sealed partial class PortableStorage : IDisposable
             }
 
             requireLease();
-            CommitStep("receipts");
-            preparationWarnings.AddRange(
-                RecordPublishedEvidence(
-                    sharedRoot,
-                    successfulPublications.Concat(ShareMoveReceipts(movePlan, sharedRoot, requestedDatabase)).ToList(),
-                    requestedDatabase,
-                    requireLease
-                )
-            );
-            if (publicationFailures.Count > 0)
-                throw PublicationEvidenceFailed(
-                    publicationFailures.Count.ToString(CultureInfo.InvariantCulture)
-                        + " organization-scoped evidence Commit action(s) failed while independent files continued: "
-                        + String.Join("; ", publicationFailures.Take(20)),
-                    publicationErrors
-                );
-            requireLease();
-            CommitStep("documents");
-            int publishedSaarCopies = PublishSaarCopiesAtCommit(
-                systemId,
-                sharedRoot,
-                workspaceRoot,
-                requestedStateHash,
-                saarPlan
-            );
-            WritePublicationJournal(
-                workspaceRoot,
-                "evidence-verified",
-                state.BaseSharedSha256,
-                requestedStateHash,
-                staged,
-                copied
-            );
-            FailAfter("publication-evidence-verified");
-            // The operator's audit lines go before the records they explain (PortableWaitingAudit.cs).
-            CommitStep("audit");
-            bool auditLinesWaited = TryAppendWaitingWorkAudit(systemId, workspaceRoot);
-            CommitStep("records");
-            // The last lease check before the records file; the write itself follows without another fence read.
-            requireLease();
+            int publishedSaarCopies;
+            bool auditLinesWaited;
+            string resultText;
             var commitFileWarnings = new List<string>();
-            string resultText = manifestAlreadyCommitted
-                ? json.Serialize(
-                    new Dictionary<string, object>
-                    {
-                        { "saved", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
-                        { "unchanged", true },
-                        { "stateHash", requestedStateHash },
-                    }
+            // From here to the records file, files that do not depend on each other are written at the same time.
+            using (
+                CommitBeside beside = CommitBeside.Open(
+                    publicationFailures.Count == 0 && !manifestAlreadyCommitted,
+                    leaseHeld == null ? null : requireLease
                 )
-                : SaveSharedSystemState(systemId, bytes, commitFileWarnings);
+            )
+            {
+                CommitStep("receipts");
+                preparationWarnings.AddRange(
+                    RecordPublishedEvidence(
+                        sharedRoot,
+                        successfulPublications
+                            .Concat(ShareMoveReceipts(movePlan, sharedRoot, requestedDatabase))
+                            .ToList(),
+                        requestedDatabase,
+                        requireLease,
+                        beside
+                    )
+                );
+                if (publicationFailures.Count > 0)
+                    throw PublicationEvidenceFailed(
+                        publicationFailures.Count.ToString(CultureInfo.InvariantCulture)
+                            + " organization-scoped evidence Commit action(s) failed while independent files continued: "
+                            + String.Join("; ", publicationFailures.Take(20)),
+                        publicationErrors
+                    );
+                requireLease();
+                CommitStep("documents");
+                publishedSaarCopies = PublishSaarCopiesAtCommit(
+                    systemId,
+                    sharedRoot,
+                    workspaceRoot,
+                    requestedStateHash,
+                    saarPlan
+                );
+                WritePublicationJournal(
+                    workspaceRoot,
+                    "evidence-verified",
+                    state.BaseSharedSha256,
+                    requestedStateHash,
+                    staged,
+                    copied
+                );
+                FailAfter("publication-evidence-verified");
+                // The operator's audit lines go before the records they explain (PortableWaitingAudit.cs).
+                CommitStep("audit");
+                auditLinesWaited = TryAppendWaitingWorkAudit(systemId, workspaceRoot);
+                CommitStep("records");
+                // The last lease check before the records file, but for the one after files written at the same time.
+                requireLease();
+                if (beside != null)
+                    beside.ThrowIfFailed();
+                resultText = manifestAlreadyCommitted
+                    ? json.Serialize(
+                        new Dictionary<string, object>
+                        {
+                            { "saved", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
+                            { "unchanged", true },
+                            { "stateHash", requestedStateHash },
+                        }
+                    )
+                    : SaveSharedSystemState(systemId, bytes, commitFileWarnings, beside);
+            }
             if (manifestAlreadyCommitted)
             {
                 // An interrupted Commit already wrote these records; their backup may not have been written yet.
@@ -8571,12 +8616,14 @@ internal sealed partial class PortableStorage : IDisposable
         throw new InvalidOperationException("Map the selected information system folder first.");
     }
 
-    // requireLease is asked again only after a repair, which can take long.
+    // requireLease is asked again only after a repair, which can take long. With beside the files are written while the
+    // Commit goes on; everything they need was read before.
     private List<string> RecordPublishedEvidence(
         string root,
         List<PublicationEvidence> staged,
         Dictionary<string, object> database,
-        Action requireLease
+        Action requireLease,
+        CommitBeside beside
     )
     {
         var warnings = new List<string>();
@@ -8643,9 +8690,7 @@ internal sealed partial class PortableStorage : IDisposable
             requireLease();
             warnings.AddRange(ReceiptRepairWarnings(repair));
         }
-        foreach (var section in sections)
-            list.References[section.Key] = WritePublishedEvidenceShard(directory, section.Key, section.Value);
-        WritePublishedEvidenceCatalog(directory, list.References);
+        WriteReceiptFiles(directory, list, sections, beside);
         return warnings;
     }
 
@@ -8798,7 +8843,8 @@ internal sealed partial class PortableStorage : IDisposable
         };
     }
 
-    private void WritePublishedEvidenceCatalog(
+    // Answers the bytes of the list, for its checksum.
+    private byte[] WritePublishedEvidenceCatalog(
         string directory,
         Dictionary<string, Dictionary<string, object>> references
     )
@@ -8824,9 +8870,13 @@ internal sealed partial class PortableStorage : IDisposable
         if (bytes.LongLength > SyncIndexLimit)
             throw new InvalidDataException("The published-evidence catalog exceeds its size limit.");
         AtomicReplace(path, bytes);
-        FailAfter("receipt-list-before-checksum");
+        return bytes;
+    }
+
+    private static void WritePublishedEvidenceChecksum(string directory, byte[] bytes)
+    {
         AtomicWrite(
-            path + ".sha256",
+            Path.Combine(directory, PublicationIndexFilename + ".sha256"),
             Encoding.ASCII.GetBytes(Sha256Bytes(bytes) + "  " + PublicationIndexFilename + Environment.NewLine)
         );
     }
@@ -9364,58 +9414,60 @@ internal sealed partial class PortableStorage : IDisposable
         if (version < 1 || version > 5)
             throw new InvalidDataException("The local evidence map version is unsupported.");
         using (FolderLinkChecks.Open(root)) // One link check per folder in this loop (PortableSpeedHelpers.cs).
-        foreach (object value in ObjectArray(envelope["items"]))
-        {
-            if (records.Count >= 100000)
-                throw new InvalidDataException("The local evidence map exceeds its safety limit.");
-            Dictionary<string, object> item = ObjectDictionary(value);
-            string destination = Convert.ToString(item["destination"], CultureInfo.InvariantCulture).Replace('\\', '/'),
-                localPath = Convert.ToString(item["localPath"], CultureInfo.InvariantCulture).Replace('\\', '/');
-            if (
-                !destination.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase)
-                || !localPath.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase)
-                || !IsSha256(Convert.ToString(item["sha256"], CultureInfo.InvariantCulture))
-            )
-                throw new InvalidDataException("A local evidence-map entry is invalid.");
-            RecordedPathUnder(root, destination);
-            RecordedPathUnder(root, localPath);
-            if (item.ContainsKey("publishedSha256"))
+            foreach (object value in ObjectArray(envelope["items"]))
             {
+                if (records.Count >= 100000)
+                    throw new InvalidDataException("The local evidence map exceeds its safety limit.");
+                Dictionary<string, object> item = ObjectDictionary(value);
+                string destination = Convert
+                        .ToString(item["destination"], CultureInfo.InvariantCulture)
+                        .Replace('\\', '/'),
+                    localPath = Convert.ToString(item["localPath"], CultureInfo.InvariantCulture).Replace('\\', '/');
                 if (
-                    !IsSha256(Convert.ToString(item["publishedSha256"], CultureInfo.InvariantCulture))
-                    || !item.ContainsKey("pdfSha256")
-                    || !IsSha256(Convert.ToString(item["pdfSha256"], CultureInfo.InvariantCulture))
-                    || !item.ContainsKey("publicationSourceDestination")
+                    !destination.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase)
+                    || !localPath.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase)
+                    || !IsSha256(Convert.ToString(item["sha256"], CultureInfo.InvariantCulture))
                 )
-                    throw new InvalidDataException("A local publication receipt is invalid.");
-                string previous = Convert
-                    .ToString(item["publicationSourceDestination"], CultureInfo.InvariantCulture)
-                    .Replace('\\', '/');
-                if (!previous.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("A local publication receipt has an invalid source path.");
-                RecordedPathUnder(root, previous);
-                item["publicationSourceDestination"] = previous;
-            }
-            if (item.ContainsKey("aliases"))
-            {
-                var aliases = new List<string>();
-                foreach (object aliasValue in ObjectArray(item["aliases"]))
+                    throw new InvalidDataException("A local evidence-map entry is invalid.");
+                RecordedPathUnder(root, destination);
+                RecordedPathUnder(root, localPath);
+                if (item.ContainsKey("publishedSha256"))
                 {
-                    string alias = Convert.ToString(aliasValue, CultureInfo.InvariantCulture).Replace('\\', '/');
-                    if (!alias.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("A local evidence-map alias is invalid.");
-                    RecordedPathUnder(root, alias);
-                    if (!aliases.Contains(alias, StringComparer.OrdinalIgnoreCase))
-                        aliases.Add(alias);
+                    if (
+                        !IsSha256(Convert.ToString(item["publishedSha256"], CultureInfo.InvariantCulture))
+                        || !item.ContainsKey("pdfSha256")
+                        || !IsSha256(Convert.ToString(item["pdfSha256"], CultureInfo.InvariantCulture))
+                        || !item.ContainsKey("publicationSourceDestination")
+                    )
+                        throw new InvalidDataException("A local publication receipt is invalid.");
+                    string previous = Convert
+                        .ToString(item["publicationSourceDestination"], CultureInfo.InvariantCulture)
+                        .Replace('\\', '/');
+                    if (!previous.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("A local publication receipt has an invalid source path.");
+                    RecordedPathUnder(root, previous);
+                    item["publicationSourceDestination"] = previous;
                 }
-                item["aliases"] = aliases.ToArray();
+                if (item.ContainsKey("aliases"))
+                {
+                    var aliases = new List<string>();
+                    foreach (object aliasValue in ObjectArray(item["aliases"]))
+                    {
+                        string alias = Convert.ToString(aliasValue, CultureInfo.InvariantCulture).Replace('\\', '/');
+                        if (!alias.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("A local evidence-map alias is invalid.");
+                        RecordedPathUnder(root, alias);
+                        if (!aliases.Contains(alias, StringComparer.OrdinalIgnoreCase))
+                            aliases.Add(alias);
+                    }
+                    item["aliases"] = aliases.ToArray();
+                }
+                item["destination"] = destination;
+                item["localPath"] = localPath;
+                item["pending"] = Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture);
+                ValidateShareMoveFields(root, item, (bool)item["pending"]);
+                records.Add(destination, item);
             }
-            item["destination"] = destination;
-            item["localPath"] = localPath;
-            item["pending"] = Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture);
-            ValidateShareMoveFields(root, item, (bool)item["pending"]);
-            records.Add(destination, item);
-        }
         HeldEvidenceMap.Hold(this, path, records);
         return records;
     }
@@ -10177,6 +10229,8 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static void FailAfter(string stage)
     {
+        if (StopPointAsked(stage))
+            CommitBeside.JoinForStopPoint();
         if (StageReachedForTests != null)
             StageReachedForTests(stage);
         if (String.Equals(FailAfterStageForTests, stage, StringComparison.Ordinal))

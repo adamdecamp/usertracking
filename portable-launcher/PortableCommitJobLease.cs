@@ -258,6 +258,8 @@ internal sealed partial class PortableStorage
     }
 
     private const string PublicationBaseMovedKey = "raptor-publication-base-moved";
+    private const string RecordsChangedInSession =
+        "The records file in the system folder changed during this session. No local records were committed. Reopen the system and reconcile the newer records in the system folder before retrying.";
 
     // The error PublishWorkspace throws when the records file in the system folder changed since the local copy was
     // taken: still an InvalidDataException for the HTTP route, marked so the worker can tell it apart.
@@ -344,11 +346,10 @@ internal sealed partial class PortableStorage
     }
 }
 
-// Thrown by PublishWorkspace when its leaseHeld check answers false. Nothing more is written to the system folder.
+// Thrown by PublishWorkspace when its leaseHeld check answers false. Nothing more is written to the system folder, but for
+// the receipts, which another thread then finishes (PortableCommitBeside.cs).
 internal sealed class PublicationLeaseLostException : InvalidOperationException
 {
     public PublicationLeaseLostException()
-        : base(
-            "The Full Access lease could not be confirmed, so Commit stopped before writing more to the system folder. The local copy was kept."
-        ) { }
+        : base("The Full Access lease could not be confirmed, so Commit stopped. The local copy was kept.") { }
 }
