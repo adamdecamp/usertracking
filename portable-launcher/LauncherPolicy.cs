@@ -112,9 +112,13 @@ internal static class LauncherPolicy
         return !StorageActionWritesOnlyLocalCopy(action, method);
     }
 
-    // Each of these handlers reads and writes only the per-user local copy (records, Commit preflight, Sync
-    // checkpoint, saved results, organization folders, the Document Renamer queue, reports and SAAR copies waiting for
-    // Commit, the New SAARs folder and its handled area). Add an action here only after checking the same.
+    // Each of these handlers reads and writes only this Windows user's files on this computer (records, added Documents,
+    // Commit preflight, Sync checkpoint, saved results, organization folders, the Document Renamer queue, reports and SAAR
+    // copies waiting for Commit, the New SAARs folder and its handled area). Add an action here only after checking the
+    // same.
+    // "evidence" and "evidence-pdf" do not look whether the system folder already has another file with the Document's
+    // name. The local evidence map refuses a name that a waiting file move holds; Commit finds the others and stores a
+    // different file under a _CONFLICT_ name.
     internal static bool StorageActionWritesOnlyLocalCopy(string action, string method)
     {
         action = action ?? "";
@@ -122,6 +126,8 @@ internal static class LauncherPolicy
             delete = String.Equals(method, "DELETE", StringComparison.Ordinal);
         if (post)
             return String.Equals(action, "state-commit", StringComparison.Ordinal)
+                || String.Equals(action, "evidence", StringComparison.Ordinal)
+                || String.Equals(action, "evidence-pdf", StringComparison.Ordinal)
                 || String.Equals(action, "workspace-status", StringComparison.Ordinal)
                 || String.Equals(action, "sync-job", StringComparison.Ordinal)
                 || String.Equals(action, "last-results", StringComparison.Ordinal)
@@ -224,11 +230,9 @@ internal static class LauncherPolicy
     // The handlers were followed to their last write: files on this computer, and at most an audit entry.
     private static bool StartChecksKeepsToLocalCopy(string action)
     {
-        // Documents go into the local copy, Compress refuses a file that is not there, and closing a Sync run, clearing
-        // the evidence cache and postponing a recovery item each write one local file.
-        return String.Equals(action, "evidence", StringComparison.Ordinal)
-            || String.Equals(action, "evidence-pdf", StringComparison.Ordinal)
-            || String.Equals(action, "compress", StringComparison.Ordinal)
+        // Compress refuses a file that is not in the local copy, and closing a Sync run, clearing the evidence cache and
+        // postponing a recovery item each write one local file.
+        return String.Equals(action, "compress", StringComparison.Ordinal)
             || String.Equals(action, "sync-commit", StringComparison.Ordinal)
             || String.Equals(action, "sync-cache-clear", StringComparison.Ordinal)
             || String.Equals(action, "recovery-defer", StringComparison.Ordinal)

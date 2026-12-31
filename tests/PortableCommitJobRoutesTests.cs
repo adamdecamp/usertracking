@@ -61,6 +61,7 @@ internal static partial class PortableStorageTests
                 "lease-release|POST",
                 "sync-job|DELETE",
                 "evidence|POST",
+                "evidence-pdf|POST",
             }
         )
             Assert(
