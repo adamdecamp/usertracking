@@ -996,6 +996,8 @@ internal static partial class PortableStorageTests
                 new[]
                 {
                     "state-commit|POST",
+                    "evidence|POST",
+                    "evidence-pdf|POST",
                     "workspace-status|POST",
                     "sync-job|POST",
                     "sync-job|DELETE",
@@ -1014,7 +1016,8 @@ internal static partial class PortableStorageTests
                         "restore",
                         "saar-form",
                         "archive",
-                        "evidence",
+                        "compress",
+                        "relabel-user-evidence",
                         "report-direct",
                     }.All(action => LauncherPolicy.LeaseCheckReadsFence(action, "POST"))
                     && LauncherPolicy.LeaseCheckReadsFence("state-commit", "GET"),
@@ -8733,6 +8736,7 @@ internal static partial class PortableStorageTests
         RunShareMoveSafety(Path.GetDirectoryName(root));
         RunShareMoveAuditLines(Path.GetDirectoryName(root));
         RunWaitingAudit(Path.GetDirectoryName(root));
+        RunLocalUploads(Path.GetDirectoryName(root));
         RunShareMoveParity(Path.GetDirectoryName(root));
         RunShareMoveNames(Path.GetDirectoryName(root));
         RunShareMoveReviewNames(Path.GetDirectoryName(root));

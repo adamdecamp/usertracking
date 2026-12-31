@@ -73,6 +73,8 @@ test('requests that write nothing but the local copy make no fence check at all'
   const actions = [...localOnly.matchAll(/String\.Equals\(action, "([a-z-]+)"/g)].map(match => match[1]);
   assert.deepEqual(actions, [
     'state-commit',
+    'evidence',
+    'evidence-pdf',
     'workspace-status',
     'sync-job',
     'last-results',
