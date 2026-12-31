@@ -122,6 +122,7 @@ function launcherRoutes(
             blockingErrors: []
           };
     },
+    movedAtOnce: () => false,
     isArchived: path => / Archive\//i.test(path),
     isMissing: error => error instanceof LocalFileMissing,
     isFatal: error => error instanceof LeaseLost,
@@ -524,7 +525,7 @@ test('the drain runs first in publishSystemWorkspace, the only caller of the pub
   const drain = between('const recordQueuedMoves=(', 'async function publishSystemWorkspace(');
   assert.match(
     wrapper,
-    /\):Promise<PreparedPublishResponse>\{const queued=await afterStartChecks\(h,sessionId,\(\)=>recordQueuedMoves\(h,systemId,nextSystems,nextUsers,\(done,total,label\)=>onPhase\?\.\(queuedMovesPhase,label,done,total,'requests'\)\),\(\)=>onPhase\?\.\(publicationPhaseLabel\('start-checks'\)\),signal\);/
+    /\):Promise<PreparedPublishResponse>\{return commitSaves\.commit\(systemId,savedChanges,async\(\)=>\(await systemCommitState\(nextSystems,nextUsers,systemId\)\)\.stateHash===committedStateHashes\.current\.get\(systemId\),async\(\)=>\{const queued=await afterStartChecks\(h,sessionId,\(\)=>recordQueuedMoves\(h,systemId,nextSystems,nextUsers,\(done,total,label\)=>onPhase\?\.\(queuedMovesPhase,label,done,total,'requests'\)\),\(\)=>onPhase\?\.\(publicationPhaseLabel\('start-checks'\)\),signal\);/
   );
   assert.match(
     drain,

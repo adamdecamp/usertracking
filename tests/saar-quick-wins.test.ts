@@ -89,6 +89,17 @@ test('a window that closes mid-batch leaves at most one chunk of saved rows unau
   );
 });
 
+test('with the launcher each saved row keeps its line at once', async () => {
+  const {saved, batches, saves} = recorder();
+  await withSaarAuditBatch({...saves, chunk: 1}, async apply => {
+    for (let index = 0; index < 3; index++) {
+      await apply([request], `ROW ${index}`);
+      assert.equal(batches.length, saved.length, 'its line is kept before the next row starts');
+    }
+  });
+  assert.deepEqual(batches, [['ROW 0'], ['ROW 1'], ['ROW 2']]);
+});
+
 test('a batch that stops partway still audits every row it saved, and one with nothing saved writes nothing', async () => {
   const {batches, saves} = recorder();
   await assert.rejects(
@@ -249,7 +260,10 @@ test('returned copies are read in the background PDF reader, several at a time',
 test('SAAR Requests batches save locally per row and write their audit lines once', () => {
   const component = readSource(new URL('../app/components/SaarRequests.tsx', import.meta.url), 'utf8'),
     page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8');
-  assert.match(component, /const batchSaves:SaarBatchSaves=\{save:onSave,auditBatch:onAuditBatch\};/);
+  assert.match(
+    component,
+    /const batchSaves:SaarBatchSaves=\{save:onSave,auditBatch:onAuditBatch,chunk:send\?1:undefined\};/
+  );
   assert.equal(component.match(/saves:batchSaves/g)?.length, 3, 'returns, received batch and filed SAAR links');
   assert.match(
     page,

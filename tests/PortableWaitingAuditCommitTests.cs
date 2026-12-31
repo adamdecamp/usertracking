@@ -306,7 +306,7 @@ internal static partial class PortableStorageTests
             {
                 BeginChecks(fixture);
                 WaitForChecks(fixture);
-                WaitFor(() => Logged(fixture, "EDIT SYSTEM: left") == 1, "the line that was left");
+                WaitFor(() => LoggedSoFar(fixture, "EDIT SYSTEM: left") == 1, "the line that was left");
             }
             finally
             {
@@ -348,7 +348,7 @@ internal static partial class PortableStorageTests
             );
             Assert(Logged(fixture, "EDIT SYSTEM: left") == 0, "Nothing is written while the checks have not passed.");
             fixture.Storage.VerifyLatest(fixture.SystemId, "system-1", "startup");
-            WaitFor(() => Logged(fixture, "EDIT SYSTEM: left") == 1, "the line that was left");
+            WaitFor(() => LoggedSoFar(fixture, "EDIT SYSTEM: left") == 1, "the line that was left");
             WaitFor(() => !File.Exists(MoveAuditFile(fixture)), "the waiting line to be forgotten");
         }
         finally

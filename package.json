@@ -1,6 +1,6 @@
 {
   "name": "raptor-user-tracker",
-  "version": "1.9.16",
+  "version": "1.9.17",
   "packageManager": "pnpm@11.19.0",
   "private": true,
   "engines": {

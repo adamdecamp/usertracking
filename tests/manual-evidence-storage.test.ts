@@ -62,7 +62,10 @@ test('missing supporting evidence does not change the single-SAAR storage path',
     addUser,
     /const uploaded=fileKinds\.flatMap\(kind=>\{const file=uploads\[kind\];return file\?\[\{kind,file\}\]:\[\]\}\)/
   );
-  assert.match(addUser, /for\(const\{kind,file\} of uploaded\)artifacts\.push\(await storeEvidenceArtifact/);
+  assert.match(
+    addUser,
+    /for\(const\{kind,file\} of uploaded\)\{beforeStore\(\);artifacts\.push\(await storeEvidenceArtifact/
+  );
   assert.match(addUser, /missing evidence override/);
 });
 
@@ -82,7 +85,7 @@ test('manual disable stores a disabled-name SAAR now and archives it with the ot
   );
   assert.match(
     page,
-    /if\(saar\)replacements\.set\('SAAR',await storeEvidenceArtifact\(root,draft,'SAAR',saar,'Manual Update',disabling\)\)/
+    /if\(saar\)\{beforeStore\(\);replacements\.set\('SAAR',await storeEvidenceArtifact\(root,draft,'SAAR',saar,'Manual Update',disabling\)\)/
   );
   assert.match(page, /moves=disabling\?\[newPendingEvidenceMove\('archive-user',draft,currentActor\(\)\)\]/);
   assert.match(page, /queued its evidence files for the organization Archive at the next Commit/);
@@ -100,12 +103,15 @@ test('manual re-enable queues the newest disabled SAAR to return to the active f
     /target=preserveEvidenceExtension\(located\.path,filename\)/,
     'a disabled SAAR stored as a plain PDF keeps its .pdf extension'
   );
-  assert.match(page, /relocateUserEvidenceFile\(root,located\.path,located\.ref,user,'SAAR',target\)/);
+  assert.match(
+    page,
+    /relocateUserEvidenceFile\(root,located\.path,located\.ref,user,'SAAR',target,'',undefined,answers\)/
+  );
   assert.match(page, /restoreQueued=reactivating&&!replacements\.has\('SAAR'\)/);
   assert.match(page, /restoreQueued\?\[newPendingEvidenceMove\('restore-saar',draft,currentActor\(\)\)\]/);
   assert.match(
     page,
-    /restoreSaar:user=>storage\.restoreDisabledSaarForReactivation\(root,user\)/,
+    /restoreSaar:user=>storage\.restoreDisabledSaarForReactivation\(root,user,answers\)/,
     'Session Commit performs the restore'
   );
   assert.doesNotMatch(

@@ -80,8 +80,13 @@ function operations(overrides: Partial<PendingEvidenceOperations> = {}) {
     },
     archiveDeletedUser: async deleted => {
       calls.push(`delete ${deleted.last}`);
-      return {moved: [{source: 'a', destination: 'b'}], missingErrors: [], blockingErrors: []};
+      return {
+        moved: [{source: 'Organizations/GOV/GOV SAAR/a', destination: 'b'}],
+        missingErrors: [],
+        blockingErrors: []
+      };
     },
+    movedAtOnce: () => false,
     isArchived: path => / Archive\//i.test(path),
     isMissing: error => error instanceof MissingFile,
     isFatal: error => error instanceof LeaseLost,
@@ -414,6 +419,7 @@ test('released files and deleted users are archived at commit, and a blocked del
     'delete Left'
   ]);
   assert.equal(done.retained, 0);
+  assert.equal(done.movedAtOnce, false, 'the launcher queues moves inside Organizations');
   const blocked = await runPendingEvidenceMoves(
     system([deleted]),
     [],
@@ -423,6 +429,23 @@ test('released files and deleted users are archived at commit, and a blocked del
   );
   assert.equal(blocked.retained, 1);
   assert.match(elementAt(blocked.audit, 0), /kept for the next commit: x\.pdf\.zip: access denied/);
+});
+
+test('the result says whether a file can have been moved at once, asked after every request ran', async () => {
+  const file = (name: string) =>
+    move(
+      'archive-file',
+      {id: 'u3', last: 'Prior', first: 'Owner'},
+      {file: {kind: 'SAAR', filename: name, path: `Organizations/GOV/GOV SAAR/${name}`}}
+    );
+  for (const expected of [true, false]) {
+    const {ops, calls} = operations({movedAtOnce: () => calls.length === 2 && expected});
+    assert.equal(
+      (await runPendingEvidenceMoves(system([file('A.pdf.zip'), file('B.pdf.zip')]), [], ops)).movedAtOnce,
+      expected
+    );
+  }
+  // What the launcher answers for each kind of request is in queued-move-answers.test.ts.
 });
 
 // A Full Rescan with the launcher runs the queue before its scan (local-first PR 9f). No Commit Session ran, so the
@@ -510,7 +533,7 @@ test('the queue run by a Full Rescan names the Full Rescan in its lines and chan
   const page = read('app/page.tsx');
   assert.match(
     page,
-    /audit:async lines=>warnAuditFailure\(await appendAudits\(lines,systemId\)\),fullRescan\}\);async function publishSystemWorkspace\(/
+    /audit:async\(lines,movedAtOnce\)=>warnAuditFailure\(await appendAudits\(lines,systemId,movedAtOnce\)\),fullRescan\}\);async function publishSystemWorkspace\(/
   );
   assert.match(page, /onSaved\?:\(\)=>void,fullRescan=false\)=>drainQueuedEvidenceMoves\(\{/);
 });
@@ -536,12 +559,12 @@ test('record changes queue their file moves, and every publish runs them before 
   assert.doesNotMatch(page, /runPendingEvidenceMoves|runQueuedEvidenceMoves/);
   assert.match(
     publish,
-    /save:async\(saved,savedUsers\)=>\{await writeSystemManifest\(h,systemId,saved,savedUsers\);onSaved\?\.\(\);setSystems\(saved\);setUsers\(savedUsers\);?\}/,
+    /save:async\(saved,savedUsers\)=>\{await writeSystemManifest\(h,systemId,saved,savedUsers,undefined,undefined,true\);onSaved\?\.\(\);setSystems\(saved\);setUsers\(savedUsers\);?\}/,
     'the moved references are saved locally before publication'
   );
   assert.match(
     preparation,
-    /const result=await runPendingEvidenceMoves\(system,input\.users,input\.operations\(\),input\.fullRescan\),systems=[^;]*;await input\.save\(systems,result\.users\);if\(result\.audit\.length\)await input\.audit\(result\.audit\);return\{systems,users:result\.users,warnings:result\.warnings\}/,
+    /const result=await runPendingEvidenceMoves\(system,input\.users,input\.operations\(\),input\.fullRescan\),systems=[^;]*;await input\.save\(systems,result\.users\);if\(result\.audit\.length\)await input\.audit\(result\.audit,result\.movedAtOnce\);return\{systems,users:result\.users,warnings:result\.warnings\}/,
     'the drain saves the moved references, then audits, then returns the saved records'
   );
   assert.match(

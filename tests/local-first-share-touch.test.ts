@@ -30,8 +30,11 @@ test("Session Commit sends its queued file moves' audit lines as one batch", () 
     publish,
     /\{const queued=await afterStartChecks\(h,sessionId,\(\)=>recordQueuedMoves\(h,systemId,nextSystems,nextUsers,/
   );
-  assert.match(publish, /audit:async lines=>warnAuditFailure\(await appendAudits\(lines,systemId\)\)/);
-  assert.match(preparation, /if\(result\.audit\.length\)await input\.audit\(result\.audit\);/);
+  assert.match(
+    publish,
+    /audit:async\(lines,movedAtOnce\)=>warnAuditFailure\(await appendAudits\(lines,systemId,movedAtOnce\)\)/
+  );
+  assert.match(preparation, /if\(result\.audit\.length\)await input\.audit\(result\.audit,result\.movedAtOnce\);/);
   assert.doesNotMatch(
     preparation + publish,
     /for\(const line of result\.audit\)/,

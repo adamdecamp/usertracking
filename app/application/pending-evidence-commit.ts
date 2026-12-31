@@ -25,6 +25,11 @@ export type PendingEvidenceOperations = {
     user: DeletedUserEvidence,
     systemUsers: UserRecord[]
   ): Promise<{moved: {source: string; destination: string}[]; missingErrors: string[]; blockingErrors: string[]}>;
+  /**
+   * With the launcher: a move asked for so far was not answered as one that leaves the system folder as it is, so its
+   * file can have been moved there at once (MoveAnswers). A browser folder has no lines that wait, and says false.
+   */
+  movedAtOnce(): boolean;
   isArchived(path: string): boolean;
   isMissing(error: unknown): boolean;
   /** Errors that must stop the commit and use up no request, such as a lost shared-folder lease (stopsQueuedMoves). */
@@ -40,6 +45,8 @@ export type PendingEvidenceCommitResult = {
   users: UserRecord[];
   /** One line per finished or retained request, for the audit trail. */
   audit: string[];
+  /** A file can have been moved in the system folder already, so the lines may not wait for Commit. */
+  movedAtOnce: boolean;
   /** Requests left in the queue because of a problem that may clear up (for example the shared folder was busy). */
   retained: number;
   warnings: string[];
@@ -274,5 +281,12 @@ export async function runPendingEvidenceMoves(
     next: SystemRecord = {...system};
   if (stays.length) next.pendingEvidenceMoves = stays;
   else delete next.pendingEvidenceMoves;
-  return {system: next, users, audit, retained: stays.length, warnings};
+  return {
+    system: next,
+    users,
+    audit,
+    movedAtOnce: ops.movedAtOnce(),
+    retained: stays.length,
+    warnings
+  };
 }

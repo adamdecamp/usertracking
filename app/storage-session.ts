@@ -1,7 +1,6 @@
 // Full Access session plumbing shared by the page: the editor lease, launcher storage requests,
 // browser-folder support directories, and audit and error-report writing. Moved unchanged from app/page.tsx.
 import {checksumFilename, sha256Bytes} from './backup-utils';
-import {auditGenesisHash, buildAuditEntry, verifyAuditText, type AuditChainState, type AuditEntry} from './audit-utils';
 import {
   detailedErrorMessage,
   errorAuditAction,
@@ -11,7 +10,7 @@ import {
   oneLineText as oneLine,
   withoutPathLengthFile
 } from './error-utils';
-import {OperationTimeoutError, withOperationTimeout, withReadRetry} from './operation-timeout';
+import {OperationTimeoutError, withOperationTimeout} from './operation-timeout';
 import {
   PortableRequestTimeoutError,
   PortableStorageBusyError,
@@ -24,8 +23,9 @@ import {storageWorkInProgress, type AccessMode} from './session-utils';
 import {syncIndexChecksumFilename, syncIndexFilename, throwIfSyncCancelled} from './sync-utils';
 import {applicationVersion, complianceRuleSetVersion} from './version';
 import {operatorIdentityLabel} from './operator-identity';
-import type {DirectoryWithEntries, PortableRoot, StorageRoot} from './tracker-workflow-types';
-import {createKeyedSerialQueue, writeBatchesWithBusyRetry} from './application/keyed-serial-queue';
+import type {PortableRoot, StorageRoot} from './tracker-workflow-types';
+import {createKeyedSerialQueue} from './application/keyed-serial-queue';
+import {appendBrowserAudit} from './browser-audit';
 import {browserFileExists} from './browser-rework';
 import {decodeJsonResponse} from './infrastructure/runtime-decoders';
 import {
@@ -49,6 +49,7 @@ import {
 import {pendingPublicationRefusal, staleTakeOverNotice} from './application/pending-publication';
 import {notify} from './components/NotificationCenter';
 import {auditEntryParts} from './application/audit-entry';
+import {writeLauncherAudits} from './application/launcher-audit';
 import {leaseRenewedRecently} from './application/lease-renewal';
 import {fullRescanRefusal} from './application/start-checks';
 import {
@@ -436,53 +437,25 @@ export async function afterStartChecks<T>(
   }
   return step();
 }
-export async function verifyBrowserAudit(directory: FileSystemDirectoryHandle) {
-  const names: string[] = [];
-  for await (const [name, entry] of (directory as DirectoryWithEntries).entries()) {
-    if (entry.kind !== 'file' || !name.startsWith('audit-') || !name.endsWith('.jsonl')) continue;
-    if (!/^audit-\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)) throw new Error('An audit-log filename is invalid.');
-    names.push(name);
-  }
-  if (names.length > 10000) throw new Error('The audit-log file count exceeds the verification limit.');
-  let state: AuditChainState = {entries: 0, headHash: auditGenesisHash};
-  const recent: AuditEntry[] = [];
-  for (const name of names.sort()) {
-    const text = await withReadRetry(
-      async operationSignal => {
-        throwIfSyncCancelled(operationSignal);
-        const handle = await directory.getFileHandle(name),
-          file = await handle.getFile();
-        if (file.size <= 0 || file.size > 100 * 1024 * 1024)
-          throw new Error(`${name} is empty or exceeds the audit-log size limit.`);
-        const value = await file.text();
-        throwIfSyncCancelled(operationSignal);
-        return value;
-      },
-      {
-        timeoutMs: 30000,
-        retryTimeoutMs: 60000,
-        message: `Audit verification could not read ${name} within 30 seconds.`,
-        retryMessage: `Audit verification could not read ${name} after one retry within 60 seconds.`
-      }
-    );
-    state = await verifyAuditText(text, state, name.slice(6, 16));
-    for (const line of text.split(/\r?\n/).filter(Boolean)) {
-      recent.push(JSON.parse(line) as AuditEntry);
-      if (recent.length > 500) recent.shift();
-    }
-  }
-  return {...state, files: names.length, legacyFiles: 0, recent: recent.reverse()};
-}
 export const queueAuditWrite = createKeyedSerialQueue();
-export async function appendAudits(actions: string[], systemId = trackerWindow().__activeSystemId) {
-  return queueAuditWrite(systemId ?? 'unmapped', () => appendAuditsNow(actions, systemId));
+/**
+ * With the launcher, lines about work that is only in the local copy wait there for Commit (audit-timing.ts). atOnce:
+ * none may, because the work is in the system folder already. False when a line could be stored nowhere.
+ */
+export async function appendAudits(actions: string[], systemId = trackerWindow().__activeSystemId, atOnce = false) {
+  // Both as they are when the work was done, not when the lines ahead of these are written.
+  const atUtc = new Date().toISOString(),
+    {__activeSystemId, __trackerAccessMode} = trackerWindow(),
+    mayWait = !atOnce && systemId === __activeSystemId && __trackerAccessMode !== 'read-only';
+  return queueAuditWrite(systemId ?? 'unmapped', () => appendAuditsNow(actions, systemId, mayWait, atUtc));
 }
-export async function appendAuditsNow(actions: string[], systemId = trackerWindow().__activeSystemId) {
+/** Ends once every audit line given before it is written or kept, so a Commit misses none. */
+export const auditLinesSettled = (systemId: string) => queueAuditWrite(systemId, async () => undefined);
+async function appendAuditsNow(actions: string[], systemId: string | undefined, mayWait: boolean, atUtc: string) {
   const h = rootFor(systemId),
     cleanActions = actions.flatMap(action => auditEntryParts(withoutPathLengthFile(action)));
   if (!h || !cleanActions.length) {
     if (!h && systemId && cleanActions.length) {
-      const atUtc = new Date().toISOString();
       pendingAudits.push(...cleanActions.map(action => ({systemId, action, atUtc})));
       if (pendingAudits.length > 500) pendingAudits.splice(0, pendingAudits.length - 500);
     }
@@ -491,48 +464,23 @@ export async function appendAuditsNow(actions: string[], systemId = trackerWindo
   }
   try {
     if (isPortableRoot(h)) {
-      await writeBatchesWithBusyRetry(
-        cleanActions,
-        10000,
-        batch =>
+      await writeLauncherAudits({
+        actions,
+        mayWait,
+        atUtc,
+        post: body =>
           portableRequest(h, 'audit-batch', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(batch)
+            body: JSON.stringify(body)
           }),
-        () => waitForPortableStorageIdle(() => undefined, portableNetworkWriteTimeoutMs),
-        error => error instanceof PortableStorageBusyError
-      );
+        waitForIdle: () => waitForPortableStorageIdle(() => undefined, portableNetworkWriteTimeoutMs),
+        isBusy: error => error instanceof PortableStorageBusyError
+      });
       lastAuditError = '';
       return true;
     }
-    const dir = await browserSupportDirectory(h, 'Audit Logs'),
-      verified = await verifyBrowserAudit(dir);
-    let state: AuditChainState = verified,
-      requestedTime = Date.now();
-    const daily = new Map<string, string[]>();
-    for (const action of cleanActions) {
-      if (state.lastTimestamp) requestedTime = Math.max(requestedTime, Date.parse(state.lastTimestamp) + 1);
-      const entry = await buildAuditEntry(state, currentActor(), action, new Date(requestedTime).toISOString()),
-        day = entry.timestampUtc.slice(0, 10),
-        lines = daily.get(day);
-      if (lines) lines.push(JSON.stringify(entry));
-      else daily.set(day, [JSON.stringify(entry)]);
-      state = {
-        entries: entry.sequence,
-        headHash: entry.entryHash,
-        firstTimestamp: state.firstTimestamp ?? entry.timestampUtc,
-        lastTimestamp: entry.timestampUtc
-      };
-      requestedTime++;
-    }
-    for (const [day, lines] of daily) {
-      const file = await dir.getFileHandle(`audit-${day}.jsonl`, {create: true}),
-        existing = await file.getFile(),
-        w = await file.createWritable({keepExistingData: true});
-      await w.write({type: 'write', position: existing.size, data: `${lines.join('\n')}\n`});
-      await w.close();
-    }
+    await appendBrowserAudit(await browserSupportDirectory(h, 'Audit Logs'), cleanActions, currentActor());
     lastAuditError = '';
     return true;
   } catch (error) {

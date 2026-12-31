@@ -4879,6 +4879,8 @@ internal sealed partial class PortableStorage : IDisposable
                     new Dictionary<string, object>
                     {
                         { "archived", StageLocalArchive(systemId, source, requestedFilename) },
+                        // Only the local copy changed.
+                        { "local", true },
                     }
                 );
             Tuple<string, string> organization = OrganizationStorageLocation(root, source);
@@ -6492,6 +6494,7 @@ internal sealed partial class PortableStorage : IDisposable
                     { "path", destinationRelative },
                     { "filename", safeName },
                     { "sha256", sourceHash },
+                    { "local", local },
                 }
             );
         }

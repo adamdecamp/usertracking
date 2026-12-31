@@ -1,6 +1,7 @@
 // Small typed helpers for app/evidence-storage.ts: folder listing in the browser and the launcher's evidence batch
 // results. Kept apart so node tests can import them (evidence-storage.ts itself cannot be loaded by node tests).
 import {booleanValue, objectValue, optionalBoolean, stringValue} from './infrastructure/runtime-decoders.ts';
+import type {MoveAnswers} from './application/move-answers.ts';
 import type {EvidenceMoveOutcome} from './application/evidence-move-batch.ts';
 import type {ArchiveCandidate} from './tracker-workflow-types.ts';
 
@@ -34,22 +35,25 @@ export function evidenceBatchPath(field: 'archived' | 'reworked' | 'compressed',
 /**
  * The launcher's archive result: the archive path, and queued when the file is a committed one whose move waits for
  * the next Commit (PortableShareMovesArchive.cs). An archive asked for again (alreadyCompleted) that is still waiting
- * for Commit also carries queued. Without queued the file was archived at once, or had been archived already.
+ * for Commit also carries queued. Without queued the file was archived at once, or had been archived already; local
+ * says that only the local copy has the file, so nothing in the system folder changed.
  */
-export function decodeArchiveResult(value: unknown): {path: string; queued: boolean} {
+export function decodeArchiveResult(value: unknown): {path: string; queued: boolean; local?: true} {
   const context = 'Evidence archive',
     record = objectValue(value, context);
   return {
     path: stringValue(record.archived, context, '$.archived'),
-    queued: optionalBoolean(record, 'queued', context) === true
+    queued: optionalBoolean(record, 'queued', context) === true,
+    ...(optionalBoolean(record, 'local', context) ? {local: true} : {})
   };
 }
 
 /** Reads an archive batch item's path; the path of each archive left waiting for Commit goes into queued. */
-export function archiveBatchPath(queued?: Set<string>) {
+export function archiveBatchPath(queued?: Set<string>, answers?: MoveAnswers) {
   return (value: Record<string, unknown>) => {
     const result = decodeArchiveResult(value);
     if (result.queued) queued?.add(result.path);
+    if (result.queued || result.local) answers?.answeredWithoutChange();
     return result.path;
   };
 }

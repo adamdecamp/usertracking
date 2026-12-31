@@ -328,7 +328,7 @@ export default function Guide() {
           </li>
           <li>
             Contacts are saved in the system&apos;s records, included in each Commit and in backups, and every addition,
-            change, or removal is recorded in the audit log by name and position.
+            change, or removal is recorded in the audit log by name and position when you Commit.
           </li>
           <li>
             Contacts need records format version 8. After anyone saves a system with this version, operators on older
@@ -341,7 +341,7 @@ export default function Guide() {
             Some organizations ask that their users not be emailed directly about account documents. In{' '}
             <b>Organization Contacts</b>, find the organization under <b>Direct User Email</b>, choose{' '}
             <b>Stop Direct Email</b>, and enter one to four group email addresses. Only Full Access can change this, and
-            every change is recorded in the audit log.
+            every change is recorded in the audit log when you Commit.
           </li>
           <li>
             <b>Contact Users</b> leaves that organization&apos;s users out of the BCC batches, and{' '}
@@ -1111,7 +1111,8 @@ export default function Guide() {
         <ul>
           <li>R.A.P.T.O.R. uses a Windows-user-protected local copy for responsive editing.</li>
           <li>
-            Changes remain local until <b>Commit Session</b> saves them to the system folder.
+            Changes remain local until <b>Commit Session</b> saves them to the system folder. While a Commit runs, a
+            change to a record is not saved, and R.A.P.T.O.R. says so. Make it again when the Commit has finished.
           </li>
           <li>Only changed files and changed organization data are written at each Commit.</li>
           <li>Successful files move to the local Complete area for manual review; nothing is deleted automatically.</li>
@@ -1128,9 +1129,28 @@ export default function Guide() {
             Consequential actions are written to <code>System/Audit Logs</code>.
           </li>
           <li>
-            Audit lines about file moves made at Commit are first kept protected on this computer and are written to the
-            audit log at the end of that Commit. If they cannot be written then, they wait for the next Commit from this
-            computer. All other audit lines are written at once.
+            In Full Access, audit lines about work that is only in your local copy are first kept protected on this
+            computer: edits to users and the file moves they queue, the system record, organizations, approved filename
+            patterns, SAAR requests, answers to file moves left for review, and changed file versions that Apply
+            records. The next Commit writes them to the audit log just before the records, each with the time the work
+            was done and the operator who did it. They can be written sooner: after the next start with Full Access,
+            when nothing else waits for Commit, or just before a restore or reset replaces uncommitted changes.
+          </li>
+          <li>
+            Lines about queued file moves are written at once when one of the files can have been moved in the system
+            folder already, for example a file that is not in an organization folder or a move that ended in an error.
+          </li>
+          <li>
+            Audit lines about file moves made at Commit are also kept there first and are written to the audit log at
+            the end of that Commit. If they cannot be written then, they wait for the next Commit from this computer.
+          </li>
+          <li>
+            All other audit lines are written at once: sessions, Commits, restores, Outlook drafts, exports, reports,
+            errors, and the file work of Sync, Clean Up, and Document Renamer.
+          </li>
+          <li>
+            If a line cannot be kept on this computer, it is written to the audit log at once. When you close
+            R.A.P.T.O.R. without a Commit, its shutdown line gives the number of lines that wait.
           </li>
           <li>
             Audit entries use ISO 8601 UTC time, the operator&apos;s full name and verified Windows ID, sequence,

@@ -13,7 +13,12 @@ test('an audit action for a system without a mapped folder is held, not dropped'
   assert.match(session, /export const pendingAudits:\{systemId:string;action:string;atUtc:string\}\[\]=\[\];/);
   assert.match(
     session,
-    /if\(!h&&systemId&&cleanActions\.length\)\{const atUtc=new Date\(\)\.toISOString\(\);pendingAudits\.push\(\.\.\.cleanActions\.map\(action=>\(\{systemId,action,atUtc\}\)\)\);/
+    /if\(!h&&systemId&&cleanActions\.length\)\{pendingAudits\.push\(\.\.\.cleanActions\.map\(action=>\(\{systemId,action,atUtc\}\)\)\);/
+  );
+  assert.match(
+    session,
+    /const atUtc=new Date\(\)\.toISOString\(\),[^]*?return queueAuditWrite\(/,
+    'the time is taken first'
   );
   assert.match(
     session,

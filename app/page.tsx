@@ -75,6 +75,7 @@ import {
   type BackgroundCommitRequest
 } from './application/background-commit';
 import {startCommit} from './application/background-commit-start';
+import {CommitSaveGuard, SaveDuringCommitError} from './application/commit-save-guard';
 import {failLogOffCommit, finishLogOffCommit, logOffCommitRequest} from './application/log-off-commit';
 import {
   derivedAffiliatedOrganizations,
@@ -321,7 +322,9 @@ import {
   verificationSessionNotice,
   withQuickOpenText
 } from './application/storage-verification';
+import {verifyBrowserAudit} from './browser-audit';
 import {useStorageHealth} from './components/useStorageHealth';
+import {useWaitingAuditCheck} from './components/useWaitingAuditCheck';
 import {
   requestRestore,
   RestoreCancelledError,
@@ -498,6 +501,7 @@ import {
   activePortableStorageRequests,
   appendAudit,
   appendAudits,
+  auditLinesSettled,
   backgroundSaveDebounceMs,
   browserOperationalDirectory,
   browserSupportDirectory,
@@ -521,7 +525,6 @@ import {
   shutdownPublicationTimeoutMs,
   systemRoots,
   trackerWindow,
-  verifyBrowserAudit,
   waitForPortableStorageIdle
 } from './storage-session';
 import {
@@ -794,7 +797,8 @@ export default function Home() {
     operationHistory,
     clearOperationHistory
   } = useProcessingStatus();
-  const [sessionChangeSummary, setSessionChangeSummary] = useState<SessionChangeSummary>({state: 'unavailable'});
+  const [sessionChangeSummary, setSessionChangeSummary] = useState<SessionChangeSummary>({state: 'unavailable'}),
+    waitingAuditCheck = useWaitingAuditCheck(sessionChangeSummary.message === auditLinesWaitText);
   const fullAccessActive = accessMode === 'full' && sessionState === 'active',
     {storageHealth, healthOf, setStorageHealth, updateHealth, publishFailed, startChecksOpened, startChecksReported} =
       useStorageHealth(fullAccessActive);
@@ -833,13 +837,16 @@ export default function Home() {
     committedStateHashes = useRef(new Map<string, string>()),
     systemPayloadCache = useRef(new SystemCommitPayloadCache()).current,
     saveGenerations = useRef(new SaveGenerations()).current,
+    commitSaves = useRef(new CommitSaveGuard()).current,
     publicationBySystem = useRef(new Map<string, {stateHash: string; promise: Promise<PublishResponse>}>()),
     // Background Commit: the systems whose last workspace-status offered it (until commit-start is refused), and the
     // systems whose lease a job holds.
     backgroundCommitOffered = useRef(new Set<string>()),
     commitHandedOff = useRef(new Set<string>()),
     syncReviewBases = useRef(new Map<string, Promise<string>>()).current,
-    syncReviewWrites = useRef(createKeyedSerialQueue()).current;
+    syncReviewWrites = useRef(createKeyedSerialQueue()).current,
+    // The saves that the records of this render include; a Commit asks whether there was another since.
+    savedChanges = commitSaves.changes();
   useEffect(
     () =>
       installGlobalErrorReporting(async (context, error) => {
@@ -1184,7 +1191,7 @@ export default function Home() {
       clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- disconnectForInactivity is redefined every render; as a dependency it would restart the idle and lease timers on every render
-  }, [accessMode, sessionId, sessionState, systems, users]);
+  }, [accessMode, sessionId, sessionState, systems, users, savedChanges]);
   // A Full Access loss warning belongs to the session that had it: leaving Full Access or the active session clears it,
   // so a later Full Access session starts without it (adjusting state during render, as React recommends).
   const [fullAccessWasActive, setFullAccessWasActive] = useState(fullAccessActive);
@@ -1472,8 +1479,9 @@ export default function Home() {
             status: 'checking',
             message: 'Automatic save is waiting for the current storage operation to finish.'
           });
+          // A Commit can run for longer than a minute; waiting for its end uses up no attempt.
           if (attempt < 12) {
-            timer = window.setTimeout(() => void save(attempt + 1), 5000);
+            timer = window.setTimeout(() => void save(commitSaves.running(systemId) ? attempt : attempt + 1), 5000);
             return;
           }
           await reportOperationalError('Automatic save waited one minute and did not run.', error, systemId);
@@ -1970,7 +1978,9 @@ export default function Home() {
         () =>
           void (async () => {
             try {
-              setSessionChangeSummary({state: 'checking'});
+              setSessionChangeSummary(current =>
+                current.message === auditLinesWaitText ? current : {state: 'checking'}
+              );
               // Serializing the whole system can take tens of milliseconds, so it waits for an idle moment.
               if (!(await waitForIdle(controller.signal))) return;
               const {stateHash} = await systemCommitState(systems, users, effectiveSelected);
@@ -2042,7 +2052,8 @@ export default function Home() {
     sessionState,
     accessMode,
     storageHealth,
-    systemCommitState
+    systemCommitState,
+    waitingAuditCheck
   ]);
   useEffect(() => {
     trackerWindow().__activeSystemId = effectiveSelected;
@@ -2178,14 +2189,22 @@ export default function Home() {
     nextSystems = systems,
     nextUsers = users,
     signal?: AbortSignal,
-    nextAliases = recognitionAliases
+    nextAliases = recognitionAliases,
+    ofCommit = false
   ) {
+    // Only the Commit itself saves records while it runs; records that are saved already need no save.
+    if (!ofCommit && commitSaves.running(systemId)) {
+      const {stateHash} = await systemCommitState(nextSystems, nextUsers, systemId, nextAliases);
+      if (committedStateHashes.current.get(systemId) !== stateHash) throw new SaveDuringCommitError();
+      const saved = storageHealth[systemId]?.lastSaved ?? new Date().toISOString();
+      return {saved, backup: storageHealth[systemId]?.lastBackup ?? saved, unchanged: true};
+    }
     updateHealth(systemId, {
       status: 'saving',
       message: isPortableRoot(h) ? 'Saving changes to the local copy…' : 'Saving records and backup…'
     });
     try {
-      const result = await trackedBackupWrite(
+      const saving = trackedBackupWrite(
         async operationSignal => {
           throwIfSyncCancelled(operationSignal);
           await requireActiveLease(h);
@@ -2246,6 +2265,7 @@ export default function Home() {
         signal,
         isPortableRoot(h) ? portableNetworkWriteTimeoutMs : 120000
       );
+      const result = await (ofCommit ? saving : commitSaves.save(systemId, saving));
       if (!result.unchanged) saveGenerations.advance(systemId);
       updateHealth(systemId, {
         status: 'healthy',
@@ -2335,12 +2355,12 @@ export default function Home() {
       users: nextUsers,
       operations: () => queuedMoveOperations(h, queuedMoveStorage, currentActor(), onProgress),
       save: async (saved, savedUsers) => {
-        await writeSystemManifest(h, systemId, saved, savedUsers);
+        await writeSystemManifest(h, systemId, saved, savedUsers, undefined, undefined, true);
         onSaved?.();
         setSystems(saved);
         setUsers(savedUsers);
       },
-      audit: async lines => warnAuditFailure(await appendAudits(lines, systemId)),
+      audit: async (lines, movedAtOnce) => warnAuditFailure(await appendAudits(lines, systemId, movedAtOnce)),
       fullRescan
     });
   async function publishSystemWorkspace(
@@ -2352,19 +2372,28 @@ export default function Home() {
     onPhase?: (phase: string, detail?: string, processed?: number, total?: number, unit?: string) => void,
     background?: BackgroundCommitRequest
   ): Promise<PreparedPublishResponse> {
-    const queued = await afterStartChecks(
-      h,
-      sessionId,
-      () =>
-        recordQueuedMoves(h, systemId, nextSystems, nextUsers, (done, total, label) =>
-          onPhase?.(queuedMovesPhase, label, done, total, 'requests')
-        ),
-      () => onPhase?.(publicationPhaseLabel('start-checks')),
-      signal
-    );
-    return withMoveWarnings(
-      await publishRecords(h, systemId, queued.systems, queued.users, signal, onPhase, background),
-      queued.warnings
+    return commitSaves.commit(
+      systemId,
+      savedChanges,
+      async () =>
+        (await systemCommitState(nextSystems, nextUsers, systemId)).stateHash ===
+        committedStateHashes.current.get(systemId),
+      async () => {
+        const queued = await afterStartChecks(
+          h,
+          sessionId,
+          () =>
+            recordQueuedMoves(h, systemId, nextSystems, nextUsers, (done, total, label) =>
+              onPhase?.(queuedMovesPhase, label, done, total, 'requests')
+            ),
+          () => onPhase?.(publicationPhaseLabel('start-checks')),
+          signal
+        );
+        return withMoveWarnings(
+          await publishRecords(h, systemId, queued.systems, queued.users, signal, onPhase, background),
+          queued.warnings
+        );
+      }
     );
   }
   async function publishRecords(
@@ -2378,7 +2407,7 @@ export default function Home() {
   ): Promise<PublishResponse> {
     if (!isPortableRoot(h)) {
       onPhase?.('Committing to System Folder', 'Saving the records and backup in the system folder.');
-      return writeSystemManifest(h, systemId, nextSystems, nextUsers, signal);
+      return writeSystemManifest(h, systemId, nextSystems, nextUsers, signal, undefined, true);
     }
     throwIfSyncCancelled(signal);
     onPhase?.('Checking Local Changes', 'Checking for uncommitted changes on this computer.');
@@ -2387,6 +2416,7 @@ export default function Home() {
     for (let inFlight; (inFlight = publicationBySystem.current.get(systemId)); await inFlight.promise)
       if (inFlight.stateHash === stateHash) return inFlight.promise;
     const promise = (async (): Promise<PublishResponse> => {
+      await auditLinesSettled(systemId);
       throwIfSyncCancelled(signal);
       updateHealth(systemId, {status: 'saving', message: 'Checking for uncommitted changes in the local copy…'});
       const statusResponse = await portableRequest(h, 'workspace-status', {
@@ -2719,7 +2749,7 @@ export default function Home() {
       window.removeEventListener('pagehide', closing);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- prepareShutdown is redefined every render; as a dependency it would re-register the listeners on every render
-  }, [accessMode, systems, users, recognitionAliases, sessionId, sessionState]);
+  }, [accessMode, systems, users, recognitionAliases, sessionId, sessionState, savedChanges]);
   /**
    * Maps the system folder. R.A.P.T.O.R. keeps one information system per computer: `replace` opens another system's folder
    * in its place. That asks first and, in Full Access, publishes the current system's pending changes and maps the new folder
@@ -8293,7 +8323,11 @@ export default function Home() {
                 system={system}
                 organizations={orgs}
                 existingUsers={users.filter(item => item.systemId === system.id)}
-                onAdd={u => {
+                beforeStore={() => commitSaves.refuseWhileRunning(system.id)}
+                onAdd={async u => {
+                  const root = rootFor(u.systemId);
+                  if (!root) throw new Error('The system folder is not mapped.');
+                  await writeSystemManifest(root, u.systemId, systems, [...latestUsers.current, u]);
                   setUsers(x => [...x, u]);
                   setCloseAfterFiling(saarReturn);
                   setModal(saarReturn ? 'saar-requests' : null);
@@ -8346,6 +8380,7 @@ export default function Home() {
                 onInitialSaarUsed={() => setHandoffSaar(undefined)}
                 system={systems.find(s => s.id === activeUser.systemId) ?? system}
                 organizations={orgs}
+                beforeStore={() => commitSaves.refuseWhileRunning(activeUser.systemId)}
                 onSave={saveUser}
                 onSaved={() => {
                   setCloseAfterFiling(saarReturn);

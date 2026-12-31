@@ -40,9 +40,12 @@ test('every relabel caller goes through the one request, with the Full Rescan ru
   // relabel-user and matched users send the recorded hash; restore-saar sends none and the launcher finds it.
   assert.match(
     evidence,
-    /relocateUserEvidenceFile\(root,located\.path,located\.ref,next,artifact\.kind,filename,artifact\.sha256,queued\)/
+    /relocateUserEvidenceFile\(root,located\.path,located\.ref,next,artifact\.kind,filename,artifact\.sha256,queued,answers\)/
   );
-  assert.match(evidence, /relocateUserEvidenceFile\(root,located\.path,located\.ref,user,'SAAR',target\)/);
+  assert.match(
+    evidence,
+    /relocateUserEvidenceFile\(root,located\.path,located\.ref,user,'SAAR',target,'',undefined,answers\)/
+  );
   assert.match(
     launcher,
     /QueryValue\(target, "filename"\), OptionalQueryValue\(target, "sha256"\), String\.Equals\(OptionalQueryValue\(target, "fullRescan"\), "1", StringComparison\.Ordinal\), String\.Equals\(OptionalQueryValue\(target, "unrecorded"\), "1", StringComparison\.Ordinal\)\);/

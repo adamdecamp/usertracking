@@ -8,6 +8,7 @@ import {insideArchiveTree} from '../document-renamer-utils.ts';
 import {errorDetail, isMissingEvidenceError} from '../error-utils.ts';
 import {stopsQueuedMoves} from '../portable-request-utils.ts';
 import {commitWarningsAuditSuffix} from './system-commit-service.ts';
+import {MoveAnswers} from './move-answers.ts';
 import {runPendingEvidenceMoves, type PendingEvidenceOperations} from './pending-evidence-commit.ts';
 
 /**
@@ -48,8 +49,9 @@ export function queuedMoveOperations(
   actor: string,
   onProgress?: (done: number, total: number, label: string) => void
 ): PendingEvidenceOperations {
+  const answers = new MoveAnswers();
   return {
-    archiveMany: (owner, artifacts) => storage.archiveArtifactsBatch(root, owner, artifacts),
+    archiveMany: (owner, artifacts) => storage.archiveArtifactsBatch(root, owner, artifacts, answers),
     archive: async (owner, artifact) => {
       // The cast stays: artifactEvidenceReference types its user as UserRecord but reads only last, first and
       // organization, which every owner has; its parameter type belongs to evidence-storage.ts.
@@ -67,12 +69,14 @@ export function queuedMoveOperations(
             sha256: artifact.sha256,
             ref: located.ref
           },
-          signal
+          signal,
+          false,
+          answers
         )
       );
     },
     relabel: async user => {
-      const relabeled = await storage.relabelUserArtifacts(root, user, user),
+      const relabeled = await storage.relabelUserArtifacts(root, user, user, undefined, answers),
         {issueDetails, reconciledRecord} = storage.editedUserEvidenceReconciliation(
           user,
           user.artifacts,
@@ -82,11 +86,19 @@ export function queuedMoveOperations(
         );
       return {user: reconciledRecord, issues: relabeled.issues.length, detail: issueDetails};
     },
-    restoreSaar: user => storage.restoreDisabledSaarForReactivation(root, user),
+    restoreSaar: user => storage.restoreDisabledSaarForReactivation(root, user, answers),
     // The cast stays: archiveAllUserEvidence types its user as UserRecord but reads only the DeletedUserEvidence
     // fields (id, names, organization, disabled, artifacts); its parameter type belongs to evidence-storage.ts.
     archiveDeletedUser: (user, systemUsers) =>
-      storage.archiveAllUserEvidence(root, user as UserRecord, systemUsers, storage.locateEvidenceForCheck),
+      storage.archiveAllUserEvidence(
+        root,
+        user as UserRecord,
+        systemUsers,
+        storage.locateEvidenceForCheck,
+        undefined,
+        answers
+      ),
+    movedAtOnce: () => answers.movedAtOnce,
     isArchived: insideArchiveTree,
     isMissing: isMissingEvidenceError,
     isFatal: stopsQueuedMoves,
@@ -111,7 +123,8 @@ export async function drainQueuedEvidenceMoves(input: {
   users: UserRecord[];
   operations: () => PendingEvidenceOperations;
   save: (systems: SystemRecord[], users: UserRecord[]) => Promise<void>;
-  audit: (lines: string[]) => Promise<void>;
+  /** movedAtOnce: a file can have been moved in the system folder already, so the lines cannot wait for the Commit. */
+  audit: (lines: string[], movedAtOnce: boolean) => Promise<void>;
   fullRescan?: boolean | undefined;
 }): Promise<QueuedMovesResult> {
   const system = input.systems.find(item => item.id === input.systemId);
@@ -119,7 +132,7 @@ export async function drainQueuedEvidenceMoves(input: {
   const result = await runPendingEvidenceMoves(system, input.users, input.operations(), input.fullRescan),
     systems = input.systems.map(item => (item.id === input.systemId ? result.system : item));
   await input.save(systems, result.users);
-  if (result.audit.length) await input.audit(result.audit);
+  if (result.audit.length) await input.audit(result.audit, result.movedAtOnce);
   return {systems, users: result.users, warnings: result.warnings};
 }
 
