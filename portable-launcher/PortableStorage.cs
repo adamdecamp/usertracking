@@ -1535,17 +1535,19 @@ internal sealed partial class PortableStorage : IDisposable
             CommitStep("records");
             try
             {
-                AtomicWrite(manifest, manifestBytes);
+                AtomicReplace(manifest, manifestBytes, transaction);
                 FailAfter("manifest-write-before-checksum");
-                WriteManifestChecksum(manifest, destinationHash);
+                WriteManifestChecksum(manifest, destinationHash, transaction);
                 SaveLocalManifestCache(root, canonical, destinationHash, RecordsMinimumApplicationVersion(database));
                 FailAfter("manifest-write");
                 CommitStep("catalog");
-                CommitCatalogRecoveryHeads(root, manifestBytes, destinationHash, previousCatalog);
+                CommitCatalogRecoveryHeads(root, manifestBytes, destinationHash, previousCatalog, transaction);
                 CommitStep("records");
-                CompleteTransaction(transaction);
+                bool unfinished = CompleteTransaction(transaction);
                 CommitStep("sections");
-                PruneManifestShardFiles(root, activeShardFiles);
+                // Another launcher that finished this write may have saved since, with sections this one does not know.
+                if (unfinished)
+                    PruneManifestShardFiles(root, activeShardFiles);
             }
             catch
             {
@@ -2773,6 +2775,7 @@ internal sealed partial class PortableStorage : IDisposable
                 RequireLocalChangesFitBackup(systemId, restored);
             string manifestPath = SystemFile(Root(systemId), ManifestFilename);
             FinishRecordsJournals(Root(systemId), manifestPath);
+            string[] leftJournals = StorageJournalPaths(Root(systemId));
             Dictionary<string, object> current = File.Exists(manifestPath)
                 ? RecordsBeforeRestore(Root(systemId), manifestPath)
                 : null;
@@ -2802,19 +2805,26 @@ internal sealed partial class PortableStorage : IDisposable
             FailAfter("restore-before-write");
             try
             {
-                AtomicWrite(manifestPath, restoredBytes);
+                AtomicReplace(manifestPath, restoredBytes, transaction);
                 FailAfter("manifest-write-before-checksum");
-                WriteManifestChecksum(manifestPath, destinationHash);
+                WriteManifestChecksum(manifestPath, destinationHash, transaction);
                 SaveLocalManifestCache(
                     Root(systemId),
                     restoredText,
                     destinationHash,
                     RecordsMinimumApplicationVersion(restored)
                 );
-                CommitCatalogRecoveryHeads(Root(systemId), restoredBytes, destinationHash, previousCatalog);
-                CompleteTransaction(transaction);
-                RemoveRecordsJournals(Root(systemId));
-                PruneManifestShardFiles(Root(systemId), activeShardFiles);
+                CommitCatalogRecoveryHeads(
+                    Root(systemId),
+                    restoredBytes,
+                    destinationHash,
+                    previousCatalog,
+                    transaction
+                );
+                bool unfinished = CompleteTransaction(transaction);
+                RemoveRecordsJournals(Root(systemId), leftJournals);
+                if (unfinished)
+                    PruneManifestShardFiles(Root(systemId), activeShardFiles);
             }
             catch
             {
@@ -8060,11 +8070,11 @@ internal sealed partial class PortableStorage : IDisposable
         return hash.ToLowerInvariant() + "  " + ManifestFilename + Environment.NewLine;
     }
 
-    private static void WriteManifestChecksum(string manifestPath, string hash)
+    private static void WriteManifestChecksum(string manifestPath, string hash, string journal = null)
     {
         if (String.IsNullOrWhiteSpace(hash) || !Regex.IsMatch(hash, "^[a-fA-F0-9]{64}$"))
             throw new InvalidDataException("The records file SHA-256 value is invalid.");
-        AtomicWrite(manifestPath + ".sha256", Encoding.ASCII.GetBytes(ManifestChecksumText(hash)));
+        AtomicReplace(manifestPath + ".sha256", Encoding.ASCII.GetBytes(ManifestChecksumText(hash)), journal);
     }
 
     private static string VerifyManifestChecksum(string manifestPath, bool allowMissing)
@@ -8813,7 +8823,7 @@ internal sealed partial class PortableStorage : IDisposable
         byte[] bytes = Encoding.UTF8.GetBytes(json.Serialize(envelope));
         if (bytes.LongLength > SyncIndexLimit)
             throw new InvalidDataException("The published-evidence catalog exceeds its size limit.");
-        AtomicWrite(path, bytes);
+        AtomicReplace(path, bytes);
         FailAfter("receipt-list-before-checksum");
         AtomicWrite(
             path + ".sha256",
@@ -10076,7 +10086,7 @@ internal sealed partial class PortableStorage : IDisposable
                 }
                 // This journal, or the one of a later write, may say that the records file is whole. That settles every
                 // journal of the records at once.
-                if (FinishRecordsJournals(root, destination))
+                if (FinishRecordsJournals(root, destination) || PutBackTornRecords(root, destination))
                 {
                     RecoverTransactions(root);
                     return;
@@ -10147,11 +10157,14 @@ internal sealed partial class PortableStorage : IDisposable
         return relative == "." ? root : SafeRelativePath(root, relative);
     }
 
-    private static void CompleteTransaction(string path)
+    // False when the journal was not there any more.
+    private static bool CompleteTransaction(string path)
     {
-        if (File.Exists(path))
+        bool found = File.Exists(path);
+        if (found)
             File.Delete(path);
         RefreshTransactionPendingMarker(Path.GetDirectoryName(path));
+        return found;
     }
 
     private static void RefreshTransactionPendingMarker(string directory)
@@ -12306,7 +12319,7 @@ internal sealed partial class PortableStorage : IDisposable
         CommitFileBegins(path);
         try
         {
-            WriteAndVerify(path, bytes, false);
+            WriteAndVerify(path, bytes, RenameFirst.No);
         }
         finally
         {
@@ -12314,9 +12327,9 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    // renameFirst is for the Full Access record alone (WriteLeaseFence): its first try renames the temporary file onto
-    // the record, and goes on as every other write when that is refused.
-    private static void WriteAndVerify(string path, byte[] bytes, bool renameFirst)
+    // A try that renames the temporary file onto the old one first (PortableLeaseFenceRename.cs) goes on as every other
+    // write when that is refused. journal: see RequireWriteUnsettled, or null.
+    private static void WriteAndVerify(string path, byte[] bytes, RenameFirst renameFirst, string journal = null)
     {
         ShareTouchProbe.Record("write", path);
         string expectedHash = Sha256Bytes(bytes);
@@ -12344,7 +12357,9 @@ internal sealed partial class PortableStorage : IDisposable
                     FlushCompatible(stream);
                 }
                 FenceWriteStage("replace");
-                bool renamed = renameFirst && attempt == 0 && FenceRenamed(temporary, path, expectedHash);
+                if (attempt > 0)
+                    RequireWriteUnsettled(journal, path, bytes);
+                bool renamed = MayRenameOver(renameFirst, attempt, path) && RenamedOver(temporary, path, expectedHash);
                 if (!renamed && File.Exists(path))
                 {
                     TryDelete(previous);
@@ -12355,11 +12370,11 @@ internal sealed partial class PortableStorage : IDisposable
                     }
                     catch (PlatformNotSupportedException)
                     {
-                        VerifiedCopyReplace(temporary, path, previous, bytes);
+                        VerifiedCopyReplace(temporary, path, previous, bytes, journal);
                     }
                     catch (IOException)
                     {
-                        VerifiedCopyReplace(temporary, path, previous, bytes);
+                        VerifiedCopyReplace(temporary, path, previous, bytes, journal);
                     }
                 }
                 else if (!renamed)
@@ -12375,10 +12390,18 @@ internal sealed partial class PortableStorage : IDisposable
                         StringComparison.OrdinalIgnoreCase
                     )
                 )
+                {
+                    // Other bytes are in place, whatever a rename answered, so the tries that are left do not rename.
+                    renameFirst = RenameFirst.No;
                     throw new IOException("The write completed but failed its SHA-256 verification.");
+                }
                 FenceWriteStage("tidyUp");
                 TryDelete(previous);
                 return;
+            }
+            catch (WriteSettledException)
+            {
+                throw;
             }
             catch (IOException error)
             {
@@ -12401,9 +12424,16 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    private static void VerifiedCopyReplace(string temporary, string path, string previous, byte[] expected)
+    private static void VerifiedCopyReplace(
+        string temporary,
+        string path,
+        string previous,
+        byte[] expected,
+        string journal
+    )
     {
         FenceCopyFallback();
+        RequireWriteUnsettled(journal, path, expected);
         File.Copy(path, previous, true);
         try
         {
@@ -12423,6 +12453,7 @@ internal sealed partial class PortableStorage : IDisposable
         {
             try
             {
+                RequireWriteUnsettled(journal);
                 if (File.Exists(previous))
                     File.Copy(previous, path, true);
             }

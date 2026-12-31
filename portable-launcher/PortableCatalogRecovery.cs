@@ -68,7 +68,8 @@ internal sealed partial class PortableStorage
         string root,
         byte[] currentBytes,
         string currentHash,
-        CatalogRecoveryHead previous
+        CatalogRecoveryHead previous,
+        string journal = null
     )
     {
         CatalogRecoveryHead current = PersistCatalogRecoveryCopy(root, currentBytes, currentHash);
@@ -105,7 +106,7 @@ internal sealed partial class PortableStorage
             },
         };
         byte[] headsBytes = Encoding.UTF8.GetBytes(json.Serialize(value));
-        AtomicWrite(headsPath, headsBytes);
+        AtomicReplace(headsPath, headsBytes, journal);
         AtomicWrite(
             headsPath + ".sha256",
             Encoding.ASCII.GetBytes(Sha256Bytes(headsBytes) + "  " + Path.GetFileName(headsPath) + Environment.NewLine)
@@ -279,6 +280,7 @@ internal sealed partial class PortableStorage
                 manifest = SystemFile(root, ManifestFilename),
                 headsPath = CatalogHeadsPath(root);
             FinishRecordsJournals(root, manifest);
+            string[] leftJournals = StorageJournalPaths(root);
             if (!File.Exists(headsPath))
                 throw new InvalidDataException("No catalog recovery history is available.");
             Dictionary<string, object> heads = ObjectDictionary(
@@ -296,7 +298,7 @@ internal sealed partial class PortableStorage
                 Dictionary<string, object> restored = ReadEarlierRecords(root, inUse, out storedMinimum);
                 WriteManifestChecksum(manifest, expectedSha256.ToLowerInvariant());
                 EnsureCatalogRecoveryHeads(root, manifest);
-                RemoveRecordsJournals(root);
+                RemoveRecordsJournals(root, leftJournals);
                 SetLocalChangesAside(systemId);
                 RestartLocalCopy(systemId, restored, expectedSha256, "RESTORE EARLIER RECORDS");
                 return RestoredCatalogResult(expectedSha256.ToLowerInvariant());
@@ -334,13 +336,13 @@ internal sealed partial class PortableStorage
                 previous.Sha256
             );
             FailAfter("restore-before-write");
-            AtomicWrite(manifest, bytes);
+            AtomicReplace(manifest, bytes, transaction);
             FailAfter("manifest-write-before-checksum");
-            WriteManifestChecksum(manifest, previous.Sha256);
-            CommitCatalogRecoveryHeads(root, bytes, previous.Sha256, kept);
+            WriteManifestChecksum(manifest, previous.Sha256, transaction);
+            CommitCatalogRecoveryHeads(root, bytes, previous.Sha256, kept, transaction);
             SaveLocalManifestCache(root, json.Serialize(logical), previous.Sha256, storedMinimum);
             CompleteTransaction(transaction);
-            RemoveRecordsJournals(root);
+            RemoveRecordsJournals(root, leftJournals);
             RestartLocalCopy(systemId, logical, previous.Sha256, "RESTORE EARLIER RECORDS");
             return RestoredCatalogResult(previous.Sha256);
         }

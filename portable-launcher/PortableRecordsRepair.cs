@@ -50,13 +50,20 @@ internal sealed partial class PortableStorage
             return records;
         byte[] bytes = ReadAllBytesWithRetry(manifestPath, ManifestLimit);
         RefuseRecordsOfNewerRelease(bytes);
+        KeepDamagedRecords(root, bytes);
+        return null;
+    }
+
+    // The name of the copy.
+    private static string KeepDamagedRecords(string root, byte[] bytes)
+    {
         string kept = Path.Combine(
             CatalogRecoveryDirectory(root),
             "damaged-" + Sha256Bytes(bytes).Substring(0, 32) + ".json"
         );
         if (!File.Exists(kept))
             AtomicWrite(kept, bytes);
-        return null;
+        return Path.GetFileName(kept);
     }
 
     // Records of a newer release are not damaged, only unreadable here, so this release never replaces them. Read from
