@@ -12,6 +12,9 @@ internal static class ShareTouchProbe
     // Told of every small text file that is opened to be read, in either folder. Start and Stop do not list these.
     internal static Action<string> TextReadForTests;
 
+    // Told of every operation just before it is made, as "kind path".
+    internal static Action<string> TouchForTests;
+
     private static readonly object gate = new object();
     private static List<string> touches;
 
@@ -59,6 +62,9 @@ internal static class ShareTouchProbe
         lock (gate)
             if (touches != null)
                 touches.Add(kind + " " + full);
+        Action<string> told = TouchForTests;
+        if (told != null)
+            told(kind + " " + full);
 #endif
     }
 

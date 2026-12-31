@@ -15,7 +15,8 @@ internal static partial class PortableStorageTests
         RunCommitWritesReplacedRecords(parent);
     }
 
-    // The small files of a Commit without and with a Document, in order, and how often it reads what it replaces.
+    // The small files of a Commit without and with a Document, and how often it reads what it replaces. With the files
+    // written one after another they come in one order; side by side, the same files are there before the records file.
     private static void RunCommitWritesCounted(string parent)
     {
         UploadFixture fixture = NewUploadFixture(parent, "commit-writes");
@@ -25,15 +26,19 @@ internal static partial class PortableStorageTests
                 catalog = Path.Combine(fixture.Shared, "System", "information-system-user-tracker.json");
             SendUserWithDocuments(fixture, "user-1", "MODIFY USER: first", "One");
             AssertAnswered(fixture.Send("POST", "workspace-publish", fixture.Records()), "The first Commit");
+            foreach (bool off in new[] { true, false })
             foreach (bool document in new[] { false, true })
             {
-                string what = document ? "A Commit with a Document" : "A Commit of records only";
-                fixture.User("user-1")["first"] = document ? "Second" : "First";
+                PortableStorage.CommitSideBySideForTests = !off;
+                string what =
+                    (document ? "A Commit with a Document" : "A Commit of records only")
+                    + (off ? "" : ", side by side,");
+                fixture.User("user-1")["first"] = (document ? "Second" : "First") + (off ? "" : " beside");
                 SendUserWithDocuments(
                     fixture,
                     "user-1",
                     "MODIFY USER: next",
-                    document ? new[] { "Two" } : new string[0]
+                    document ? new[] { off ? "Two" : "Four" } : new string[0]
                 );
                 byte[] records = fixture.Records();
                 var before = new HashSet<string>(
@@ -67,17 +72,27 @@ internal static partial class PortableStorageTests
                     "\n",
                     writes.Select(item => Regex.Replace(Path.GetFileName(item), "[0-9a-f]{20,}|\\d{4}-[0-9TZ-]+", "#"))
                 );
+                Func<string, string> ordered = list =>
+                {
+                    string[] names = list.Split('\n');
+                    int catalogAt = Array.IndexOf(names, "information-system-user-tracker.json");
+                    return off
+                        ? list
+                        : String.Join("\n", names.Take(catalogAt).OrderBy(item => item).Concat(names.Skip(catalogAt)));
+                };
                 Assert(
-                    written
-                        == (
-                            document
-                                ? "published-#.json\npublished-evidence.json\npublished-evidence.json.sha256\n"
-                                : ""
-                        )
-                            + "org-#-#.json\ntransaction-#.json\ninformation-system-user-tracker.json\n"
-                            + "information-system-user-tracker.json.sha256\ncatalog-#.json\ncatalog-heads.json\n"
-                            + "catalog-heads.json.sha256\nuser-tracker-#.json.gz\nuser-tracker-#.json.gz.sha256\n"
-                            + "user-tracker-#.csv",
+                    ordered(written)
+                        == ordered(
+                            (
+                                document
+                                    ? "published-#.json\npublished-evidence.json\npublished-evidence.json.sha256\n"
+                                    : ""
+                            )
+                                + "org-#-#.json\ntransaction-#.json\ninformation-system-user-tracker.json\n"
+                                + "information-system-user-tracker.json.sha256\ncatalog-#.json\ncatalog-heads.json\n"
+                                + "catalog-heads.json.sha256\nuser-tracker-#.json.gz\nuser-tracker-#.json.gz.sha256\n"
+                                + "user-tracker-#.csv"
+                        ),
                     what + " writes only what is needed:\n" + written
                 );
                 Assert(!File.Exists(flag), what + " removes the flag that an earlier release left.");
@@ -87,13 +102,24 @@ internal static partial class PortableStorageTests
                         touches,
                         item => String.Equals(item, "write " + catalog, StringComparison.OrdinalIgnoreCase)
                     ),
-                    section = Array.FindIndex(touches, item => item.Contains("org-"));
+                    // The start of the save: it comes before the new section, whichever thread is first after it.
+                    save = Array.FindLastIndex(
+                        touches,
+                        switched,
+                        item =>
+                            item.StartsWith(
+                                "recover-transactions " + fixture.Shared,
+                                StringComparison.OrdinalIgnoreCase
+                            )
+                    );
                 Assert(
                     hashed(writes.Single(item => item.Contains("org-"))) == 0
                         && hashed(catalog) == 0
+                        && save >= 0
+                        && Array.FindIndex(touches, item => item.Contains("org-")) > save
                         && touches
-                            .Skip(section)
-                            .Take(switched - section)
+                            .Skip(save)
+                            .Take(switched - save)
                             .Count(item => String.Equals(item, "read " + catalog, StringComparison.OrdinalIgnoreCase))
                             == 1,
                     what
@@ -136,6 +162,7 @@ internal static partial class PortableStorageTests
         }
         finally
         {
+            PortableStorage.CommitSideBySideForTests = null;
             fixture.Context.StopE2E();
         }
     }

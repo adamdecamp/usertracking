@@ -21,7 +21,8 @@ using System.Linq;
 internal sealed partial class PortableStorage
 {
     // The Commit this thread is timing. Work of other threads (the marker's heartbeat, the background start-up checks) is
-    // in no step but the one that waits for it, and its files are not counted.
+    // in no step but the one that waits for it, and its files are not counted. Only the threads that write files of the
+    // Commit itself (PortableCommitBeside.cs) have a recorder of their own, whose files are added when they have ended.
     [ThreadStatic]
     private static CommitTimes commitTimes;
 
@@ -71,8 +72,10 @@ internal sealed partial class PortableStorage
         // marker: writing the Commit pending marker (background only).
         // moves: file moves: planning, copying to the new name, and removing the old copy.
         // documents: Documents, SAAR copies, reports and unarchived PDFs, with looking at their places.
-        // receipts: the published-evidence receipts and their list.
-        // sections: the records sections, and removing the ones no longer used.
+        // receipts: the published-evidence receipts and their list. When they are written beside other steps, only reading
+        //   the earlier ones and the wait for the last file at the end.
+        // sections: the records sections, and removing the ones no longer used. When they are written beside other steps,
+        //   only making them, the wait for the last one at the end, and the removing.
         // records: the records file with its checksum and transaction record, and reading the records it replaces.
         // catalog: the catalog copies and their list.
         // backup: the backup with its checksum, and the daily CSV.
@@ -114,6 +117,11 @@ internal sealed partial class PortableStorage
         private string fileStage;
         private readonly Dictionary<string, long> fileStages = new Dictionary<string, long>(StringComparer.Ordinal);
 
+        // What other threads wrote while the steps went on: the name and the whole time of each. It is no part of the
+        // steps, which are the time of the Commit's own thread and so still add up to the total. The time for the files is
+        // that of every thread; when it is longer than the Commit, the text says that it is added up.
+        private readonly List<KeyValuePair<string, long>> beside = new List<KeyValuePair<string, long>>();
+
         internal bool LaterRun;
 
         internal CommitTimes(string sharedRoot, bool background, long requestStart)
@@ -121,6 +129,23 @@ internal sealed partial class PortableStorage
             sharedPrefix = sharedRoot.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
             this.background = background;
             since = requestStart > 0 ? requestStart : Stopwatch.GetTimestamp();
+        }
+
+        // For a thread that writes files of this Commit.
+        internal CommitTimes ForHelper()
+        {
+            return new CommitTimes(sharedPrefix, background, 0);
+        }
+
+        // Called by the Commit's own thread once that thread has ended.
+        internal void AddHelper(string name, CommitTimes helper, long time)
+        {
+            beside.Add(new KeyValuePair<string, long>(name, time));
+            files += helper.files;
+            newFiles += helper.newFiles;
+            fileTicks += helper.fileTicks;
+            foreach (KeyValuePair<string, long> stage in helper.fileStages)
+                fileStages[stage.Key] = Of(fileStages, stage.Key) + stage.Value;
         }
 
         internal static long Of(Dictionary<string, long> times, string key)
@@ -212,13 +237,20 @@ internal sealed partial class PortableStorage
         internal string[] Texts(long[] ending)
         {
             Enter(step);
+            long whole = Steps.Sum(name => Ticks(name));
             string total =
-                "; COMMIT TIMES"
-                + (LaterRun ? " (resumed, last run only)" : "")
-                + ": total "
-                + Seconds(Steps.Sum(name => Ticks(name)))
-                + " s";
-            string count = "; " + files.ToString(CultureInfo.InvariantCulture) + " small files " + Seconds(fileTicks),
+                "; COMMIT TIMES" + (LaterRun ? " (resumed, last run only)" : "") + ": total " + Seconds(whole) + " s";
+            string together =
+                beside.Count == 0
+                    ? ""
+                    : "; side by side: "
+                        + String.Join(", ", beside.Select(item => Word(item.Key) + " " + Seconds(item.Value)));
+            string count =
+                    "; "
+                    + files.ToString(CultureInfo.InvariantCulture)
+                    + " small files "
+                    + Seconds(fileTicks)
+                    + (fileTicks > whole ? " added up" : ""),
                 parts =
                     " (write "
                     + Seconds(Of(fileStages, "write"))
@@ -256,11 +288,14 @@ internal sealed partial class PortableStorage
             Action<int, string> add = (least, end) =>
             {
                 for (int added = 0; added <= Steps.Length - least; added++)
-                    texts.Add(total + named(added) + end);
+                    texts.Add(total + named(added) + together + end);
             };
             if (ending != null)
                 add(
-                    8,
+                    // The words for the other threads take the room of two steps.
+                    beside.Count == 0
+                        ? 8
+                        : 6,
                     count
                         + parts
                         + "; after the last COMMIT line: audit "
@@ -275,6 +310,8 @@ internal sealed partial class PortableStorage
             add(4, count + parts);
             add(3, count);
             add(1, "");
+            if (beside.Count > 0)
+                texts.Add(total + together);
             texts.Add(total);
             return texts.Where(text => text.Length <= AuditActionLimit).ToArray();
         }

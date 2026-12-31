@@ -337,7 +337,7 @@ test('the status line names every part in full', async () => {
   );
 });
 
-test('AtomicWrite does what it did, only the lock record tries a rename, and the timing calls are inert for every write but the fence', () => {
+test('AtomicWrite does what it did, only the lock record and the files of the records try a rename, and the timing calls are inert for every write but the fence', () => {
   const storage = source('../portable-launcher/PortableStorage.cs'),
     times = source('../portable-launcher/PortableLeaseTimes.cs'),
     fencing = source('../portable-launcher/PortableLeaseFencing.cs'),
@@ -353,21 +353,38 @@ test('AtomicWrite does what it did, only the lock record tries a rename, and the
   assert.match(write, /File\.Replace\(temporary, path, previous, true\);\s*FencePlaced\("replace"\);/);
   assert.match(write, /File\.Move\(temporary, path\);\s*FencePlaced\("move"\);/);
   assert.match(write, /failed its SHA-256 verification\."\);\s*TryDelete\(temporary\);\s*FencePlaced\("copy"\);/);
-  // Every other write enters by AtomicWrite, which never asks for the rename; the lock record alone asks for it.
+  // Every other write enters by AtomicWrite, which never asks for the rename.
   // Around it only the times of a Commit are kept (PortableCommitTimes.cs).
   assert.match(
     write,
-    /AtomicWrite\(string path, byte\[\] bytes\) \{\s*CommitFileBegins\(path\);\s*try \{\s*WriteAndVerify\(path, bytes, false\);\s*\} finally \{\s*CommitFileEnds\(\);\s*\}\s*\}/
+    /AtomicWrite\(string path, byte\[\] bytes\) \{\s*CommitFileBegins\(path\);\s*try \{\s*WriteAndVerify\(path, bytes, RenameFirst\.No\);\s*\} finally \{\s*CommitFileEnds\(\);\s*\}\s*\}/
   );
   const launcher = new URL('../portable-launcher/', import.meta.url),
     all = readdirSync(launcher)
       .filter(name => name.endsWith('.cs'))
       .map(name => source(`../portable-launcher/${name}`))
       .join('\n');
-  assert.equal(all.split('WriteAndVerify(').length - 1, 3, 'its definition, AtomicWrite and the lock record');
-  assert.equal(all.split('WriteAndVerify(path, bytes, true)').length - 1, 1);
-  assert.equal(all.split('FenceRenamed(').length - 1, 2, 'its definition and the one try');
-  assert.equal(all.split('RenameOver(').length - 1, 2, 'its definition and FenceRenamed');
+  assert.equal(
+    all.split('WriteAndVerify(').length - 1,
+    4,
+    'its definition, AtomicWrite, AtomicReplace and the lock record'
+  );
+  assert.equal(all.split('WriteAndVerify(path, bytes, RenameFirst.Once)').length - 1, 1);
+  assert.equal(all.split('WriteAndVerify(path, bytes, RenameFirst.EachTry, journal)').length - 1, 1);
+  // The records file (a save, two restores and the one put back), its checksum, the catalog copies' list and the list
+  // of added files.
+  assert.deepEqual([...all.matchAll(/(?<!void )AtomicReplace\(([^,]+),/g)].map(call => call[1]).sort(), [
+    'headsPath',
+    'manifest',
+    'manifest',
+    'manifestPath',
+    'manifestPath',
+    'manifestPath + ".sha256"',
+    'path'
+  ]);
+  assert.match(storage, /byte\[\] WritePublishedEvidenceCatalog\([^]*?AtomicReplace\(path, bytes\);\s*return bytes;/);
+  assert.equal(all.split('RenamedOver(').length - 1, 2, 'its definition and the one place that tries');
+  assert.equal(all.split(' RenameOver(').length - 1, 2, 'its definition and RenamedOver');
   assert.equal(all.split('MoveFileExW(').length - 1, 2, 'its declaration and RenameOver');
   const plain = write.replace(timing, '');
   let from = 0;
@@ -379,29 +396,34 @@ test('AtomicWrite does what it did, only the lock record tries a rename, and the
     'FileMode.CreateNew',
     'stream.Write(bytes, 0, bytes.Length);',
     'FlushCompatible(stream);',
-    'bool renamed = renameFirst && attempt == 0 && FenceRenamed(temporary, path, expectedHash);',
+    'if (attempt > 0) RequireWriteUnsettled(journal, path, bytes);',
+    'MayRenameOver(renameFirst, attempt, path) && RenamedOver(temporary, path, expectedHash);',
     'if (!renamed && File.Exists(path))',
     'TryDelete(previous);',
     'File.Replace(temporary, path, previous, true);',
     'catch (PlatformNotSupportedException)',
-    'VerifiedCopyReplace(temporary, path, previous, bytes);',
+    'VerifiedCopyReplace(temporary, path, previous, bytes, journal);',
     'catch (IOException)',
-    'VerifiedCopyReplace(temporary, path, previous, bytes);',
+    'VerifiedCopyReplace(temporary, path, previous, bytes, journal);',
     'else if (!renamed) { File.Move(temporary, path);',
     'ReadAllBytesWithRetry(path, Math.Max(ManifestLimit, bytes.LongLength))',
+    'renameFirst = RenameFirst.No;',
     'throw new IOException("The write completed but failed its SHA-256 verification.");',
     'TryDelete(previous);',
     'return;',
+    'catch (WriteSettledException)',
     'catch (IOException error)',
     'if (attempt + 1 >= NetworkWriteAttempts)',
     'Thread.Sleep(NetworkRetryDelay(attempt));',
     'finally',
     'TryDelete(temporary);',
     'private static void VerifiedCopyReplace(',
+    'RequireWriteUnsettled(journal, path, expected);',
     'File.Copy(path, previous, true);',
     'File.Copy(temporary, path, true);',
     'throw new IOException("The fallback write failed its SHA-256 verification.");',
     'TryDelete(temporary);',
+    'RequireWriteUnsettled(journal);',
     'if (File.Exists(previous)) File.Copy(previous, path, true);',
     'throw;'
   ]) {
@@ -414,7 +436,7 @@ test('AtomicWrite does what it did, only the lock record tries a rename, and the
   // The recorder is on for the fence write alone, and off again however that write ends.
   assert.match(
     times,
-    /fenceWriteTimes = leaseTimes;\s*try \{\s*WriteAndVerify\(path, bytes, true\);\s*\} finally \{\s*fenceWriteTimes = null;\s*\}/
+    /fenceWriteTimes = leaseTimes;\s*try \{\s*WriteAndVerify\(path, bytes, RenameFirst\.Once\);\s*\} finally \{\s*fenceWriteTimes = null;\s*\}/
   );
   assert.equal(`${storage}${fencing}`.split('WriteLeaseFence(').length - 1, 1, 'one caller, the acquire');
   // The stages touch nothing: the only file operation in the timing file is the fence write it wraps.

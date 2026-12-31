@@ -453,7 +453,8 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A start with Full Access and a whole Commit with a Document: the rename is asked for the record alone.
+    // A start with Full Access and a whole Commit with a Document: the rename is asked for the record and for the files
+    // of AtomicReplace that are there already, and for nothing else.
     private static void RunFenceRenameOnlyFence(string parent)
     {
         var renamed = new List<string>();
@@ -486,8 +487,13 @@ internal static partial class PortableStorageTests
             PortableStorage.FenceRenameForTests = null;
         }
         Assert(
-            renamed.Count > 0 && renamed.All(name => name == "exclusive-editor-fence.json"),
-            "Only the Full Access record is renamed into place: " + String.Join("; ", renamed)
+            renamed.Count > SaferFiles.Length - 1
+                && renamed.Contains("exclusive-editor-fence.json")
+                && renamed
+                    .Where(name => name != "exclusive-editor-fence.json")
+                    .SequenceEqual(SaferFiles.Where(name => name != SaferReceipts)),
+            "Only the Full Access record and the files of the records are renamed into place: "
+                + String.Join("; ", renamed)
         );
     }
 }

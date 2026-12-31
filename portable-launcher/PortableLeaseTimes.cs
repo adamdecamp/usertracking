@@ -120,13 +120,13 @@ internal sealed partial class PortableStorage
         leaseTimes.Complete = true;
     }
 
-    // The fence write: the only one that tries a rename first, and the only one that is timed, while an acquire is.
+    // The fence write: the only one that is timed, while an acquire is.
     private static void WriteLeaseFence(string path, byte[] bytes)
     {
         fenceWriteTimes = leaseTimes;
         try
         {
-            WriteAndVerify(path, bytes, true);
+            WriteAndVerify(path, bytes, RenameFirst.Once);
         }
         finally
         {
