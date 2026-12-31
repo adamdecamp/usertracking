@@ -43,14 +43,25 @@ internal static partial class PortableStorageTests
                 // As a release before this one leaves it after a stop.
                 File.WriteAllText(flag, "1");
                 string answer = null;
-                string[] touches = UploadTouches(
-                        fixture,
-                        () => answer = fixture.Send("POST", "workspace-publish", records)
-                    ),
-                    writes = touches
-                        .Where(item => item.StartsWith("write ", StringComparison.Ordinal))
-                        .Select(item => item.Substring(6))
-                        .ToArray();
+                var texts = new List<string>();
+                ShareTouchProbe.TextReadForTests = path =>
+                {
+                    lock (texts)
+                        texts.Add(path);
+                };
+                string[] touches;
+                try
+                {
+                    touches = UploadTouches(fixture, () => answer = fixture.Send("POST", "workspace-publish", records));
+                }
+                finally
+                {
+                    ShareTouchProbe.TextReadForTests = null;
+                }
+                string[] writes = touches
+                    .Where(item => item.StartsWith("write ", StringComparison.Ordinal))
+                    .Select(item => item.Substring(6))
+                    .ToArray();
                 AssertAnswered(answer, what);
                 string written = String.Join(
                     "\n",
@@ -88,6 +99,22 @@ internal static partial class PortableStorageTests
                     what
                         + " reads the records it replaces once, and the new section once:\n"
                         + String.Join("\n", touches)
+                );
+                // The checksum: by the check before the first write, at the start of the save and for the local copy at the
+                // end. The heads: only before older copies of the records are deleted.
+                Func<string, int> textRead = path =>
+                    texts.Count(item => String.Equals(item, path, StringComparison.OrdinalIgnoreCase));
+                int checksums = textRead(catalog + ".sha256"),
+                    heads = textRead(writes.Single(item => item.EndsWith("catalog-heads.json")));
+                Assert(
+                    checksums == 3 && heads == 1,
+                    what
+                        + " reads the checksum of the records "
+                        + checksums
+                        + " times and the list of catalog copies "
+                        + heads
+                        + ":\n"
+                        + String.Join("\n", texts)
                 );
                 Assert(
                     writes.All(path =>
@@ -162,12 +189,14 @@ internal static partial class PortableStorageTests
 
     // The records file changes between the read for the journal and the write, as after a sleep in which another computer
     // saved: the copy that is kept as the earlier records is of the file as it is then. Without a change it is the file
-    // that was read, and a file that does not fit its checksum is never kept.
+    // that was read. A file that does not fit its checksum is never kept, whether it was damaged before that read or after.
     private static void RunCommitWritesReplacedRecords(string parent)
     {
-        foreach (string change in new[] { "none", "longer", "same size", "damaged" })
+        foreach (string change in new[] { "none", "longer", "same size", "damaged", "damaged before" })
         {
+            bool damaged = change.StartsWith("damaged", StringComparison.Ordinal);
             string id = "cw-" + change.Replace(" ", "-"),
+                at = change == "damaged before" ? "records-before-hash" : "records-journal",
                 shared;
             using (PortableStorage storage = RepairStorage(parent, id, out shared))
             {
@@ -177,14 +206,14 @@ internal static partial class PortableStorageTests
                     : change == "same size"
                         ? Regex.Replace(text, "(\"updated\":\"\\d{3})\\d", match => match.Groups[1].Value + "1")
                     : text + "\n",
-                    kept = Sha256(System.Text.Encoding.UTF8.GetBytes(change == "damaged" ? text : other));
+                    kept = Sha256(System.Text.Encoding.UTF8.GetBytes(damaged ? text : other));
                 Assert(change == "none" || other != text, id + ": the records file is another one.");
                 PortableStorage.StageReachedForTests = stage =>
                 {
-                    if (stage != "records-journal" || change == "none")
+                    if (stage != at || change == "none")
                         return;
                     File.WriteAllText(catalog, other);
-                    if (change != "damaged")
+                    if (!damaged)
                         File.WriteAllText(catalog + ".sha256", kept + "  " + Path.GetFileName(catalog) + "\r\n");
                 };
                 try

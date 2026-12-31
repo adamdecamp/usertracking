@@ -12068,6 +12068,7 @@ internal sealed partial class PortableStorage : IDisposable
                     throw new FileNotFoundException("The requested file is missing.");
                 if (info.Length > limit)
                     throw new InvalidDataException("The requested file exceeds its size limit.");
+                ShareTouchProbe.RecordTextRead(path);
                 return ReadFileText(path);
             }
             catch (IOException)

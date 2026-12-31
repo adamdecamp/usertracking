@@ -9,6 +9,9 @@ using System.Linq;
 internal static class ShareTouchProbe
 {
 #if RAPTOR_E2E
+    // Told of every small text file that is opened to be read, in either folder. Start and Stop do not list these.
+    internal static Action<string> TextReadForTests;
+
     private static readonly object gate = new object();
     private static List<string> touches;
 
@@ -56,6 +59,16 @@ internal static class ShareTouchProbe
         lock (gate)
             if (touches != null)
                 touches.Add(kind + " " + full);
+#endif
+    }
+
+    [Conditional("RAPTOR_E2E")]
+    internal static void RecordTextRead(string path)
+    {
+#if RAPTOR_E2E
+        Action<string> told = TextReadForTests;
+        if (told != null)
+            told(path);
 #endif
     }
 }
