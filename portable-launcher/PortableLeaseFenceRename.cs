@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 
 // Files in the system folder that are put in place by one rename: the finished temporary file takes the file's name, and
 // the file server replaces the old file in that one step. On some file servers File.Replace always fails, and AtomicWrite
@@ -60,7 +61,10 @@ internal sealed partial class PortableStorage
     // write first, or is refused (RecoverTransactions), so a journal that is gone ends this write at once: going on would
     // put these records over the ones saved since. A folder that cannot be listed counts as a failed try. A write whose
     // rename or File.Replace works in its first try asks nothing.
-    private static void RequireWriteUnsettled(string journal)
+    // The checksum of the records file (path and bytes are given) is the exception: while the records file is the one it
+    // belongs to, it is written without the journal too. The first try of the records file may have put it in place after
+    // another launcher removed the journal, and without its checksum nothing could finish or undo that write.
+    private static void RequireWriteUnsettled(string journal, string path = null, byte[] bytes = null)
     {
         if (journal == null)
             return;
@@ -74,6 +78,8 @@ internal sealed partial class PortableStorage
                     SearchOption.TopDirectoryOnly
                 )
                 .Any();
+            if (!listed && path != null && IsChecksumOfRecordsInPlace(path, bytes))
+                return;
         }
         catch (UnauthorizedAccessException error)
         {
@@ -81,6 +87,15 @@ internal sealed partial class PortableStorage
         }
         if (!listed)
             throw new WriteSettledException();
+    }
+
+    private static bool IsChecksumOfRecordsInPlace(string path, byte[] bytes)
+    {
+        if (!path.EndsWith(ManifestFilename + ".sha256", StringComparison.OrdinalIgnoreCase))
+            return false;
+        string records = path.Substring(0, path.Length - ".sha256".Length),
+            hash = Sha256Bytes(ReadAllBytesWithRetry(records, ManifestLimit));
+        return Encoding.ASCII.GetBytes(ManifestChecksumText(hash)).SequenceEqual(bytes);
     }
 
     private static bool MayRenameOver(RenameFirst renameFirst, int attempt, string path)

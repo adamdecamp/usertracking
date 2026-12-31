@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -8,19 +9,25 @@ using System.Text;
 // its checksum; the next save, Commit, restore or complete check with Full Access finishes what a stop left.
 internal sealed partial class PortableStorage
 {
-    // The journals in the system folder, each with what it holds, or null when it is no journal that can be read. A
-    // file error is thrown: an unread journal may be the one that shows the records are whole.
-    private IEnumerable<KeyValuePair<string, Dictionary<string, object>>> StorageJournals(string root)
+    private string[] StorageJournalPaths(string root)
     {
-        foreach (
-            string path in Directory
-                .EnumerateFiles(
-                    SupportDirectory(root, "Storage Transactions"),
-                    "transaction-*.json",
-                    SearchOption.TopDirectoryOnly
-                )
-                .ToArray()
-        )
+        return Directory
+            .EnumerateFiles(
+                SupportDirectory(root, "Storage Transactions"),
+                "transaction-*.json",
+                SearchOption.TopDirectoryOnly
+            )
+            .ToArray();
+    }
+
+    // The journals in the system folder, or those of paths, each with what it holds, or null when it is no journal that
+    // can be read. A file error is thrown: an unread journal may be the one that shows the records are whole.
+    private IEnumerable<KeyValuePair<string, Dictionary<string, object>>> StorageJournals(
+        string root,
+        string[] paths = null
+    )
+    {
+        foreach (string path in paths ?? StorageJournalPaths(root))
         {
             string text = Encoding.UTF8.GetString(ReadAllBytesWithRetry(path, 1024 * 1024));
             Dictionary<string, object> item = null;
@@ -218,10 +225,51 @@ internal sealed partial class PortableStorage
         }
         if (!FullAccessForRecordsJournals(systemId, root))
             return false;
-        KeepDamagedRecords(root, torn);
+        string kept = KeepDamagedRecords(root, torn);
         AtomicReplace(manifestPath, earlier, journals[0].Key);
-        CompleteTransaction(journals[0].Key);
+        // The line comes after the journal is gone: while the journal is there, the writer that stopped may go on. When
+        // the journal cannot be removed, the line is written all the same, as the records are back.
+        try
+        {
+            CompleteTransaction(journals[0].Key);
+        }
+        finally
+        {
+            AuditRecordsPutBack(systemId, kept);
+        }
         return true;
+    }
+
+    // One audit line for the operator who holds Full Access. When the audit log cannot be written now, the line waits on
+    // this computer for Commit (PortableWaitingAudit.cs); its identifier keeps it from being written twice. When it
+    // cannot be kept either, there is no line: the records are back, and nothing here stops the open, check or save.
+    private void AuditRecordsPutBack(string systemId, string kept)
+    {
+        try
+        {
+            DateTime now = DateTime.UtcNow;
+            ShareMoveAuditLine line = NewShareMoveAuditLine(
+                WaitingWorkKey,
+                "RECORDS PUT BACK: a stopped write had left the records file in the system folder damaged. R.A.P.T.O.R. put back the records from before that write; they do not have the changes of that write. The damaged file is kept in System\\Database Catalogs as "
+                    + kept
+                    + " (done "
+                    + now.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)
+                    + ")"
+            );
+            line.Key += line.Id;
+            line.Move = line.Id;
+            line.Actor = actor;
+            var lines = new List<ShareMoveAuditLine> { line };
+            try
+            {
+                AppendLoggedLines(systemId, SupportDirectory(Root(systemId), "Audit Logs"), lines, null, null);
+            }
+            catch (Exception)
+            {
+                TryKeepWorkLines(systemId, lines, now);
+            }
+        }
+        catch (Exception) { }
     }
 
     private bool IsTornJson(byte[] bytes)
@@ -304,9 +352,14 @@ internal sealed partial class PortableStorage
     // The restored records replaced whatever an interrupted save of the records left, so its journal, which would
     // otherwise stop every later save, has nothing more to say. A journal that is itself damaged is renamed and kept,
     // as nothing could ever finish it. Journals of other files stay.
-    private void RemoveRecordsJournals(string root)
+    // found: the journals that were there when the restore began. No others are removed: this computer may have slept
+    // during the restore, and a later journal is that of a write by the computer that took over.
+    private void RemoveRecordsJournals(string root, string[] found)
     {
-        foreach (var journal in StorageJournals(root).ToArray())
+        if (found.Length == 0)
+            return;
+        string[] left = StorageJournalPaths(root).Intersect(found, StringComparer.OrdinalIgnoreCase).ToArray();
+        foreach (var journal in StorageJournals(root, left).ToArray())
             if (IsRecordsJournal(journal.Value))
                 CompleteTransaction(journal.Key);
             else if (journal.Value == null)

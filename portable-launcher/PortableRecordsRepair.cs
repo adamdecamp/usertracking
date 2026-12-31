@@ -54,7 +54,8 @@ internal sealed partial class PortableStorage
         return null;
     }
 
-    private static void KeepDamagedRecords(string root, byte[] bytes)
+    // The name of the copy.
+    private static string KeepDamagedRecords(string root, byte[] bytes)
     {
         string kept = Path.Combine(
             CatalogRecoveryDirectory(root),
@@ -62,6 +63,7 @@ internal sealed partial class PortableStorage
         );
         if (!File.Exists(kept))
             AtomicWrite(kept, bytes);
+        return Path.GetFileName(kept);
     }
 
     // Records of a newer release are not damaged, only unreadable here, so this release never replaces them. Read from

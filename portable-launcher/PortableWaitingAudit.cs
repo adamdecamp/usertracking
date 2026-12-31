@@ -10,7 +10,8 @@ using System.Threading;
 // They are "work:" lines of the protected file that also holds the lines of file moves (PortableShareMovesAudit.cs).
 //
 // 1. A line is kept with the time of the work in its text, the operator of that moment and an identifier. One that
-//    cannot be kept is written to the shared audit log at once, with the same endings.
+//    cannot be kept is written to the shared audit log at once, with the same endings. The launcher's own line about
+//    records it put back goes the other way: to the log at once, and here when that fails (AuditRecordsPutBack).
 // 2. Commit writes the "work:" lines just before the records file (TryAppendWaitingWorkAudit), so the records in the
 //    system folder do not change before the log says what was done. When the log cannot be written then, Commit goes on,
 //    and its end tries again (AppendWaitingShareMoveAudit), which also writes the lines of file moves.

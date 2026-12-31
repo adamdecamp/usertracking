@@ -2775,6 +2775,7 @@ internal sealed partial class PortableStorage : IDisposable
                 RequireLocalChangesFitBackup(systemId, restored);
             string manifestPath = SystemFile(Root(systemId), ManifestFilename);
             FinishRecordsJournals(Root(systemId), manifestPath);
+            string[] leftJournals = StorageJournalPaths(Root(systemId));
             Dictionary<string, object> current = File.Exists(manifestPath)
                 ? RecordsBeforeRestore(Root(systemId), manifestPath)
                 : null;
@@ -2821,7 +2822,7 @@ internal sealed partial class PortableStorage : IDisposable
                     transaction
                 );
                 bool unfinished = CompleteTransaction(transaction);
-                RemoveRecordsJournals(Root(systemId));
+                RemoveRecordsJournals(Root(systemId), leftJournals);
                 if (unfinished)
                     PruneManifestShardFiles(Root(systemId), activeShardFiles);
             }
@@ -12357,7 +12358,7 @@ internal sealed partial class PortableStorage : IDisposable
                 }
                 FenceWriteStage("replace");
                 if (attempt > 0)
-                    RequireWriteUnsettled(journal);
+                    RequireWriteUnsettled(journal, path, bytes);
                 bool renamed = MayRenameOver(renameFirst, attempt, path) && RenamedOver(temporary, path, expectedHash);
                 if (!renamed && File.Exists(path))
                 {
@@ -12432,7 +12433,7 @@ internal sealed partial class PortableStorage : IDisposable
     )
     {
         FenceCopyFallback();
-        RequireWriteUnsettled(journal);
+        RequireWriteUnsettled(journal, path, expected);
         File.Copy(path, previous, true);
         try
         {

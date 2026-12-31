@@ -16,6 +16,8 @@ internal static partial class PortableStorageTests
         SaferHeads = "catalog-heads.json",
         SaferReceipts = "published-evidence.json";
 
+    private const string SaferPutBack = "RECORDS PUT BACK: ";
+
     private static readonly string[] SaferFiles = { SaferReceipts, SaferRecords, SaferRecords + ".sha256", SaferHeads };
 
     private static void RunSaferReplace(string parent)
@@ -31,7 +33,11 @@ internal static partial class PortableStorageTests
             RunTornRecordsPutBack(parent);
             RunTornRecordsLeft(parent);
             RunTornRecordsJob(parent);
+            RunTornRecordsAudit(parent);
             RunRecordsTakenOver(parent);
+            RunRecordsUndone(parent);
+            RunRestoreLate(parent);
+            RunRestoreLateStopped(parent);
         }
         finally
         {
@@ -395,7 +401,9 @@ internal static partial class PortableStorageTests
                 byte[] torn = File.ReadAllBytes(catalog);
                 Action untouched = () =>
                     Assert(
-                        File.ReadAllBytes(catalog).SequenceEqual(torn) && RecordsJournals(shared) == 1,
+                        File.ReadAllBytes(catalog).SequenceEqual(torn)
+                            && RecordsJournals(shared) == 1
+                            && LoggedEntries(shared, SaferPutBack).Length == 0,
                         id + ": without Full Access nothing is written."
                     );
                 Assert(RepairError(() => viewer.Map(id, shared)) != null, id + ": the folder is not opened.");
@@ -427,6 +435,7 @@ internal static partial class PortableStorageTests
                 );
                 used.SaveManifest(id, MultiOrganizationDatabase("later@example.mil"));
                 Assert(used.VerifyLatest(id, "system-1").Contains("later@example.mil"), id + ": later saves work.");
+                AssertPutBackLine(shared, by == "open" ? "DOMAIN\\opener" : "DOMAIN\\" + id, torn);
                 used.ReleaseLease(id, "session-open-0001");
             }
         }
@@ -500,7 +509,9 @@ internal static partial class PortableStorageTests
                 );
                 Assert(RepairError(() => storage.VerifyLatest(id, "system-1")) != null, what + ": so is the check.");
                 Assert(
-                    RepairFiles(shared) == files && RecordsJournals(shared) == journals,
+                    RepairFiles(shared) == files
+                        && RecordsJournals(shared) == journals
+                        && LoggedEntries(shared, SaferPutBack).Length == 0,
                     what + ": nothing in the folder is changed."
                 );
                 storage.ReleaseLease(id, "session-left-0001");
@@ -516,6 +527,7 @@ internal static partial class PortableStorageTests
         CommitJobFixture fixture = NewCommitJobFixture(parent, "torn-job", out storage);
         string catalog = GateCatalog(fixture.Shared),
             before = Sha256(File.ReadAllBytes(catalog));
+        byte[] torn;
         using (storage)
         {
             StartCommitJob(storage, fixture);
@@ -535,6 +547,7 @@ internal static partial class PortableStorageTests
                 paused.Outcome == PortableStorage.CommitJobRunOutcome.Paused && RecordsJournals(fixture.Shared) == 1,
                 "The job stops at the torn records file. " + paused.Outcome + " " + paused.Message
             );
+            torn = File.ReadAllBytes(catalog);
         }
         using (var restarted = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache))
         {
@@ -555,6 +568,96 @@ internal static partial class PortableStorageTests
                 restarted.ReadCatalogRecoveryStatus(fixture.SystemId).Contains(before),
                 "The records of before are the earlier records."
             );
+            AssertPutBackLine(fixture.Shared, "DOMAIN\\" + fixture.SystemId, torn);
+        }
+    }
+
+    // One audit line for the put-back, by the operator who held Full Access, with the name of the torn file that is kept.
+    private static void AssertPutBackLine(string shared, string person, byte[] torn)
+    {
+        Dictionary<string, object>[] lines = LoggedEntries(shared, SaferPutBack);
+        Assert(
+            lines.Length == 1
+                && (string)lines[0]["actor"] == person
+                && Regex.IsMatch(
+                    (string)lines[0]["action"],
+                    "^"
+                        + Regex.Escape(
+                            "RECORDS PUT BACK: a stopped write had left the records file in the system folder damaged. R.A.P.T.O.R. put back the records from before that write; they do not have the changes of that write. The damaged file is kept in System\\Database Catalogs as damaged-"
+                                + Sha256(torn).Substring(0, 32)
+                                + ".json"
+                        )
+                        + @" \(done \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\); line [0-9a-f]{32}$"
+                ),
+            shared + ": the put-back has one audit line. " + String.Join("; ", lines.Select(Json.Serialize))
+        );
+    }
+
+    // The audit log cannot be written when the records are put back: the repair is whole all the same, and the next
+    // Commit writes the line, once, also when it had reached the log although the append failed. When it cannot be kept
+    // on this computer either, the repair still stands.
+    private static void RunTornRecordsAudit(string parent)
+    {
+        foreach (string how in new[] { "refused", "landed", "not kept" })
+        {
+            string id = "torn-audit-" + how.Replace(" ", "-"),
+                shared;
+            using (PortableStorage storage = RepairStorage(parent, id, out shared))
+            {
+                string catalog = GateCatalog(shared),
+                    before = File.ReadAllText(catalog);
+                Assert(storage.AcquireLease(id, "session-audit-0001"), how + ": Full Access is given.");
+                storage.VerifyLatest(id, "system-1");
+                RepairLocalChange(storage, id, RepairSecond, "uncommitted@example.mil");
+                TearRecords(storage, id, shared, "short");
+                byte[] torn = File.ReadAllBytes(catalog);
+                string waiting = (string)InvokePrivate(storage, "ShareMoveAuditPath", storage.LocalWorkspacePath(id));
+                int failed = 0;
+                FileStream held = null;
+                PortableStorage.AuditAppendStepForTests = (step, stream, bytes) =>
+                {
+                    if (
+                        !Encoding.UTF8.GetString(bytes).Contains(SaferPutBack)
+                        || step != (how == "landed" ? "written" : "open")
+                    )
+                        return;
+                    failed++;
+                    if (how == "not kept" && held == null)
+                        held = new FileStream(waiting, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    throw new ApplicationException("Synthetic audit failure.");
+                };
+                try
+                {
+                    storage.VerifyLatest(id, "system-1");
+                }
+                finally
+                {
+                    PortableStorage.AuditAppendStepForTests = null;
+                    if (held != null)
+                    {
+                        held.Dispose();
+                        File.Delete(waiting);
+                    }
+                }
+                Assert(
+                    failed == 1
+                        && File.ReadAllText(catalog) == before
+                        && RecordsJournals(shared) == 0
+                        && File.Exists(waiting) == (how != "not kept")
+                        && LoggedEntries(shared, SaferPutBack).Length == (how == "landed" ? 1 : 0),
+                    how + ": the records are back although the line failed " + failed + " times."
+                );
+                RepairCommit(storage, id);
+                Assert(
+                    storage.ReadManifest(id).Contains("uncommitted@example.mil") && !File.Exists(waiting),
+                    how + ": the next Commit works."
+                );
+                if (how == "not kept")
+                    Assert(LoggedEntries(shared, SaferPutBack).Length == 0, how + ": there is no line.");
+                else
+                    AssertPutBackLine(shared, "DOMAIN\\" + id, torn);
+                storage.ReleaseLease(id, "session-audit-0001");
+            }
         }
     }
 
@@ -573,13 +676,22 @@ internal static partial class PortableStorageTests
                 "whole save",
                 // Between two tries of a file that comes after it.
                 "checksum save",
+                "checksum restore",
+                "checksum earlier",
                 "heads save",
+                "heads restore",
+                "heads earlier",
+                // The write that puts torn records back, and the one that finishes the write of another launcher run.
+                "torn putback",
+                "checksum finish",
                 // While the rename hangs, which is then refused, and before a copy over the file would be made.
                 "hang save",
                 // While a copy over the file is read back, before the old file would be put back.
                 "copy save",
                 // After the last file, before old sections are removed.
                 "late save",
+                "late restore",
+                "late earlier",
             }
         )
         {
@@ -595,6 +707,15 @@ internal static partial class PortableStorageTests
                     target = point == "checksum" ? catalog + ".sha256"
                     : point == "heads" ? Path.Combine(shared, "System", "Database Catalogs", SaferHeads)
                     : catalog;
+                if (when.EndsWith("putback"))
+                    TearRecords(storage, id, shared, "short");
+                else if (when.EndsWith("finish"))
+                    StopRecordsWrite(
+                        "manifest-write-before-checksum",
+                        true,
+                        () => { },
+                        () => storage.SaveManifest(id, MultiOrganizationDatabase("stopped@example.mil"))
+                    );
                 bool begun = false,
                     slept = false;
                 int reads = 0;
@@ -692,6 +813,250 @@ internal static partial class PortableStorageTests
                     when + ": its later saves work."
                 );
                 other.ReleaseLease(id, "session-other-0001");
+            }
+        }
+    }
+
+    private static void SaferWrite(PortableStorage storage, string id, string by, string backup)
+    {
+        if (by == "restore")
+            storage.Restore(id, "system-1", backup);
+        else if (by == "earlier")
+            storage.RestorePreviousCatalog(id);
+        else
+            storage.SaveManifest(id, MultiOrganizationDatabase("first@example.mil"));
+    }
+
+    // The computer that writes the records sleeps before the first one is written. Another one opens the folder, which
+    // removes the journal, and closes it without a save. The first one wakes and puts its records in place, and its
+    // checksum then needs the copy or another try: it is still written, or nobody could open the folder again.
+    private static void RunRecordsUndone(string parent)
+    {
+        foreach (string by in new[] { "save", "restore", "earlier" })
+        foreach (bool copy in new[] { true, false })
+        {
+            string id = "undone-" + by + (copy ? "-copy" : "-try"),
+                shared;
+            using (var other = new PortableStorage("DOMAIN\\other", Path.Combine(parent, id, "other", "m.json")))
+            using (PortableStorage storage = RepairStorage(parent, id, out shared))
+            {
+                Assert(storage.AcquireLease(id, "session-first-0001"), id + ": Full Access is given.");
+                string checksum = GateCatalog(shared) + ".sha256",
+                    backup = RepairBackups(storage, id).Last();
+                byte[] old = File.ReadAllBytes(GateCatalog(shared));
+                int asked = 0;
+                FileStream held = null;
+                PortableStorage.StageReachedForTests = stage =>
+                {
+                    if (stage != (by == "save" ? "records-journal" : "restore-before-write"))
+                        return;
+                    PortableStorage.StageReachedForTests = null;
+                    DropLeaseLock(storage, id);
+                    Assert(other.MapForFullSession(id, shared, "session-other-0001"), id + ": the other one opens.");
+                    other.ReleaseLease(id, "session-other-0001");
+                    Assert(RecordsJournals(shared) == 0, id + ": the journal is gone.");
+                };
+                PortableStorage.FenceRenameForTests = (temporary, path) =>
+                {
+                    if (path != checksum || asked++ > 0)
+                        return PortableStorage.RenameOver(temporary, path);
+                    held = new FileStream(
+                        path,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        copy ? FileShare.ReadWrite : FileShare.None
+                    );
+                    if (copy)
+                        return PortableStorage.RenameOver(temporary, path);
+                    File.Delete(temporary);
+                    return 64;
+                };
+                PortableStorage.NetworkRetryDelayForTests = milliseconds =>
+                {
+                    if (held != null)
+                        held.Dispose();
+                    return 0;
+                };
+                try
+                {
+                    SaferWrite(storage, id, by, backup);
+                }
+                finally
+                {
+                    PortableStorage.StageReachedForTests = null;
+                    PortableStorage.FenceRenameForTests = null;
+                    if (held != null)
+                        held.Dispose();
+                }
+                byte[] records = File.ReadAllBytes(GateCatalog(shared));
+                Assert(
+                    asked == (copy ? 1 : 2)
+                        && !records.SequenceEqual(old)
+                        && File.ReadAllText(checksum).StartsWith(Sha256(records)),
+                    id + ": the new records have their checksum. Renames " + asked
+                );
+                Assert(other.MapForFullSession(id, shared, "session-other-0002"), id + ": the folder opens again.");
+                other.VerifyLatest(id, "system-1");
+                other.SaveManifest(id, MultiOrganizationDatabase("next@example.mil"));
+                Assert(other.VerifyLatest(id, "system-1").Contains("next@example.mil"), id + ": later saves work.");
+                other.ReleaseLease(id, "session-other-0002");
+            }
+        }
+    }
+
+    // A restore that sleeps near its end wakes while the computer that took over writes its records: the journal of
+    // that write stays, so the write can go on, and a stop in it could be put right.
+    private static void RunRestoreLate(string parent)
+    {
+        foreach (string by in new[] { "restore", "earlier", "earlier again" })
+        {
+            string id = "restore-late-" + by.Replace(" ", "-"),
+                shared;
+            using (var other = new PortableStorage("DOMAIN\\other", Path.Combine(parent, id, "other", "m.json")))
+            using (PortableStorage storage = RepairStorage(parent, id, out shared))
+            using (var asleep = new ManualResetEvent(false))
+            using (var wake = new ManualResetEvent(false))
+            {
+                Assert(storage.AcquireLease(id, "session-first-0001"), id + ": Full Access is given.");
+                string catalog = GateCatalog(shared),
+                    backup = RepairBackups(storage, id).Last(),
+                    expected = null;
+                if (by == "earlier again")
+                {
+                    StopRecordsWrite(
+                        "manifest-write-before-checksum",
+                        true,
+                        () => { },
+                        () => storage.RestorePreviousCatalog(id)
+                    );
+                    expected = Sha256(File.ReadAllBytes(catalog));
+                }
+                Exception failed = null;
+                int checksums = 0,
+                    renames = 0,
+                    journals = -1;
+                var first = new Thread(() =>
+                {
+                    try
+                    {
+                        if (expected != null)
+                            storage.RestorePreviousCatalog(id, expected);
+                        else
+                            SaferWrite(storage, id, by, backup);
+                    }
+                    catch (Exception error)
+                    {
+                        failed = error;
+                    }
+                    asleep.Set();
+                });
+                ShareTouchProbe.TouchForTests = touch =>
+                {
+                    if (Thread.CurrentThread != first || !touch.StartsWith("write "))
+                        return;
+                    // Again: the journal of the stopped restore is finished first, with a checksum of its own.
+                    if (
+                        expected == null
+                            ? touch.EndsWith(SaferHeads + ".sha256")
+                            : touch.EndsWith(SaferRecords + ".sha256") && ++checksums == 2
+                    )
+                    {
+                        asleep.Set();
+                        wake.WaitOne(60000);
+                    }
+                };
+                try
+                {
+                    first.Start();
+                    Assert(asleep.WaitOne(60000) && first.IsAlive, id + ": the restore sleeps. " + failed);
+                    DropLeaseLock(storage, id);
+                    Assert(other.MapForFullSession(id, shared, "session-other-0001"), id + ": the other one opens.");
+                    PortableStorage.FenceRenameForTests = (temporary, path) =>
+                    {
+                        if (path != catalog || renames++ > 0)
+                            return PortableStorage.RenameOver(temporary, path);
+                        wake.Set();
+                        Assert(first.Join(60000), id + ": the restore ends.");
+                        journals = RecordsJournals(shared);
+                        // The rename is refused and the temporary file is gone, so the write asks for its journal.
+                        File.Delete(temporary);
+                        return 64;
+                    };
+                    other.SaveManifest(id, MultiOrganizationDatabase("other@example.mil"));
+                }
+                finally
+                {
+                    PortableStorage.FenceRenameForTests = null;
+                    ShareTouchProbe.TouchForTests = null;
+                    wake.Set();
+                    first.Join(60000);
+                }
+                Assert(
+                    failed == null && journals == 1 && renames == 2 && RecordsJournals(shared) == 0,
+                    id + ": the journal of the other one stays. Journals " + journals + "; " + failed
+                );
+                Assert(
+                    other.VerifyLatest(id, "system-1").Contains("other@example.mil"),
+                    id + ": the records of the other one are whole."
+                );
+                other.ReleaseLease(id, "session-other-0001");
+            }
+        }
+    }
+
+    // A journal that fits nothing stops every opening, and a restore removes it. That is also so when another computer
+    // tried to open the folder while the restore slept, which removed the restore's own journal and then was refused.
+    private static void RunRestoreLateStopped(string parent)
+    {
+        foreach (string by in new[] { "restore", "earlier" })
+        {
+            string id = "restore-stuck-" + by,
+                shared;
+            using (var other = new PortableStorage("DOMAIN\\other", Path.Combine(parent, id, "other", "m.json")))
+            using (PortableStorage storage = RepairStorage(parent, id, out shared))
+            {
+                Assert(storage.AcquireLease(id, "session-first-0001"), id + ": Full Access is given.");
+                StopRecordsWrite(
+                    "records-journal",
+                    true,
+                    () => { },
+                    () => storage.SaveManifest(id, MultiOrganizationDatabase("stuck@example.mil"))
+                );
+                string path = Directory
+                    .GetFiles(Path.Combine(shared, "System", "Storage Transactions"), "transaction-*")
+                    .Single();
+                Dictionary<string, object> journal = Decode(File.ReadAllText(path));
+                journal["sourceHash"] = new string('1', 64);
+                journal["destinationHash"] = new string('2', 64);
+                File.Delete(path);
+                // Looked at after the restore's own journal.
+                File.WriteAllText(
+                    Path.Combine(Path.GetDirectoryName(path), "transaction-zzz.json"),
+                    Json.Serialize(journal)
+                );
+                string refused = null;
+                PortableStorage.StageReachedForTests = stage =>
+                {
+                    if (stage != "restore-before-write")
+                        return;
+                    PortableStorage.StageReachedForTests = null;
+                    DropLeaseLock(storage, id);
+                    refused = RepairError(() => other.MapForFullSession(id, shared, "session-other-0001"));
+                    Assert(RecordsJournals(shared) == 1, id + ": the restore's own journal is gone.");
+                };
+                try
+                {
+                    SaferWrite(storage, id, by, RepairBackups(storage, id).Last());
+                }
+                finally
+                {
+                    PortableStorage.StageReachedForTests = null;
+                }
+                Assert(refused != null && RecordsJournals(shared) == 0, id + ": no journal is left. " + refused);
+                Assert(other.MapForFullSession(id, shared, "session-other-0002"), id + ": the folder opens again.");
+                other.SaveManifest(id, MultiOrganizationDatabase("next@example.mil"));
+                Assert(other.VerifyLatest(id, "system-1").Contains("next@example.mil"), id + ": later saves work.");
+                other.ReleaseLease(id, "session-other-0002");
             }
         }
     }
