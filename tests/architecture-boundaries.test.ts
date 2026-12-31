@@ -96,6 +96,8 @@ test('architectural size budgets prevent silent monolith growth', () => {
   for (const file of [
     'OperatorProfile.cs',
     'PortableOperatorDirectory.cs',
+    'PortablePublicationReceiptRecovery.cs',
+    'PortableReceiptList.cs',
     'PortableEvidenceRelabelRecovery.cs',
     'PortableLastLogon.cs',
     'PortableLeaseTimes.cs',

@@ -8816,6 +8816,7 @@ internal static partial class PortableStorageTests
         RunStartupAuditCheckpoint(Path.GetDirectoryName(root));
         RunLeaseTimes(Path.GetDirectoryName(root));
         RunCommitTimes(Path.GetDirectoryName(root));
+        RunCommitRecovery(Path.GetDirectoryName(root));
         RunLeaseFenceRename(Path.GetDirectoryName(root));
         RunAuditChainContinue(Path.GetDirectoryName(root));
         RunAuditTailRead(Path.GetDirectoryName(root));
@@ -9045,7 +9046,7 @@ internal static partial class PortableStorageTests
                 Convert.ToString(repairedReference["file"], CultureInfo.InvariantCulture)
             );
             Assert(
-                repairWarnings.Contains("Recovered the GOV publication-receipt cache")
+                repairWarnings.Contains("was damaged or out of date for GOV. It was made again from ")
                     && String.Equals(
                         Sha256(File.ReadAllBytes(repairedShard)),
                         Convert.ToString(repairedReference["sha256"], CultureInfo.InvariantCulture),

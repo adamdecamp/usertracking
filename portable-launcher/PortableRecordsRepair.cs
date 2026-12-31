@@ -329,6 +329,31 @@ internal sealed partial class PortableStorage
         }
     }
 
+    // The hash of the records file that a write is about to replace, for its journal; "" when the folder lists none. A
+    // journal without it could not tell later that nothing was written, so a file that cannot be read now stops the write.
+    private static string RecordsHashBeforeWrite(string manifestPath)
+    {
+        string hash = TryFileHash(manifestPath);
+        if (!IsSha256(hash) && !FileIsAbsent(manifestPath))
+            throw new IOException(
+                "The records file in the system folder cannot be read right now, so the records were not changed. Try again."
+            );
+        return hash;
+    }
+
+    // After a write of the records failed: its journal goes only when nothing was written, which is so when the records
+    // file was read and is the one of before, or when there was none and the folder still lists none. In every other
+    // case, a file that cannot be read now included, the next opener needs the journal to finish the write.
+    private static void DropUnneededRecordsJournal(string transaction, string manifestPath, string sourceHash)
+    {
+        if (
+            IsSha256(sourceHash)
+                ? String.Equals(TryFileHash(manifestPath), sourceHash, StringComparison.OrdinalIgnoreCase)
+                : FileIsAbsent(manifestPath)
+        )
+            CompleteTransaction(transaction);
+    }
+
     private static bool IsRecordsJournal(Dictionary<string, object> journal)
     {
         object operation;
