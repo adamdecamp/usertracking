@@ -29,7 +29,7 @@ using System.Text.RegularExpressions;
 // held-with-receipt are moves of a Full Rescan run whose review is open (PortableShareMovesSweepHeldTests.cs), and
 // organize-run, rename-run, archive-run, relabel-run, rework-run, collision-run, drop-run, archive-retention,
 // update-organize-run and update-rename-run are moves of such a run after Apply (PortableShareMovesSweepRunTests.cs);
-// held-restore, held-restore-lost and restore-run are the same of Archive recovery). All names and files are synthetic.
+// held-restore, held-restore-lost, restore-run and restore-declined are the same of Archive recovery). All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private const string SweepStop = "Sweep stop";

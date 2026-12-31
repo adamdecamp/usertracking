@@ -117,6 +117,16 @@ test('the run counts the queued moves, and Apply checks the one that a disabled 
     true,
     'the old name is free only after the Commit'
   );
+  const named = run(),
+    back = `${folder}DoD Cyber Cert/a.pdf`;
+  named.queued([{from: `${folder}GOV Archive/a.pdf`, to: back}]);
+  assert.equal(named.waitsForName('Filename Normalization', {path: 'x', filename: 'x'}, back), false);
+  named.apply({path: back}, {path: `${folder}DoD Cyber Cert/b.pdf`, queued: true});
+  assert.equal(
+    named.waitsForName('Filename Normalization', {path: 'x', filename: 'x'}, back),
+    true,
+    'a recorded name of a file that Archive recovery brings back is free only after the Commit'
+  );
   const person = (id: string, disabled: boolean) => ({
       id,
       disabled,

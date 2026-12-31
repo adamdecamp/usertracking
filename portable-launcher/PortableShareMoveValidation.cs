@@ -56,11 +56,11 @@ internal sealed partial class PortableStorage
     // Version 2 while any ledger field is present, so an older launcher refuses the map instead of publishing records
     // that name Q without moving the file; version 3 while a rework waits or is left for review, which a launcher from
     // before PR 9b does not know; version 4 while a move has a hold (PortableSyncRun.cs), which one from before PR 9d
-    // would cancel; version 5 while a restore waits or is left for review (PortableRestoreActiveQueue.cs), which one
-    // from before PR 9h does not know; version 1 otherwise.
+    // would cancel; version 5 while a restore waits or is left for review (PortableRestoreActiveQueue.cs), or a move that
+    // was one waits under another action, which one from before PR 9h does not know; version 1 otherwise.
     private static int LocalEvidenceMapVersion(Dictionary<string, Dictionary<string, object>> records)
     {
-        if (records.Values.Any(item => HasMoveAction(item, "restore")))
+        if (records.Values.Any(item => HasMoveAction(item, "restore") || item.ContainsKey(ShareMoveRestoredField)))
             return 5;
         if (records.Values.Any(item => item.ContainsKey(ShareMoveHeldField)))
             return 4;
@@ -136,6 +136,7 @@ internal sealed partial class PortableStorage
             if (SamePath(source, MapField(item, "destination")))
                 throw InvalidShareMove("file move");
             item["shareSource"] = source;
+            ValidateRestoredNames(root, item);
             // The name an archive was planned under before Commit chose a free _N (ReserveArchiveName).
             if (item.ContainsKey("shareMoveReservedFrom"))
                 item["shareMoveReservedFrom"] = LedgerPath(root, MapField(item, "shareMoveReservedFrom"));

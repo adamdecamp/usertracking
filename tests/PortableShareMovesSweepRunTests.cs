@@ -14,7 +14,8 @@ using System.Linq;
 // drops from the records or that none names.
 // update-organize-run and update-rename-run move a file that somebody changed on the system folder before the scan: the
 // move is queued with the recorded hash, and Apply records the hash the file has now at the new name.
-// restore-run is a move back of an archived file by Archive recovery (PortableRestoreActiveQueue.cs).
+// restore-run is a move back of an archived file by Archive recovery (PortableRestoreActiveQueue.cs). In restore-declined
+// the scan also renames that file, and Apply records it without the new name (PortableRestoreActiveNames.cs).
 // Moves whose review is still open are the held kinds (PortableShareMovesSweepHeldTests.cs).
 internal static partial class PortableStorageTests
 {
@@ -30,6 +31,7 @@ internal static partial class PortableStorageTests
         "update-organize-run",
         "update-rename-run",
         "restore-run",
+        "restore-declined",
     };
 
     // Each once with a scenario that shows it: a name taken after it was looked up, a changed file, another container,
@@ -48,6 +50,7 @@ internal static partial class PortableStorageTests
         new[] { "plain", "update-organize-run" },
         new[] { "taken", "update-rename-run" },
         new[] { "taken", "restore-run" },
+        new[] { "plain", "restore-declined" },
     };
 
     private static IEnumerable<string> SweepRunKinds(SweepScenario scenario)
@@ -62,7 +65,9 @@ internal static partial class PortableStorageTests
             && ((!IsSweepDrop(kind) && !IsSweepUpdate(kind)) || (!scenario.NoHash && !scenario.NeverHash))
             // The archived file has no receipt here to give a hash back, and the local copy has no other container of
             // it.
-            && (kind != "restore-run" || (scenario.Main == "Alpha" && !scenario.NoHash && !scenario.NeverHash))
+            // Archive recovery gives no name that is too long, and the entry has the declined name here.
+            && (kind != "restore-declined" || !scenario.TooLong)
+            && (!SweepRestores.Contains(kind) || (scenario.Main == "Alpha" && !scenario.NoHash && !scenario.NeverHash))
         );
     }
 
@@ -113,11 +118,21 @@ internal static partial class PortableStorageTests
             File.WriteAllBytes(SharePath(fixture, source), document.Updated);
             document.Pdf = SweepPdfHash(document.Updated, source);
         }
-        if (kind == "restore-run")
+        if (SweepRestores.Contains(kind))
         {
             SweepRestore(run, document);
-            if (inRun)
-                ClearSyncReview(fixture);
+            if (!inRun)
+                return;
+            if (kind == "restore-declined" && document == run.Main)
+                Decode(
+                    fixture.Storage.NormalizeEvidenceFilename(
+                        fixture.SystemId,
+                        document.Target,
+                        "Renamed_" + name,
+                        true
+                    )
+                );
+            ClearSyncReview(fixture);
             return;
         }
         if (preflight)

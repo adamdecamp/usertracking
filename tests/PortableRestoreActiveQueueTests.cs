@@ -17,6 +17,7 @@ internal static partial class PortableStorageTests
         RunRestoreHeld(parent);
         RunRestoreSettled(parent);
         RunRestoreChained(parent);
+        RunRestoreActiveNames(parent);
         RunRestoreAnswers(parent);
         RunRestoreRefusals(parent);
         RunRestoreOvertaken(parent);
@@ -416,33 +417,12 @@ internal static partial class PortableStorageTests
             );
             Dictionary<string, object> open = Publish(renamed);
             Assert(
-                MoveCount(open, "held") == 1
-                    // The file of a Document that this computer knows is still in the Archive, and its record says so.
-                    && ReadOnlyPaths(renamed).SequenceEqual(new[] { known ? source : target }),
+                MoveCount(open, "held") == 1 && ReadOnlyPaths(renamed).SequenceEqual(new[] { target }),
                 "A name the review has not approved is not given: " + Json.Serialize(open)
             );
             PointArtifact(record, OrganizeTraining + name);
             ClearSyncReview(renamed);
             AssertRestored(renamed, source, OrganizeTraining + name);
-            if (known)
-                return;
-            // The operator applies the review without the new name: the file does not get it, and the next Full Rescan
-            // puts it back under the name that the record has by now.
-            NewRestore(renamed, "Declined", RestoreRecord.Archived, out record, out source, out target);
-            name = "Renamed_" + Path.GetFileName(target);
-            Decode(renamed.Storage.NormalizeEvidenceFilename(renamed.SystemId, target, name, true));
-            PointArtifact(record, target);
-            SaveSyncReview(renamed);
-            ClearSyncReview(renamed);
-            Dictionary<string, object> declined = Publish(renamed);
-            Assert(
-                MoveLines(declined) == "COMMIT FILE MOVE CANCELLED: no record names " + OrganizeCyber + name
-                    && File.Exists(SharePath(renamed, source))
-                    && ReadOnlyPaths(renamed).Contains(target),
-                "A name that was declined is not given: " + Json.Serialize(declined)
-            );
-            QueueRestore(renamed, target, source, target);
-            AssertRestored(renamed, source, target);
         }
     }
 

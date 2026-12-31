@@ -28,7 +28,13 @@ internal static partial class PortableStorageTests
         "held-restore",
         "held-restore-lost",
     };
-    private static readonly string[] SweepRestores = { "held-restore", "held-restore-lost", "restore-run" };
+    private static readonly string[] SweepRestores =
+    {
+        "held-restore",
+        "held-restore-lost",
+        "restore-run",
+        "restore-declined",
+    };
     private static readonly string[] SweepHeldStyles =
     {
         "same",

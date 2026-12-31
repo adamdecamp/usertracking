@@ -12,13 +12,16 @@ using System.Linq;
 // P and Q                 left for review
 // P and not Q             left waiting while its hold is live (PortableSyncRun.cs), or when it has a hold, live or not,
 //                         and the Commit runs again after its records file was written; else cancelled, with a line
+// P and Q, a restore      left waiting as above while its hold is live, as Apply points both records at Q; else review
 // neither, a restore      as P and not Q (IsRestore, PortableRestoreActiveQueue.cs)
 // neither, P was named    left for review
 // neither, P never was    applied; a relabel or a restored SAAR is left for review (AppliesWithoutRecord)
 //
 // A move left waiting is one of a Full Rescan run whose review is still open. Nothing has happened to it, so it gets no
 // line, and the rest of the Commit takes its Document to be at P, as if no move waited:
-// - the reference step has its receipt at P (WithoutLeftMoves), so the record there keeps P and is filled as usual;
+// - the reference step has its receipt at P (WithoutLeftMoves), so the record there keeps P and is filled as usual. It
+//   has none for a file that Archive recovery brings back: the record can name the place the file is missing from, or a
+//   third one, and stays as it is;
 // - an old copy of that Document is compared with the file at P (PlaceAfterCommit), and a copy that a stopped Commit
 //   made at Q is removed;
 // - a PDF unarchived from its ZIP waits as well (PublishUnarchivedPdfs).
@@ -60,6 +63,8 @@ internal sealed partial class PortableStorage
         reason = null;
         if (!destinationNamed && (sourceNamed || IsRestore(entry)))
             return waits() ? RecordsRule.LeaveWaiting : RecordsRule.Cancel;
+        if (sourceNamed && IsRestore(entry) && waits())
+            return RecordsRule.LeaveWaiting;
         if (sourceNamed)
             reason = "records still name the old path";
         else if (!destinationNamed && MapFlag(entry, "shareMoveRecordsNamedSource"))
@@ -88,6 +93,10 @@ internal sealed partial class PortableStorage
     )
     {
         Dictionary<string, object> entry = item.Entry;
+        if (!SettleRestoredNames(plan, item, records, database, renamed, waits, ref named))
+            return false;
+        if (item.Reason != null)
+            return true;
         bool sourceNamed = named.Contains(item.Source),
             destinationNamed = named.Contains(item.Destination);
         HashSet<string> identity = ShareMoveIdentity(entry, plan.Committed, item.Source);
@@ -356,17 +365,22 @@ internal sealed partial class PortableStorage
     }
 
     // The local evidence map as the rest of the Commit sees it: a move left waiting is not there, and its entry is back
-    // at P. The same map when none was left. For reading only: the entries of the moves are copies.
+    // at P. The same map when none was left. For reading only: the entries of the moves are copies. restores: false
+    // leaves out the file that Archive recovery brings back.
     private static Dictionary<string, Dictionary<string, object>> WithoutLeftMoves(
         ShareMovePlan plan,
-        Dictionary<string, Dictionary<string, object>> records
+        Dictionary<string, Dictionary<string, object>> records,
+        bool restores = true
     )
     {
         if (plan.Left.Count == 0)
             return records;
         var view = new Dictionary<string, Dictionary<string, object>>(records, StringComparer.OrdinalIgnoreCase);
         foreach (Dictionary<string, object> entry in plan.Left)
-            RevertLedgerEntry(view, new Dictionary<string, object>(entry), null, null);
+            if (!restores && (IsRestore(entry) || entry.ContainsKey(ShareMoveRestoredField)))
+                view.Remove(MapField(entry, "destination"));
+            else
+                RevertLedgerEntry(view, new Dictionary<string, object>(entry), null, null);
         return view;
     }
 

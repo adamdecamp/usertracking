@@ -15,7 +15,8 @@ using System.Linq;
 // - neither, for a record with another path or none: the same as P. No other kind of move waits or is cancelled with
 //   neither name in the records. This one is made for a record, so without one the file stays in the Archive, and there
 //   is nothing to review (IsRestore, used by RuleOfRecords and by SettleMovesBeforeFullRescan).
-// Every restore has the token of its run (RunHold). A relabel at Apply chains onto it and follows the same rules.
+// Every restore has the token of its run (RunHold). A relabel at Apply chains onto it and follows the same rules. What
+// becomes of a file that gets another name while it waits is in PortableRestoreActiveNames.cs.
 //
 // The ledger holds one entry for a Document. When this computer knows the Document at its missing place, or as a file
 // whose old copy P is all that is left, that entry is taken to P first (TakeEntryToArchive).
@@ -175,7 +176,7 @@ internal sealed partial class PortableStorage
             var identity = new HashSet<string>(new[] { sha256 }, StringComparer.OrdinalIgnoreCase);
             if (NamedByOtherDocument(restores.Working, destination, identity))
                 throw new InvalidDataException("The record of another file has the name this file goes back to.");
-            if (TakeEntryToArchive(records, source, destination, sha256))
+            if (TakeEntryToArchive(restores.Root, records, source, destination, sha256))
                 WriteLocalEvidenceMap(systemId, records);
             QueueHashedShareMove(
                 systemId,
@@ -192,30 +193,56 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // The Document is at source, in the Archive, and at no other place. An entry that has it at destination, or that
-    // still counts source as its old copy, is keyed at source, where the file is; the queue then moves that entry. An
-    // entry that is at source already stays, and one of the same Document at destination, whose file is gone, goes. An
-    // entry of another Document stays, and the queue refuses the name. True when an entry changed.
+    // The Document is at source, in the Archive. An entry that has it at destination, or that still counts source as its
+    // old copy, is keyed at source, where the file is; the queue then moves that entry. An entry that is at source
+    // already stays, and the one at destination, whose file is gone, goes. True when an entry changed.
+    // - source can be the old copy of a Document whose own file is still at its place, when the same file has a second
+    //   record. That entry stays with its file, and the restore is refused: both would track source.
+    // - the entry at destination can have another hash, as when the file was replaced on the system folder and then put
+    //   into the Archive. Nothing else has that name: the file is gone, and no record of another file gives it. The
+    //   entry gets the hash of the archived file.
     private static bool TakeEntryToArchive(
+        string root,
         Dictionary<string, Dictionary<string, object>> records,
         string source,
         string destination,
         string sha256
     )
     {
-        Dictionary<string, object> entry;
-        if (!records.TryGetValue(destination, out entry))
-            entry = records.Values.FirstOrDefault(item =>
+        Dictionary<string, object> entry,
+            holding = records.Values.FirstOrDefault(item =>
                 OldCopyHolders(item).Any(holder => IsOldCopyAt(holder, source))
             );
+        if (
+            holding != null
+            && !SamePath(MapField(holding, "destination"), destination)
+            && !HasPendingShareMove(holding)
+            && HasFileAt(root, MapField(holding, "destination"))
+        )
+            throw new InvalidDataException(
+                "This archived file is the old copy of a document that is at another place. Choose Keep Where It Is for it"
+                    + " in the Recovery Center, or Commit first if it is not listed there. Then run a Full Rescan again."
+            );
+        bool atPlace = records.TryGetValue(destination, out entry);
+        entry = entry ?? holding;
         if (
             entry == null
             || MapFlag(entry, "pending")
             || HasPendingShareMove(entry)
             || SamePath(MapField(entry, "destination"), source)
-            || !SamePath(MapField(entry, "publishedSha256") ?? MapField(entry, "sha256"), sha256)
         )
             return false;
+        if (!SamePath(MapField(entry, "publishedSha256") ?? MapField(entry, "sha256"), sha256))
+        {
+            if (
+                !atPlace
+                || HasShareLedgerFields(entry)
+                || !SetHashesOfChangedFile(entry, SafeRelativePath(root, source), sha256, sha256)
+            )
+                return false;
+            // No move waits yet; the queue sets it.
+            entry.Remove("shareMoveSha256");
+        }
         RefuseMoveLeftForReview(entry);
         string key = MapField(entry, "destination");
         // The archived file is the Document now, not an old copy to remove or to list.
@@ -252,17 +279,12 @@ internal sealed partial class PortableStorage
         return action == "relabel" || action == "restore-saar" || action == "restore";
     }
 
-    // A restore, or the relabel that a run chained onto one: held, and from an Archive folder.
+    // A restore, or a relabel chained onto one.
     private static bool IsRestore(Dictionary<string, object> entry)
     {
         string action = MapField(entry, "shareMoveAction");
         return action == "restore"
-            || (
-                action == "relabel"
-                && entry.ContainsKey(ShareMoveHeldField)
-                && !AppliesWithoutRecord(entry)
-                && IsArchiveEvidencePath(MapField(entry, "shareSource"))
-            );
+            || (action == "relabel" && entry.ContainsKey(ShareMoveRestoredField) && !AppliesWithoutRecord(entry));
     }
 
     // For the settle step before a Full Rescan: what the line of a cancelled move says of the records, or null when

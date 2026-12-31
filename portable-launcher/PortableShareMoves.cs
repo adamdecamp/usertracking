@@ -40,6 +40,7 @@ internal sealed partial class PortableStorage
         ShareMoveLengthField,
         ShareMoveTicksField,
         ShareMoveHeldField,
+        ShareMoveRestoredField,
     };
 
     private static string MapField(Dictionary<string, object> item, string key)
@@ -280,6 +281,7 @@ internal sealed partial class PortableStorage
                 // makes with no record, keeps that; a relabel to another name or any other move does not.
                 if (action != "organize" && action != "rename")
                     entry.Remove(ShareMoveUnrecordedField);
+                KeepRestoredName(entry, destination);
                 SetShareMoveAction(entry, action, bucket);
                 entry["destination"] = destination;
                 records[destination] = entry;

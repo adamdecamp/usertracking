@@ -242,9 +242,11 @@ export function syncRunMoves<Item extends {path: string}, Result extends MoveRes
     leaving = new Set<string>(),
     waiting = new Map<string, ScanRejection>(),
     audits: string[] = [],
-    // A name that a file got from an earlier move of the run was never on the system folder.
+    recorded = new Set<string>(),
+    // A name that a file got from an earlier move of the run was never on the system folder. The records may give one
+    // from before the scan, though, and the launcher then keeps it for that file until the Commit.
     leaves = (path: string) => {
-      if (!queued.has(pathKey(path))) leaving.add(pathKey(path));
+      if (!queued.has(pathKey(path)) || recorded.has(pathKey(path))) leaving.add(pathKey(path));
     };
   return {
     audits,
@@ -252,6 +254,7 @@ export function syncRunMoves<Item extends {path: string}, Result extends MoveRes
       for (const {from, to} of moves) {
         leaves(from);
         queued.set(pathKey(to), to);
+        recorded.add(pathKey(to));
       }
     },
     apply: (item: Item, result: Result) => {
