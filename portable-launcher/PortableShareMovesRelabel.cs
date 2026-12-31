@@ -8,14 +8,23 @@ using System.Linq;
 // the system folder holds, and changes nothing there; Commit applies it (PortableShareMovesCommit.cs). A name that is
 // taken only on the system folder is found at Commit and left for review, with the records put back to the old path and
 // filename; in a Full Rescan run it is looked up at once and is a collision (PortableShareMovesRun.cs). A relabel of a
-// file whose archive, relabel, organize, rename or rework waits chains the move. Files outside Organizations/ (older
-// layouts the ledger does not hold) move at once.
+// file whose archive, relabel, organize, rename, rework or restore waits chains the move. Files outside Organizations/
+// (older layouts the ledger does not hold) move at once.
 internal sealed partial class PortableStorage
 {
     private const string ShareMoveUnrecordedField = "shareMoveUnrecorded";
 
-    // Waiting moves a relabel chains onto (organize and rename since PR 8e, rework since PR 9b). Any other is refused.
-    private static readonly string[] RelabelChainActions = { "archive", "relabel", "organize", "rename", "rework" };
+    // Waiting moves a relabel chains onto (organize and rename since PR 8e, rework since PR 9b, restore since
+    // PR 9h). Any other is refused.
+    private static readonly string[] RelabelChainActions =
+    {
+        "archive",
+        "relabel",
+        "organize",
+        "rename",
+        "rework",
+        "restore",
+    };
 
     // Null when the local copy holds the file or the file is outside Organizations/: the route's own branch relabels it.
     private string QueueCommittedRelabel(

@@ -2,8 +2,7 @@
  * Which audit lines wait for Commit. A line about work that is only in the local copy waits there with the work, and
  * Commit writes it just before the records it explains (PortableWaitingAudit.cs). Every other line is written to the
  * audit log in the system folder at once, so a name that is not listed here is slower but never late: a session, a
- * Commit, a restore, an Outlook draft, an export, a report, an error, and all other
- * file work.
+ * Commit, a restore of a backup, an Outlook draft, an export, a report, an error, and all other file work.
  *
  * Add a name only when everything it says is in the local copy until Commit.
  */
@@ -41,6 +40,8 @@ export const actionsThatWait: ReadonlySet<string> = new Set([
   // folder are given with atOnce (writePreflightAudits).
   'ARCHIVE PREFLIGHT',
   'UNACCEPTED FILE FORMAT',
+  // A move back from the Archive that a Full Rescan queued, in the same way (writeRecoveryAudits).
+  'RESTORE ACTIVE ASSOCIATED EVIDENCE',
   // Answers to moves that Commit left for review.
   'FILE MOVE REVIEW RETRY',
   'FILE MOVE REVIEW DISMISS',

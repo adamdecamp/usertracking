@@ -42,7 +42,11 @@ test('the launcher queues an organize or rename of a file no record names too, a
   // The one relabel it makes is that of a matched document that Apply left out of the records on purpose.
   assert.match(
     read('../portable-launcher/PortableShareMovesSettle.cs'),
-    /return !MapFlag\(entry, "shareMoveRecordsNamedSource"\) && \(MapFlag\(entry, ShareMoveUnrecordedField\) \|\| \(action != "relabel" && action != "restore-saar"\)\);/
+    /return !MapFlag\(entry, "shareMoveRecordsNamedSource"\) && \(MapFlag\(entry, ShareMoveUnrecordedField\) \|\| !NeedsRecord\(MapField\(entry, "shareMoveAction"\)\)\);/
+  );
+  assert.match(
+    read('../portable-launcher/PortableRestoreActiveQueue.cs'),
+    /return action == "relabel" \|\| action == "restore-saar" \|\| action == "restore";/
   );
   assert.match(organize, /result\.ContainsKey\("queued"\) && AppliesWithoutRecord\(entry\)/);
   assert.match(

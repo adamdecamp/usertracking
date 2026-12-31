@@ -112,8 +112,8 @@ export const heldMovesNote = (count = 0) =>
 
 /**
  * A Sync that ends early: what becomes of the moves it queued. The launcher may finish a batch the page left. A Full
- * Rescan that starts before a Commit cancels those whose files the records still name at the old place, in the
- * folders it covers (the settle step, local-first PR 9f).
+ * Rescan that starts before a Commit cancels those whose files the records still name at the old place, and the moves
+ * back from the Archive that no record follows, in the folders it covers (the settle step, local-first PR 9f and 9h).
  */
 export const queuedMovesStopNote =
   ' File moves already queued are cancelled or applied at the next Commit, or cancelled before that by a Full Rescan that covers their folder.';
@@ -225,7 +225,7 @@ export function followOrganizedFile<T extends {artifacts: Artifact[]}>(users: T[
  * them when it ends (`write`), and the Sync once more in the end, so a stop in between loses none. `archived` takes the
  * line of a flattened SAAR and, when its archive waits for Commit, the path it had. Such a file is counted once, also when
  * it was renamed before; Apply does not record it, so it is not in `PendingSync.queuedMoves`. `queued` takes the moves
- * that Archive preflight queued before the scan: a disabled user's record follows its file, and Apply checks it.
+ * that Archive recovery and Archive preflight queued before the scan: the record follows its file, and Apply checks it.
  *
  * The launcher answers with a collision for a name that a waiting move still has on the system folder. When the move is
  * one of this run, the two files will not share a name after the Commit, so there is nothing to decide: `waitsForName`
@@ -242,9 +242,11 @@ export function syncRunMoves<Item extends {path: string}, Result extends MoveRes
     leaving = new Set<string>(),
     waiting = new Map<string, ScanRejection>(),
     audits: string[] = [],
-    // A name that a file got from an earlier move of the run was never on the system folder.
+    recorded = new Set<string>(),
+    // A name that a file got from an earlier move of the run was never on the system folder. The records may give one
+    // from before the scan, though, and the launcher then keeps it for that file until the Commit.
     leaves = (path: string) => {
-      if (!queued.has(pathKey(path))) leaving.add(pathKey(path));
+      if (!queued.has(pathKey(path)) || recorded.has(pathKey(path))) leaving.add(pathKey(path));
     };
   return {
     audits,
@@ -252,6 +254,7 @@ export function syncRunMoves<Item extends {path: string}, Result extends MoveRes
       for (const {from, to} of moves) {
         leaves(from);
         queued.set(pathKey(to), to);
+        recorded.add(pathKey(to));
       }
     },
     apply: (item: Item, result: Result) => {

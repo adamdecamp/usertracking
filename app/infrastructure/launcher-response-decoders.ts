@@ -100,7 +100,8 @@ export const decodeEvidenceExistsResponse: RuntimeDecoder<{exists: boolean}> = v
   return {exists: booleanValue(record.exists, context, '$.exists')};
 };
 
-// restore-active: PortableStorage.RestoreActiveEvidence (ActiveRecoveryResult / ActiveRecoveryError entries).
+// restore-active: PortableStorage.RestoreActiveEvidence (ActiveRecoveryResult / ActiveRecoveryError entries). A row has
+// queued when the file moves only at Commit (PortableRestoreActiveQueue.cs).
 export type ActiveEvidenceRecoveryResponse = {
   restored: {
     userId: string;
@@ -109,6 +110,7 @@ export type ActiveEvidenceRecoveryResponse = {
     source: string;
     path: string;
     alreadyActive?: boolean | undefined;
+    queued?: boolean | undefined;
   }[];
   errors: {userId: string; filename: string; message: string}[];
   checked: number;
@@ -125,7 +127,8 @@ export const decodeActiveEvidenceRecoveryResponse: RuntimeDecoder<ActiveEvidence
         filename: stringValue(entry.filename, context, `${path}.filename`, 500),
         source: stringValue(entry.source, context, `${path}.source`),
         path: stringValue(entry.path, context, `${path}.path`),
-        alreadyActive: optionalBoolean(entry, 'alreadyActive', context)
+        alreadyActive: optionalBoolean(entry, 'alreadyActive', context),
+        ...(entry.queued === undefined ? {} : {queued: optionalBoolean(entry, 'queued', context)})
       };
     }),
     // One item can add an error per unreadable Archive candidate plus its own failure.

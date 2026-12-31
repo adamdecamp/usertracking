@@ -31,6 +31,8 @@ internal sealed partial class PortableStorage
     private const string ShareMoveDoneLine = "COMMIT FILE MOVE ALREADY DONE: ";
     private const string ShareMoveAppliedLine = "COMMIT FILE MOVE APPLIED";
     private const string ShareMoveRestoredLine = "COMMIT FILE MOVE APPLIED: restored from the local copy";
+    private const string ShareMoveStillNamed = "records still name ";
+    private const string ShareMoveNotNamed = "no record names ";
     private const string ShareMoveUnnamedReason = "records no longer name this file";
 
     // A move of a file no record was known to name when it was queued (recordsNamedSource false), and none names now.

@@ -62,7 +62,7 @@ internal sealed partial class PortableStorage
         ChangedEvidenceSkips skips
     )
     {
-        localEvidence = WithoutLeftMoves(plan, localEvidence);
+        localEvidence = WithoutLeftMoves(plan, localEvidence, false);
         List<RecordReference> records = RecordReferences(
             database,
             EvidenceByPath(CommittedReceipts(localEvidence).Concat(staged))

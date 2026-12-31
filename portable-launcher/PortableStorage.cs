@@ -3007,6 +3007,7 @@ internal sealed partial class PortableStorage : IDisposable
                 Dictionary<string, object> latestSharedDatabase = ObjectDictionary(
                     json.DeserializeObject(json.Serialize(manifestDatabase))
                 );
+                FollowNamesOfStoppedCommit(systemId, baseDatabase, localDatabase, latestSharedDatabase);
                 manifestDatabase = MergeLocalWorkspaceDatabase(
                     baseDatabase,
                     localDatabase,
@@ -9359,7 +9360,7 @@ internal sealed partial class PortableStorage : IDisposable
             json.DeserializeObject(ReadProtectedLocalJson(path, "workspace-evidence", ManifestLimit))
         );
         int version = Convert.ToInt32(envelope["version"], CultureInfo.InvariantCulture);
-        if (version < 1 || version > 4)
+        if (version < 1 || version > 5)
             throw new InvalidDataException("The local evidence map version is unsupported.");
         using (FolderLinkChecks.Open(root)) // One link check per folder in this loop (PortableSpeedHelpers.cs).
         foreach (object value in ObjectArray(envelope["items"]))
@@ -10726,7 +10727,8 @@ internal sealed partial class PortableStorage : IDisposable
         {
             string root = Root(systemId);
             RecoverTransactions(root);
-            ShareListing view = ShareListingView(systemId, null, false);
+            // The file moves at Commit (PortableRestoreActiveQueue.cs).
+            ActiveRestores restores = OpenActiveRestores(systemId, root);
             object rawItems;
             if (!request.TryGetValue("items", out rawItems))
                 throw new InvalidDataException("The active-evidence recovery request is missing its item list.");
@@ -10777,7 +10779,7 @@ internal sealed partial class PortableStorage : IDisposable
                             normalizedRecorded = Relative(root, recorded);
                         if (File.Exists(recorded) && !ContainsManagedStorageDirectory(normalizedRecorded))
                             continue;
-                        if (WaitsAtOldName(view, recordedPath))
+                        if (WaitsForCommit(restores, recordedPath))
                             continue;
                     }
                     List<string> archivedFiles;
@@ -10792,7 +10794,7 @@ internal sealed partial class PortableStorage : IDisposable
                                     filename,
                                     Path.GetFileName(path),
                                     !String.IsNullOrWhiteSpace(expectedHash)
-                                ) && !StaysInArchive(view, path)
+                                ) && IsArchivedForRecovery(restores, path)
                             )
                             .ToList(),
                         verified = new List<string>();
@@ -10804,13 +10806,7 @@ internal sealed partial class PortableStorage : IDisposable
                         {
                             try
                             {
-                                if (
-                                    String.Equals(
-                                        expectedHash,
-                                        Sha256Bytes(File.ReadAllBytes(path)),
-                                        StringComparison.OrdinalIgnoreCase
-                                    )
-                                )
+                                if (SamePath(expectedHash, ArchivedSha256(restores, path)))
                                     verified.Add(path);
                             }
                             catch (Exception hashError)
@@ -10831,67 +10827,19 @@ internal sealed partial class PortableStorage : IDisposable
                         throw new InvalidDataException(
                             "More than one archived file matches this active evidence association. Resolve the duplicate in Clean Up before recovery."
                         );
-                    string source = verified[0],
-                        organizationRoot = OrganizationScopeRoot(root, organization),
-                        destinationDirectory = Path.Combine(
-                            organizationRoot,
-                            OrganizationArtifactStorageFolder(folder, organization)
-                        ),
-                        destination = Path.Combine(destinationDirectory, filename);
-                    RefuseHeldName(view, destination);
-                    Directory.CreateDirectory(destinationDirectory);
-                    string sourceHash = Sha256Bytes(File.ReadAllBytes(source));
-                    if (File.Exists(destination))
-                    {
-                        if (
-                            !String.Equals(
-                                sourceHash,
-                                Sha256Bytes(File.ReadAllBytes(destination)),
-                                StringComparison.OrdinalIgnoreCase
-                            )
-                        )
-                            throw new InvalidDataException(
-                                "The active document-type folder already contains a different file with this associated filename."
-                            );
-                        restored.Add(
-                            ActiveRecoveryResult(
-                                userId,
-                                kind,
-                                filename,
-                                Relative(root, source),
-                                Relative(root, destination),
-                                true
-                            )
-                        );
-                        continue;
-                    }
-                    string transaction = BeginTransaction(root, "restore-active", source, destination, sourceHash, "");
-                    File.Move(source, destination);
-                    FailAfter("restore-active-move");
-                    try
-                    {
-                        if (
-                            !String.Equals(
-                                sourceHash,
-                                Sha256Bytes(File.ReadAllBytes(destination)),
-                                StringComparison.OrdinalIgnoreCase
-                            )
-                        )
-                            throw new InvalidDataException(
-                                "The restored active evidence failed its SHA-256 integrity check."
-                            );
-                    }
-                    catch
-                    {
-                        if (!File.Exists(source) && File.Exists(destination))
-                            File.Move(destination, source);
-                        throw;
-                    }
-                    CompleteTransaction(transaction);
-                    string sourceRelative = Relative(root, source).Replace(Path.DirectorySeparatorChar, '/'),
-                        destinationRelative = Relative(root, destination).Replace(Path.DirectorySeparatorChar, '/');
                     restored.Add(
-                        ActiveRecoveryResult(userId, kind, filename, sourceRelative, destinationRelative, false)
+                        QueueActiveRestore(
+                            restores,
+                            userId,
+                            kind,
+                            filename,
+                            verified[0],
+                            Path.Combine(
+                                OrganizationScopeRoot(root, organization),
+                                OrganizationArtifactStorageFolder(folder, organization),
+                                filename
+                            )
+                        )
                     );
                 }
                 catch (Exception error)

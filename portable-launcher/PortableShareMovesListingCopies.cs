@@ -80,8 +80,9 @@ internal sealed partial class PortableStorage
 
     // Before Commit removes any copy: this Document's own records at an earlier name of its waiting move (entry), or at
     // the archive name it gave up, are pointed at its new name, but not those of another Document that has the name by
-    // now (RecordsHeldAt), and none while a record names the file at its old or its new name. named: the paths in the
-    // records (database). True when a record was pointed at the new name.
+    // now (RecordsHeldAt), and none while a record names the file at its old or its new name. The earlier names of a
+    // restored file have their own rule (SettleRestoredNames). named: the paths in the records (database). True when a
+    // record was pointed at the new name.
     private static bool PointRecordsAtMove(
         Dictionary<string, Dictionary<string, object>> records,
         Dictionary<string, object> committed,
@@ -91,6 +92,9 @@ internal sealed partial class PortableStorage
         Dictionary<string, string> renamed
     )
     {
+        // A restore is done only for a record at its own new name: one at another name can be of a review still open.
+        if (MapField(entry, "shareMoveAction") == "restore")
+            return false;
         string source = MapField(entry, "shareSource"),
             destination = MapField(entry, "destination"),
             reserved = MapField(entry, "shareMoveReservedFrom");
@@ -102,6 +106,7 @@ internal sealed partial class PortableStorage
             string name in Aliases(entry)
                 .Concat(new[] { reserved })
                 .Where(name => name != null && named.Contains(name))
+                .Except(RestoredNames(entry), StringComparer.OrdinalIgnoreCase)
                 .ToArray()
         )
             pointed |= RetargetRecordPaths(
@@ -260,8 +265,8 @@ internal sealed partial class PortableStorage
         return view.Leftovers.ContainsKey(relative) && CommitRemovesCopy(view, relative);
     }
 
-    // Archive recovery puts no file at the old or new name of a waiting move, or at that of an old copy. A Document left
-    // for review has its own name still, and its file is put back there as before.
+    // Archive recovery puts no file at the old or new name of a waiting move, or at that of an old copy. The name of a
+    // Document left for review is refused by the queue (QueueRestoreMove).
     private static void RefuseHeldName(ShareListing view, string destination)
     {
         if (view != null && view.Keeps(destination))

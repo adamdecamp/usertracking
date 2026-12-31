@@ -19,7 +19,7 @@ const actions: Readonly<Record<string, string>> = {
   'normalize-batch': 'Renaming evidence files',
   'organize-batch': 'Filing evidence',
   'renamer-queue': 'Renaming documents',
-  'restore-active': 'Restoring a backup',
+  'restore-active': 'Recovering archived documents',
   'outlook-draft': 'Preparing an Outlook draft',
   organizations: 'Saving organizations',
   'last-logon': 'Recording last logon',

@@ -8747,6 +8747,7 @@ internal static partial class PortableStorageTests
         RunShareMoveListing(Path.GetDirectoryName(root));
         RunSyncRun(Path.GetDirectoryName(root));
         RunRetentionQueue(Path.GetDirectoryName(root));
+        RunRestoreActiveQueue(Path.GetDirectoryName(root));
         RunShareMoveRun(Path.GetDirectoryName(root));
         RunUnarchiveLocal(Path.GetDirectoryName(root));
         RunUnarchiveCases(Path.GetDirectoryName(root));
@@ -9378,42 +9379,31 @@ internal static partial class PortableStorageTests
             !Directory.Exists(Path.Combine(root, "Organizations", "GOV", "GOV Complete")),
             "The Complete folder must exist only in the protected local workspace and must never be created on the shared drive."
         );
-        string recoveryName = "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip",
-            recoveryArchive = Path.Combine(root, "Organizations", "GOV", "GOV Archive", "2026-09-10"),
-            recoverySource = Path.Combine(recoveryArchive, recoveryName);
-        Directory.CreateDirectory(recoveryArchive);
-        File.WriteAllBytes(recoverySource, EvidenceZip(recoveryName.Substring(0, recoveryName.Length - 4), PdfBytes()));
-        string recoveryRequest = Json.Serialize(
-            new Dictionary<string, object>
-            {
-                {
-                    "items",
-                    new object[]
-                    {
-                        new Dictionary<string, object>
-                        {
-                            { "userId", "user-1" },
-                            { "organization", "GOV" },
-                            { "kind", "DoD Cyber Cert" },
-                            { "filename", recoveryName },
-                            { "path", "Organizations/GOV/GOV DoD Cyber Cert/" + recoveryName },
-                        },
-                    }
-                },
-            }
-        );
-        var recoveryResponse =
-            (Dictionary<string, object>)
-                Json.DeserializeObject(
-                    storage.RestoreActiveEvidence("mapping-key", Encoding.UTF8.GetBytes(recoveryRequest))
-                );
-        object[] recoveredEvidence = (object[])recoveryResponse["restored"];
-        Assert(
-            recoveredEvidence.Length == 1
-                && !File.Exists(recoverySource)
-                && File.Exists(Path.Combine(root, "Organizations", "GOV", "GOV DoD Cyber Cert", recoveryName)),
-            "Evidence still associated with an active user should be restored from Archive to its organization-prefixed canonical document-type folder."
-        );
+        MoveFixture recovery = NewMoveFixture(Path.GetDirectoryName(root), "recovery-active");
+        using (recovery.Storage)
+        {
+            string recoveryName = "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip",
+                recoverySource = "Organizations/GOV/GOV Archive/2026-09-10/" + recoveryName,
+                recoveryTarget = "Organizations/GOV/GOV DoD Cyber Cert/" + recoveryName;
+            RecordFile(
+                recovery,
+                recoveryTarget,
+                Sha256(AddSharedFile(recovery, recoverySource, "active evidence recovery"))
+            );
+            Publish(recovery);
+            StartFullRescan(recovery);
+            Assert(
+                IsQueuedRestore(RecoverActive(recovery, recoveryTarget, recoveryName), recoverySource, recoveryTarget)
+                    && File.Exists(SharePath(recovery, recoverySource))
+                    && !File.Exists(SharePath(recovery, recoveryTarget)),
+                "Evidence still associated with an active user should be queued to move from Archive to its organization-prefixed canonical document-type folder."
+            );
+            Publish(recovery);
+            Assert(
+                !File.Exists(SharePath(recovery, recoverySource)) && File.Exists(SharePath(recovery, recoveryTarget)),
+                "Evidence still associated with an active user should be restored from Archive at Commit."
+            );
+        }
         bool rejectedReservedOrganization = false;
         try
         {

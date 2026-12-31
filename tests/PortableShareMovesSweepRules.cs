@@ -169,7 +169,7 @@ internal static partial class PortableStorageTests
             var database = (Dictionary<string, object>)Json.DeserializeObject(Database("sweep@example.test"));
             string user = Json.Serialize(((object[])database["users"])[0]);
             database["users"] = documents
-                .Concat(new[] { "New", "Note", "Second", "Released", "Fixed" })
+                .Concat(new[] { "New", "Note", "Second", "Released", "Fixed", "Shelved", "Shelf" })
                 .Concat(SweepPdfDocuments)
                 .Select(id =>
                 {
@@ -185,20 +185,24 @@ internal static partial class PortableStorageTests
                 SweepLocalDocument(fixture, database, tag);
             AddSharedFile(fixture, DocumentPath("Gamma"), "sweep Gamma");
             SweepAddPdfs(fixture, database);
+            SweepAddShelves(fixture, database);
             database =
                 (Dictionary<string, object>)
                     Decode(fixture.Storage.PublishWorkspace(fixture.SystemId, SweepRequest(database)))["manifest"];
             AddSharedFile(fixture, DocumentPath("Released"), "sweep Released");
-            foreach (string tag in documents.Concat(new[] { "Released" }).Concat(SweepPdfDocuments))
+            foreach (string tag in documents.Concat(new[] { "Released", "Shelved", "Shelf" }).Concat(SweepPdfDocuments))
             {
-                string source = SweepPdfDocuments.Contains(tag) ? SweepPdfPath(tag) : DocumentPath(tag);
+                string source =
+                    SweepPdfDocuments.Contains(tag) ? SweepPdfPath(tag)
+                    : tag.StartsWith("Shel", StringComparison.Ordinal) ? SweepShelfPath(tag)
+                    : DocumentPath(tag);
                 result.Documents.Add(
                     new SweepDocument
                     {
                         Name = tag,
                         Source = source,
                         Pdf = SweepPdfHash(File.ReadAllBytes(SharePath(fixture, source)), source),
-                        Recorded = tag != "Released" && tag != "Loose" && tag != "Memo",
+                        Recorded = !new[] { "Released", "Loose", "Memo", "Shelf" }.Contains(tag),
                     }
                 );
             }

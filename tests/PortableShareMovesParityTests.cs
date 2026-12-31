@@ -374,8 +374,47 @@ internal static partial class PortableStorageTests
                 },
                 Check = (fixture, state, again) => ParityApplied(fixture, state, "ParityRestore"),
             },
-            // Files no record names: one is organized in the batch a Sync sends, one renamed. Both kinds of Commit apply
-            // the moves with neither name in the records.
+            // Archive recovery of a Full Rescan (PortableRestoreActiveQueue.cs): the record names the place the
+            // archived file goes back to, or the archived file until Apply.
+            new ParityRow
+            {
+                Name = "restore-active",
+                Arrange = (fixture, state) =>
+                {
+                    foreach (string tag in new[] { "ParityBack", "ParityFound" })
+                    {
+                        state.Sources[tag] = RestoreArchive + OrganizeName(tag);
+                        string sha256 = Sha256(AddSharedFile(fixture, state.Sources[tag], "restore " + tag));
+                        state.Tags[sha256] = tag;
+                        state.Documents[tag] = RecordFile(
+                            fixture,
+                            tag == "ParityBack" ? OrganizeCyber + OrganizeName(tag) : state.Sources[tag],
+                            sha256
+                        );
+                    }
+                    Publish(fixture);
+                    StartFullRescan(fixture);
+                    foreach (Dictionary<string, object> artifact in fixture.Artifacts)
+                    {
+                        string path = (string)artifact["path"],
+                            name = Path.GetFileName(path);
+                        Dictionary<string, object> answer = RecoverActive(fixture, path, name);
+                        Assert(
+                            IsQueuedRestore(answer, RestoreArchive + name, OrganizeCyber + name),
+                            "The restore waits for Commit: " + Json.Serialize(answer)
+                        );
+                        PointArtifact(artifact, OrganizeCyber + name);
+                    }
+                    return null;
+                },
+                Check = (fixture, state, again) =>
+                {
+                    ParityApplied(fixture, state, "ParityBack");
+                    ParityApplied(fixture, state, "ParityFound");
+                },
+            },
+            // Files no record names: one is organized in the batch a Sync sends, one renamed. Both kinds of Commit
+            // apply the moves with neither name in the records.
             new ParityRow
             {
                 Name = "unrecorded-organize",
