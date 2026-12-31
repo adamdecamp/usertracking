@@ -70,7 +70,7 @@ export const leaseAcquireStages = [
   'lockDetails'
 ] as const;
 export type LeaseAcquireStageMilliseconds = Record<(typeof leaseAcquireStages)[number], number>;
-const lockRecordWays = ['rename', 'replace', 'copy'] as const;
+const lockRecordWays = ['rename', 'replace', 'copy', 'move'] as const;
 export type LockRecordPlacedBy = (typeof lockRecordWays)[number];
 /** Sent by the launcher when this request took the lock; they are shown and never decide anything. */
 export type LeaseAcquireTimes = {
@@ -79,7 +79,7 @@ export type LeaseAcquireTimes = {
   writeAttempt?: number | undefined;
   /** The launcher had to copy the new lock record over the old one in at least one try. */
   copyFallback?: boolean | undefined;
-  /** How the new lock record was put in place in the end. */
+  /** How the new lock record was put in place in the end; a move is a record put where there was none. */
   placedBy?: LockRecordPlacedBy | undefined;
   /** The Windows error of a rename that failed, after which the launcher used another way. */
   renameError?: number | undefined;

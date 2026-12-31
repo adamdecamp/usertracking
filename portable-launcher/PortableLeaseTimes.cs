@@ -50,7 +50,7 @@ internal sealed partial class PortableStorage
         internal int WriteAttempt;
         internal bool CopyFallback;
 
-        // How the last try put the record in place, and the Windows error of a rename that failed.
+        // How the record was put in place by the step that did it last, and the Windows error of a rename that failed.
         internal string PlacedBy;
         internal int RenameError;
         internal bool Complete;
@@ -148,13 +148,13 @@ internal sealed partial class PortableStorage
             return;
         fenceWriteTimes.Begin("write");
         fenceWriteTimes.WriteAttempt = attempt;
-        fenceWriteTimes.PlacedBy = "replace";
     }
 
-    private static void FencePlacedByRename()
+    // Called after the step that put the record in place, never before it.
+    private static void FencePlaced(string way)
     {
         if (fenceWriteTimes != null)
-            fenceWriteTimes.PlacedBy = "rename";
+            fenceWriteTimes.PlacedBy = way;
     }
 
     private static void FenceRenameRefused(int error)
@@ -165,16 +165,15 @@ internal sealed partial class PortableStorage
 
     private static void FenceCopyFallback()
     {
-        if (fenceWriteTimes == null)
-            return;
-        fenceWriteTimes.CopyFallback = true;
-        fenceWriteTimes.PlacedBy = "copy";
+        if (fenceWriteTimes != null)
+            fenceWriteTimes.CopyFallback = true;
     }
 
     // The optional fields of a lease-acquire answer that took the lock. Nothing is added when this session held Full
     // Access already: the lock was then not taken again. writeAttempt is sent when the fence needed more than one try,
     // copyFallback when the copy fallback ran in any try. placedBy is the way that put the record in place in the end:
-    // rename, replace or copy; renameError is the Windows error of a rename that failed.
+    // rename, replace, copy, or move when no record was there to replace; renameError is the Windows error of a rename
+    // that failed.
     private string LeaseTimesFields(LeaseTimes times)
     {
         if (!times.Complete)

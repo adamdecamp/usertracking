@@ -198,6 +198,22 @@ internal static partial class PortableStorageTests
             "The read-back does not believe the rename. " + Json.Serialize(untrue)
         );
         fixture.Release();
+
+        // No record to replace: a plain move puts the first one there, and the answer does not say that Windows file
+        // replace worked on this share.
+        foreach (int error in new[] { 5, 32, 64 })
+        {
+            File.Delete(fixture.Fence);
+            PortableStorage.FenceRenameForTests = (temporary, path) => error;
+            Dictionary<string, object> first = fixture.Acquire();
+            Assert(
+                FenceWay(first) == "acquired True, placedBy move, renameError " + error
+                    && WholeFence(File.ReadAllText(fixture.Fence), "The first record") == 1
+                    && fixture.Leftovers().Length == 0,
+                "A first record whose rename was refused is moved into place. " + Json.Serialize(first)
+            );
+            fixture.Release();
+        }
         PortableStorage.FenceRenameForTests = null;
     }
 

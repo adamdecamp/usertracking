@@ -12565,6 +12565,7 @@ internal sealed partial class PortableStorage : IDisposable
                     try
                     {
                         File.Replace(temporary, path, previous, true);
+                        FencePlaced("replace");
                     }
                     catch (PlatformNotSupportedException)
                     {
@@ -12576,7 +12577,10 @@ internal sealed partial class PortableStorage : IDisposable
                     }
                 }
                 else if (!renamed)
+                {
                     File.Move(temporary, path);
+                    FencePlaced("move");
+                }
                 FenceWriteStage("readBack");
                 if (
                     !String.Equals(
@@ -12627,6 +12631,7 @@ internal sealed partial class PortableStorage : IDisposable
             )
                 throw new IOException("The fallback write failed its SHA-256 verification.");
             TryDelete(temporary);
+            FencePlaced("copy");
         }
         catch
         {

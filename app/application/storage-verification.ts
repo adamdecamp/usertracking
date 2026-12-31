@@ -36,31 +36,61 @@ const lockStageWords: Record<(typeof leaseAcquireStages)[number], readonly [stri
   lockDetails: ['lock details', 'details']
 };
 
-// How the launcher put the new lock record in place, in full and in the shorter audit form.
+// How the launcher put the new lock record in place, in full. A move finds no record there; the others replace one.
 const lockRecordWords = {
-  rename: ['put in place by rename', 'by rename'],
-  replace: ['put in place by Windows file replace', 'by replace']
+  rename: 'put in place by rename',
+  replace: 'put in place by Windows file replace',
+  move: 'put in place by move, as there was no record'
 } as const;
 
 /**
- * The way that put the lock record in place in the end, then the Windows error of a rename that failed before it. A
- * launcher that copied says so even when a later try finished another way.
+ * The tries, the way that put the lock record in place in the end, and the Windows error of a rename that failed before
+ * it. A launcher that copied says so even when a later try finished another way.
  */
-function lockRecordWay({placedBy, copyFallback, renameError}: LeaseAcquireTimes, form: 0 | 1) {
-  const copy = ['copy fallback used', 'copy fallback'][form],
-    way = placedBy && placedBy !== 'copy' ? lockRecordWords[placedBy][form] : '';
+function lockRecordWay({writeAttempt, placedBy, copyFallback, renameError}: LeaseAcquireTimes) {
+  const way = placedBy && placedBy !== 'copy' ? lockRecordWords[placedBy] : '';
   return [
-    ...(copyFallback ? [copy] : []),
-    ...(way ? [copyFallback ? `then ${way}` : way] : []),
-    ...(renameError ? [`${['rename failed with Windows error', 'rename error'][form]} ${renameError}`] : [])
+    writeAttempt ? `written on attempt ${writeAttempt}` : '',
+    copyFallback ? 'copy fallback used' : '',
+    way && (copyFallback ? `then ${way}` : way),
+    renameError ? `rename failed with Windows error ${renameError}` : ''
+  ];
+}
+
+/**
+ * The same for the audit line, from the fullest words to none, each with the fewest stages that must be named beside
+ * them. The words give way before the three longest stages do, and the error of a failed rename gives way last.
+ */
+function lockRecordAuditWays({writeAttempt, placedBy, copyFallback, renameError}: LeaseAcquireTimes) {
+  const way = placedBy && placedBy !== 'copy' ? placedBy : '',
+    by = way && `by ${way}`,
+    tries = writeAttempt ? `try ${writeAttempt}` : '',
+    error = renameError ? `rename err ${renameError}` : '',
+    most = error || (copyFallback ? 'copy' : by);
+  return [
+    {
+      words: [
+        writeAttempt ? `attempt ${writeAttempt}` : '',
+        copyFallback ? 'copy fallback' : '',
+        copyFallback && by ? `then ${by}` : by,
+        renameError ? `rename error ${renameError}` : ''
+      ],
+      named: 3
+    },
+    {words: [tries, copyFallback ? (way ? `copy then ${way}` : 'copy') : by, error], named: 3},
+    // "copy+replace" says that there was a further try, so the number of tries can go.
+    {words: copyFallback && way ? [`copy+${way}`, error] : [tries, copyFallback ? 'copy' : by, error], named: 3},
+    {words: [most], named: 3},
+    {words: [most], named: 1},
+    {words: [], named: 1}
   ];
 }
 
 /**
  * The launcher's stages of taking Full Access as " (...)", or nothing when it did not send them. Without room every
  * stage is named in full. With room, the most characters it may take, the short words are used and the shortest stages
- * are added up as "rest" until it fits, so the stages that took the time are always named; when even that does not fit,
- * nothing is said.
+ * are added up as "rest" until it fits, so the stages that took the time are always named; the words on how the record
+ * was put in place are shortened, and left out, as that needs. When not even the longest stage fits, nothing is said.
  */
 function lockStageTimes(times: LeaseAcquireTimes, room?: number) {
   const stages = times.stageMilliseconds;
@@ -68,22 +98,21 @@ function lockStageTimes(times: LeaseAcquireTimes, room?: number) {
   if (room === undefined)
     return ` (${[
       ...leaseAcquireStages.map(key => `${lockStageWords[key][0]} ${seconds(stages[key])}`),
-      ...(times.writeAttempt ? [`written on attempt ${times.writeAttempt}`] : []),
-      ...lockRecordWay(times, 0)
+      ...lockRecordWay(times).filter(Boolean)
     ].join('; ')})`;
   const shortestFirst = [...leaseAcquireStages].sort((a, b) => stages[a] - stages[b]);
-  for (let added = 0; added < leaseAcquireStages.length; added++) {
-    const rest = shortestFirst.slice(0, added),
-      text = ` (${[
-        ...leaseAcquireStages
-          .filter(key => !rest.includes(key))
-          .map(key => `${lockStageWords[key][1]} ${secondsNumber(stages[key])}`),
-        ...(added ? [`rest ${secondsNumber(rest.reduce((total, key) => total + stages[key], 0))}`] : []),
-        ...(times.writeAttempt ? [`attempt ${times.writeAttempt}`] : []),
-        ...lockRecordWay(times, 1)
-      ].join(', ')})`;
-    if (text.length <= room) return text;
-  }
+  for (const {words, named} of lockRecordAuditWays(times))
+    for (let added = 0; added <= leaseAcquireStages.length - named; added++) {
+      const rest = shortestFirst.slice(0, added),
+        text = ` (${[
+          ...leaseAcquireStages
+            .filter(key => !rest.includes(key))
+            .map(key => `${lockStageWords[key][1]} ${secondsNumber(stages[key])}`),
+          ...(added ? [`rest ${secondsNumber(rest.reduce((total, key) => total + stages[key], 0))}`] : []),
+          ...words.filter(Boolean)
+        ].join(', ')})`;
+      if (text.length <= room) return text;
+    }
   return '';
 }
 

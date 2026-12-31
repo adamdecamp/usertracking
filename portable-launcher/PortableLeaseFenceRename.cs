@@ -47,7 +47,7 @@ internal sealed partial class PortableStorage
             error = RenameOver(temporary, path);
         if (error == 0)
         {
-            FencePlacedByRename();
+            FencePlaced("rename");
             return true;
         }
         // The file server may have made the rename although its answer was lost, so the record is read before anything
@@ -62,7 +62,7 @@ internal sealed partial class PortableStorage
         catch (UnauthorizedAccessException) { }
         if (String.Equals(found, expectedHash, StringComparison.OrdinalIgnoreCase))
         {
-            FencePlacedByRename();
+            FencePlaced("rename");
             return true;
         }
         FenceRenameRefused(error);

@@ -265,8 +265,10 @@ internal static partial class PortableStorageTests
             waits == 1
                 && Convert.ToInt32(answer["writeAttempt"]) == 2
                 && Equals(answer["copyFallback"], true)
+                && Equals(answer["placedBy"], "replace")
+                && Convert.ToInt32(answer["renameError"]) == 5
                 && File.ReadAllText(fence).Contains(session),
-            "The second try is named, with the fallback the first one ran. Waits: "
+            "The second try is named, with the fallback the first one ran and the replace that finished it. Waits: "
                 + waits
                 + ". "
                 + Json.Serialize(answer)

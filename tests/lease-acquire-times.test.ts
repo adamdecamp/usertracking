@@ -101,7 +101,7 @@ test('a missing or malformed time never refuses the answer', () => {
       `attempt ${bad}`
     );
   for (const bad of [
-    {placedBy: 'move', renameError: 0},
+    {placedBy: 'moved', renameError: 0},
     {placedBy: null, renameError: '5'},
     {placedBy: 1, renameError: 2.5},
     {placedBy: 'toString', renameError: 100_000}
@@ -173,6 +173,10 @@ test('the line says which way put the lock record in place, in full and in the a
     '; written on attempt 2; copy fallback used; then put in place by Windows file replace; rename failed with Windows error 32',
     ', attempt 2, copy fallback, then by replace, rename error 32'
   ]);
+  assert.deepEqual(await last({placedBy: 'move', renameError: 64}), [
+    '; put in place by move, as there was no record; rename failed with Windows error 64',
+    ', by move, rename error 64'
+  ]);
   // The longest answer still leaves one entry that names the lock's longest stage.
   const longest = Object.fromEntries(leaseAcquireStages.map(key => [key, day])),
     line = (
@@ -185,7 +189,76 @@ test('the line says which way put the lock record in place, in full and in the a
       })
     ).sessionStart({...opened, ...check});
   assert.ok(line.length <= auditEntryLimit, `${line.length} characters`);
-  assert.match(line, / 86400\.0, .*attempt 100, copy fallback, then by replace, rename error 99999\)/);
+  assert.match(line, / 86400\.0, .*try 100, copy then replace, rename err 99999\)/);
+});
+
+test('after a fast start the words on the lock record give way before the longest stages do', async () => {
+  const kinds = ['full-chain', 'verified-checkpoint', 'new-lines'] as const,
+    lockTimes = async (fullAccessMs: number, checkMs: number, lease: object, auditEntries: number, part: number) =>
+      Promise.all(
+        kinds.map(async auditVerification => {
+          const line = (await timed(fullAccessMs, checkMs, lease)).sessionStart({
+            deferred: true,
+            manifestSha256: hash,
+            auditEntries,
+            auditVerification,
+            stageMilliseconds: {records: part, audit: part, backup: 0, localCopy: Math.min(part, day)}
+          });
+          assert.ok(line.length <= auditEntryLimit, `${line.length} characters`);
+          assert.deepEqual(auditEntryParts(line), [line]);
+          return line.match(/taking Full Access \d+\.\d s(?: \((.*?)\))?;/)?.[1];
+        })
+      ),
+    slow = {
+      preparation: 200,
+      open: 2_800,
+      marker: 200,
+      readRecord: 700,
+      write: 8_400,
+      replace: 27_000,
+      readBack: 600,
+      tidyUp: 600,
+      lockDetails: 200
+    },
+    // Two tries: the first ended in a copy that failed too.
+    two = {stageMilliseconds: slow, writeAttempt: 2, copyFallback: true, renameError: 5};
+  assert.deepEqual(await lockTimes(41_400, 21_500, {...two, placedBy: 'replace'}, 12_345, 10_000), [
+    'open 2.8, write 8.4, replace 27.0, rest 2.5, copy+replace, rename err 5',
+    'open 2.8, write 8.4, replace 27.0, rest 2.5, copy+replace, rename err 5',
+    'open 2.8, write 8.4, replace 27.0, rest 2.5, copy+replace, rename err 5'
+  ]);
+  for (const auditEntries of [1_234, 12_345, 1_234_567])
+    for (const renameError of [5, 32, 1_231])
+      for (const lease of [
+        {...two, renameError, placedBy: 'replace'},
+        {...two, renameError, placedBy: 'copy'},
+        {...two, renameError, placedBy: 'copy', writeAttempt: undefined},
+        {...two, renameError, placedBy: 'replace', writeAttempt: undefined, copyFallback: undefined}
+      ])
+        for (const words of await lockTimes(41_400, 21_500, lease, auditEntries, 10_000)) {
+          assert.match(words ?? '', /open 2\.8, .*write 8\.4, replace 27\.0, /);
+          assert.match(words ?? '', new RegExp(`rename err(?:or)? ${renameError}$`));
+        }
+  // The longest numbers both sides accept: the longest stage and the error of the rename are still named.
+  const longest = Object.fromEntries(leaseAcquireStages.map(key => [key, day]));
+  for (const placedBy of ['replace', 'copy', 'move'])
+    for (const words of await lockTimes(
+      1_000 * day,
+      1_000 * day,
+      {stageMilliseconds: longest, writeAttempt: 100, copyFallback: true, placedBy, renameError: 99_999},
+      9_999_999,
+      day
+    ))
+      assert.match(words ?? '', / 86400\.0, .*rename err 99999$/);
+  // With still less room the words go and the stage stays.
+  for (const words of await lockTimes(
+    1_000 * day,
+    1_000 * day,
+    {stageMilliseconds: longest, writeAttempt: 100, copyFallback: true, placedBy: 'replace', renameError: 99_999},
+    999_999_999_999,
+    day
+  ))
+    assert.match(words ?? '', / 86400\.0, rest 691200\.0/);
 });
 
 test('the audit line has the short words, stays one entry, and always names the longest stages', async () => {
@@ -273,8 +346,13 @@ test('AtomicWrite does what it did, only the lock record tries a rename, and the
       storage.indexOf('private static void AtomicWrite('),
       storage.indexOf('private static void ProbeMappedFolder(')
     ),
-    timing = /Fence(?:WriteStage|WriteAttempt|CopyFallback)\((?:"[A-Za-z]+"|null|attempt \+ 1)?\);\s*/g;
-  assert.equal(write.match(timing)?.length, 7);
+    timing = /Fence(?:WriteStage|WriteAttempt|CopyFallback|Placed)\((?:"[A-Za-z]+"|null|attempt \+ 1)?\);\s*/g;
+  assert.equal(write.match(timing)?.length, 10);
+  // The way is named only after the step that put the record in place has worked.
+  assert.equal(write.split('FencePlaced(').length - 1, 3);
+  assert.match(write, /File\.Replace\(temporary, path, previous, true\);\s*FencePlaced\("replace"\);/);
+  assert.match(write, /File\.Move\(temporary, path\);\s*FencePlaced\("move"\);/);
+  assert.match(write, /failed its SHA-256 verification\."\);\s*TryDelete\(temporary\);\s*FencePlaced\("copy"\);/);
   // Every other write enters by AtomicWrite, which never asks for the rename; the lock record alone asks for it.
   assert.match(write, /AtomicWrite\(string path, byte\[\] bytes\) \{\s*WriteAndVerify\(path, bytes, false\);\s*\}/);
   const launcher = new URL('../portable-launcher/', import.meta.url),
@@ -305,7 +383,7 @@ test('AtomicWrite does what it did, only the lock record tries a rename, and the
     'VerifiedCopyReplace(temporary, path, previous, bytes);',
     'catch (IOException)',
     'VerifiedCopyReplace(temporary, path, previous, bytes);',
-    'else if (!renamed) File.Move(temporary, path);',
+    'else if (!renamed) { File.Move(temporary, path);',
     'ReadAllBytesWithRetry(path, Math.Max(ManifestLimit, bytes.LongLength))',
     'throw new IOException("The write completed but failed its SHA-256 verification.");',
     'TryDelete(previous);',
