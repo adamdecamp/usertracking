@@ -3,7 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
+using System.Threading;
 
 // What a stop or a file that cannot be read for a moment leaves of the list of added files (PortableReceiptList.cs) and
 // of the recovery record of the records file (DropUnneededRecordsJournal). All names are synthetic.
@@ -22,11 +25,16 @@ internal static partial class PortableStorageTests
         RunReceiptListTorn(parent);
         RunReceiptFileHeld(parent);
         RunReceiptReplaced(parent);
+        RunReceiptTwoRecords(parent);
         RunReceiptPathRefused(parent);
+        RunReceiptDenied(parent);
         RunReceiptPathTooLong(parent);
         RunReceiptFolderIsFile(parent);
         RunReceiptListOldFormat(parent);
         RunRecordsJournalKept(parent);
+        RunRecordsJournalOfOther(parent);
+        RunRecordsJournalReleased(parent);
+        RunRecordsJournalFileHeld(parent);
         RunRecordsJournalUnneeded(parent);
         RunRecordsJournalsTwo(parent);
         RunRecordsHashUnread(parent);
@@ -453,8 +461,14 @@ internal static partial class PortableStorageTests
                 !answer.StartsWith("HTTP/1.1 200", StringComparison.Ordinal)
                     && answer.Contains("File \"" + UploadName("A") + "\": The file's entry in the list")
                     && answer.Contains("cannot be checked right now")
+                    && answer.Contains("so the list was left as it is. Another program has the file open. Try again.")
                     && File.ReadAllText(section) == "damaged",
                 "A Document that cannot be read is not left out: " + answer
+            );
+            // The page takes the name before that sentence out of audit lines and error reports, and no other.
+            Assert(
+                answer.Split(new[] { UploadName("A") }, StringSplitOptions.None).Length == 2,
+                "The answer names the Document only once: " + answer
             );
             File.Move(stored("B"), Path.Combine(fixture.Root, "aside.zip"));
             answer = fixture.Send("POST", "workspace-publish", fixture.Records());
@@ -537,6 +551,135 @@ internal static partial class PortableStorageTests
             {
                 fixture.Context.StopE2E();
             }
+        }
+    }
+
+    // Two records name the same file, one of them without a SHA-256. The file was replaced: the other one proves that.
+    private static void RunReceiptTwoRecords(string parent)
+    {
+        foreach (bool withoutFirst in new[] { true, false })
+        {
+            UploadFixture fixture = NewReceiptFixture(parent, "rl-two-" + withoutFirst, "A", "B");
+            try
+            {
+                string asked = UploadFolder + UploadName("A");
+                Dictionary<string, object> user = fixture.User("user-1");
+                var artifacts = ((object[])user["artifacts"]).Cast<Dictionary<string, object>>().ToList();
+                var without = new Dictionary<string, object>(artifacts.Single(item => (string)item["path"] == asked));
+                without.Remove("sha256");
+                artifacts.Insert(withoutFirst ? 0 : artifacts.Count, without);
+                user["artifacts"] = artifacts.ToArray();
+                File.WriteAllBytes(
+                    Path.Combine(fixture.Shared, asked.Replace('/', '\\')),
+                    EvidenceZip(UploadName("A").Replace(".zip", ""), TaggedPdf("replaced outside"))
+                );
+                File.WriteAllText(ReceiptSection(fixture), "damaged");
+                string answer = ReceiptCommit(fixture, "C");
+                Assert(
+                    Receipts(fixture)
+                        .Keys.OrderBy(path => path)
+                        .SequenceEqual(new[] { "B", "C" }.Select(tag => UploadFolder + UploadName(tag)))
+                        && answer.Contains(ReceiptLeftOut)
+                        && ReceiptUnknown(fixture).SequenceEqual(new[] { asked }),
+                    "The replaced Document gets no entry, whichever record comes first: " + answer
+                );
+            }
+            finally
+            {
+                fixture.Context.StopE2E();
+            }
+        }
+    }
+
+    // Windows denies this operator a Document, or a folder with Documents. Trying again would not help, so the Commit
+    // goes on: an entry that is known stays, and a Document that only a record names is left out, both with a warning.
+    private static void RunReceiptDenied(string parent)
+    {
+        foreach (string what in new[] { "known", "unknown", "folder" })
+        {
+            UploadFixture fixture = NewReceiptFixture(parent, "rl-deny-" + what, "A", "B");
+            string denied = Path.Combine(fixture.Shared, UploadFolder.Replace('/', '\\'), UploadName("A")),
+                answer;
+            try
+            {
+                string[] listed = { "A", "B", "C" };
+                if (what == "folder")
+                {
+                    denied = Path.Combine(fixture.Shared, "Organizations", "GOV", "GOV Denied");
+                    Directory.CreateDirectory(denied);
+                    File.WriteAllBytes(Path.Combine(denied, "x.pdf"), TaggedPdf("x"));
+                    Dictionary<string, object> user = fixture.User("user-1");
+                    user["artifacts"] = ((object[])user["artifacts"])
+                        .Concat(
+                            new object[]
+                            {
+                                new Dictionary<string, object>
+                                {
+                                    { "kind", "DoD Cyber Cert" },
+                                    { "filename", "x.pdf" },
+                                    { "path", "Organizations/GOV/GOV Denied/x.pdf" },
+                                    { "sha256", Sha256(TaggedPdf("x")) },
+                                },
+                            }
+                        )
+                        .ToArray();
+                }
+                if (what == "known")
+                    File.AppendAllText(ReceiptSection(fixture), " ");
+                else
+                    File.WriteAllText(ReceiptSection(fixture), "damaged");
+                if (what == "unknown")
+                    listed = new[] { "B", "C" };
+                answer = WhileDenied(denied, () => ReceiptCommit(fixture, "C"));
+                string[] paths = Receipts(fixture).Keys.OrderBy(path => path).ToArray();
+                Assert(
+                    paths.SequenceEqual(listed.Select(tag => UploadFolder + UploadName(tag)))
+                        && answer.Contains("from " + (what == "folder" ? 3 : 2) + " checked file(s).")
+                        && answer.Contains(what == "known" ? ReceiptKept : ReceiptLeftOut)
+                        && !answer.Contains(what == "known" ? ReceiptLeftOut : ReceiptKept),
+                    what + ": the Commit goes on and says what it could not check: " + answer
+                );
+            }
+            finally
+            {
+                fixture.Context.StopE2E();
+            }
+        }
+    }
+
+    // Runs work while Windows denies this user to read a file, or a folder with all that is in it.
+    private static string WhileDenied(string path, Func<string> work)
+    {
+        bool folder = Directory.Exists(path);
+        var rule = new FileSystemAccessRule(
+            WindowsIdentity.GetCurrent().User,
+            FileSystemRights.Read,
+            folder ? InheritanceFlags.ObjectInherit : InheritanceFlags.None,
+            PropagationFlags.None,
+            AccessControlType.Deny
+        );
+        Action<bool> set = deny =>
+        {
+            FileSystemSecurity security = folder
+                ? (FileSystemSecurity)Directory.GetAccessControl(path)
+                : File.GetAccessControl(path);
+            if (deny)
+                security.AddAccessRule(rule);
+            else
+                security.RemoveAccessRule(rule);
+            if (folder)
+                Directory.SetAccessControl(path, (DirectorySecurity)security);
+            else
+                File.SetAccessControl(path, (FileSecurity)security);
+        };
+        set(true);
+        try
+        {
+            return work();
+        }
+        finally
+        {
+            set(false);
         }
     }
 
@@ -844,6 +987,176 @@ internal static partial class PortableStorageTests
                 );
                 storage.SaveManifest(id, MultiOrganizationDatabase("later@example.mil"));
                 Assert(storage.VerifyLatest(id, "system-1").Contains("later@example.mil"), id + ": later saves work.");
+            }
+        }
+    }
+
+    private static string RecordsFence(string shared)
+    {
+        return Path.Combine(shared, "System", "exclusive-editor-fence.json");
+    }
+
+    // This computer lost Full Access without noticing, and the new holder is restoring a backup: a complete check here
+    // leaves the recovery record of that write alone, so the write can be finished after a stop.
+    private static void RunRecordsJournalOfOther(string parent)
+    {
+        const string id = "rj-other";
+        string shared;
+        using (PortableStorage lost = RepairStorage(parent, id, out shared))
+        using (var holder = new PortableStorage("DOMAIN\\holder", Path.Combine(parent, id, "holder", "mappings.json")))
+        {
+            holder.Map(id, shared);
+            string oldest = RepairBackups(holder, id).Last();
+            Assert(lost.AcquireLease(id, "session-lost-0001"), "The first computer gets Full Access.");
+            Dictionary<string, object> fence = Decode(File.ReadAllText(RecordsFence(shared)));
+            fence["generation"] = Convert.ToInt64(fence["generation"]) + 1;
+            fence["sessionId"] = "session-holder-0001";
+            File.WriteAllText(RecordsFence(shared), Json.Serialize(fence));
+            Assert(
+                lost.HoldsLease(id, "session-lost-0001") && !lost.OwnsLease(id, "session-lost-0001"),
+                "It lost Full Access and does not know it yet."
+            );
+            int before = 0,
+                after = 0;
+            StopRecordsWrite(
+                "restore-before-write",
+                false,
+                () =>
+                {
+                    before = RecordsJournals(shared);
+                    lost.VerifyLatest(id, "system-1");
+                    after = RecordsJournals(shared);
+                    PortableStorage.FailAfterStageForTests = "manifest-write-before-checksum";
+                },
+                () => holder.Restore(id, "system-1", oldest)
+            );
+            Assert(before == 1 && after == 1, "The check leaves the recovery record of the other computer.");
+            holder.Map(id, shared);
+            holder.SaveManifest(id, MultiOrganizationDatabase("later@example.mil"));
+            Assert(
+                holder.VerifyLatest(id, "system-1").Contains("later@example.mil") && RecordsJournals(shared) == 0,
+                "The other computer opens the system and saves after its stop."
+            );
+        }
+    }
+
+    // Full Access is released while the complete check waits for the lock of the system: it then writes nothing.
+    private static void RunRecordsJournalReleased(string parent)
+    {
+        const string id = "rj-released",
+            stage = "manifest-write-before-checksum";
+        string shared;
+        using (PortableStorage storage = RepairStorage(parent, id, out shared))
+        {
+            Assert(storage.AcquireLease(id, "session-first-0001"), "This computer gets Full Access.");
+            StopRecordsWrite(
+                stage,
+                true,
+                () => { },
+                () => storage.SaveManifest(id, MultiOrganizationDatabase("late@example.mil"))
+            );
+            string checksum = File.ReadAllText(GateCatalog(shared) + ".sha256"),
+                error = null;
+            object rootLock = typeof(PortableStorage)
+                .GetMethod("RootLock", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(storage, new object[] { id });
+            var check = new Thread(() =>
+            {
+                try
+                {
+                    storage.VerifyLatest(id, "system-1");
+                }
+                catch (Exception refused)
+                {
+                    error = refused.Message;
+                }
+            });
+            lock (rootLock)
+            {
+                check.Start();
+                for (int waits = 0, turns = 0; waits < 20 && turns < 1000; turns++)
+                {
+                    Thread.Sleep(10);
+                    waits = check.ThreadState == ThreadState.WaitSleepJoin ? waits + 1 : 0;
+                }
+                Assert(check.ThreadState == ThreadState.WaitSleepJoin, "The check waits for the lock.");
+                storage.ReleaseLease(id, "session-first-0001");
+            }
+            check.Join();
+            Assert(
+                error != null
+                    && RecordsJournals(shared) == 1
+                    && File.ReadAllText(GateCatalog(shared) + ".sha256") == checksum,
+                "After the release nothing in the system folder is changed. " + error
+            );
+            Assert(storage.AcquireLease(id, "session-second-0001"), "This computer gets Full Access again.");
+            Assert(
+                storage.VerifyLatest(id, "system-1").Contains("late@example.mil") && RecordsJournals(shared) == 0,
+                "With Full Access the check finishes the write."
+            );
+        }
+    }
+
+    // A file that the complete check needs only to finish a stopped write is held by another program. Records that fit
+    // their checksum still open; whole records without it are not called damaged.
+    private static void RunRecordsJournalFileHeld(string parent)
+    {
+        foreach (string what in new[] { "journal", "heads", "copy", "fence", "fence-needed" })
+        {
+            string id = "rj-file-" + what,
+                shared;
+            using (PortableStorage storage = RepairStorage(parent, id, out shared))
+            {
+                Assert(storage.AcquireLease(id, "session-first-0001"), what + ": this computer gets Full Access.");
+                StopRecordsWrite(
+                    what == "fence-needed" ? "manifest-write-before-checksum" : "manifest-write",
+                    true,
+                    () => { },
+                    () => storage.SaveManifest(id, MultiOrganizationDatabase("late@example.mil"))
+                );
+                string heads = Directory
+                        .GetFiles(Path.Combine(shared, "System"), "catalog-heads.json", SearchOption.AllDirectories)
+                        .Single(),
+                    copy = (string)((Dictionary<string, object>)Decode(File.ReadAllText(heads))["current"])["file"],
+                    held = what == "journal"
+                        ? Directory
+                            .GetFiles(Path.Combine(shared, "System", "Storage Transactions"), "transaction-*")
+                            .Single()
+                    : what == "heads" ? heads
+                    : what == "copy" ? Path.Combine(Path.GetDirectoryName(heads), copy)
+                    : RecordsFence(shared),
+                    answer = null;
+                WhileHeld(
+                    held,
+                    false,
+                    () =>
+                    {
+                        try
+                        {
+                            answer = storage.VerifyLatest(id, "system-1", "quick");
+                        }
+                        catch (IOException error)
+                        {
+                            answer = "refused: " + error.Message;
+                        }
+                    }
+                );
+                Assert(
+                    what == "fence-needed"
+                        ? answer
+                            == "refused: Full Access cannot be checked in the system folder right now, so R.A.P.T.O.R. did not look for a stopped write of the records file. Try again."
+                        : answer.Contains("late@example.mil"),
+                    what + ": the check with the file held: " + answer
+                );
+                Assert(
+                    storage.VerifyLatest(id, "system-1", "quick").Contains("late@example.mil"),
+                    what + ": the check opens the records once the file is free."
+                );
+                storage.SaveManifest(id, MultiOrganizationDatabase("later@example.mil"));
+                Assert(
+                    storage.VerifyLatest(id, "system-1").Contains("later@example.mil") && RecordsJournals(shared) == 0,
+                    what + ": later saves work and nothing is left to recover."
+                );
             }
         }
     }

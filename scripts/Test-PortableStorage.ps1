@@ -65,6 +65,7 @@ try {
         (Join-Path $projectRoot "portable-launcher\PortableStartChecksStages.cs")
         (Join-Path $projectRoot "portable-launcher\PortableStartChecksAudit.cs")
         (Join-Path $projectRoot "portable-launcher\PortableRecordsRepair.cs")
+        (Join-Path $projectRoot "portable-launcher\PortableRecordsJournals.cs")
         (Join-Path $projectRoot "portable-launcher\PortableSaarForm.cs")
         (Join-Path $projectRoot "portable-launcher\PortableSaarCopies.cs")
         (Join-Path $projectRoot "portable-launcher\PortableSaarCopiesLocal.cs")

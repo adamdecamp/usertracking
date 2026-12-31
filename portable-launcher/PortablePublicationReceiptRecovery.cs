@@ -193,7 +193,8 @@ internal sealed partial class PortableStorage
     }
 
     // True when the file with that SHA-256 is the Document the record is about: the file itself or the PDF in its ZIP has
-    // the recorded SHA-256. A record of an older release may give none; then only an earlier entry can say otherwise.
+    // the recorded SHA-256. A record of an older release may give none; then only an earlier entry or
+    // another record can say otherwise.
     private static bool IsRecordedFile(string root, string relative, string hash, string recorded, bool contradicted)
     {
         if (String.IsNullOrEmpty(recorded))
@@ -245,70 +246,62 @@ internal sealed partial class PortableStorage
         object users = null;
         if (database != null)
             database.TryGetValue("users", out users);
-        foreach (object rawUser in ObjectArray(users ?? new object[0]))
+        // Records that give a SHA-256 come first: they can prove that a file was replaced, one without it cannot.
+        foreach (
+            Dictionary<string, object> artifact in ObjectArray(users ?? new object[0])
+                .Select(ObjectDictionary)
+                .Where(user => user.ContainsKey("artifacts"))
+                .SelectMany(user => ObjectArray(user["artifacts"]))
+                .Select(ObjectDictionary)
+                .OrderBy(artifact => String.IsNullOrEmpty(MapField(artifact, "sha256")))
+        )
         {
-            Dictionary<string, object> user = ObjectDictionary(rawUser);
-            if (!user.ContainsKey("artifacts"))
+            string relative = artifact.ContainsKey("path")
+                ? Convert.ToString(artifact["path"], CultureInfo.InvariantCulture).Replace('\\', '/')
+                : "";
+            if (String.IsNullOrWhiteSpace(relative))
                 continue;
-            foreach (object rawArtifact in ObjectArray(user["artifacts"]))
+            try
             {
-                Dictionary<string, object> artifact = ObjectDictionary(rawArtifact);
-                string relative = artifact.ContainsKey("path")
-                    ? Convert.ToString(artifact["path"], CultureInfo.InvariantCulture).Replace('\\', '/')
-                    : "";
-                if (String.IsNullOrWhiteSpace(relative))
+                if (!String.Equals(PublicationOrganization(relative), organization, StringComparison.OrdinalIgnoreCase))
                     continue;
-                try
-                {
-                    if (
-                        !String.Equals(
-                            PublicationOrganization(relative),
-                            organization,
-                            StringComparison.OrdinalIgnoreCase
-                        )
-                    )
-                        continue;
-                }
-                catch (InvalidDataException)
-                {
-                    continue;
-                }
-                if (records.ContainsKey(relative))
-                    continue;
-                long size,
-                    modified;
-                string hash = ListedFileHash(root, relative, out size, out modified);
-                if (hash == null)
-                    continue;
-                if (
-                    hash.Length == 0
-                    || !IsRecordedFile(
-                        root,
-                        relative,
-                        hash,
-                        MapField(artifact, "sha256"),
-                        repair.LeftOut.Contains(relative)
-                    )
-                )
-                {
-                    repair.LeftOut.Add(relative);
-                    continue;
-                }
-                records[relative] = new Dictionary<string, object>
-                {
-                    {
-                        "operationKey",
-                        Sha256("recovered-publish-file-v1\n" + relative.ToUpperInvariant() + "\n" + hash)
-                    },
-                    { "path", relative },
-                    { "size", size },
-                    { "lastModifiedUnixMs", modified },
-                    { "sha256", hash },
-                    { "publishedAtUtc", now },
-                    { "publishedBy", actor },
-                    { "recovered", true },
-                };
             }
+            catch (InvalidDataException)
+            {
+                continue;
+            }
+            if (records.ContainsKey(relative))
+                continue;
+            long size,
+                modified;
+            string hash = ListedFileHash(root, relative, out size, out modified);
+            if (hash == null)
+                continue;
+            if (
+                hash.Length == 0
+                || !IsRecordedFile(
+                    root,
+                    relative,
+                    hash,
+                    MapField(artifact, "sha256"),
+                    repair.LeftOut.Contains(relative)
+                )
+            )
+            {
+                repair.LeftOut.Add(relative);
+                continue;
+            }
+            records[relative] = new Dictionary<string, object>
+            {
+                { "operationKey", Sha256("recovered-publish-file-v1\n" + relative.ToUpperInvariant() + "\n" + hash) },
+                { "path", relative },
+                { "size", size },
+                { "lastModifiedUnixMs", modified },
+                { "sha256", hash },
+                { "publishedAtUtc", now },
+                { "publishedBy", actor },
+                { "recovered", true },
+            };
         }
         repair.LeftOut.ExceptWith(records.Keys);
         repair.Entries += records.Count;

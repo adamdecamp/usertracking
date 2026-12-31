@@ -365,21 +365,26 @@ internal sealed partial class PortableStorage
     }
 
     // A file that the list or the records name cannot be read now. The name is written as for a path that is too long,
-    // so that audit lines and error reports leave it out (withoutPathLengthFile in app/error-utils.ts).
+    // so that audit lines and error reports leave it out (withoutPathLengthFile in app/error-utils.ts). The text of
+    // Windows holds the whole path, so it is not repeated.
     private static IOException ListedFileError(string relative, Exception error)
     {
+        int code = error.HResult & 0xFFFF;
         return new IOException(
             "File \""
                 + CleanLine(relative.Substring(relative.LastIndexOfAny(new[] { '/', '\\' }) + 1), 180)
-                + "\": The file's entry in the list of files that R.A.P.T.O.R. added to the system folder cannot be checked right now, so the list was left as it is. Try again. "
-                + CleanLine(error.Message, 200),
+                + "\": The file's entry in the list of files that R.A.P.T.O.R. added to the system folder cannot be checked right now, so the list was left as it is. "
+                // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
+                + (error is IOException && (code == 32 || code == 33) ? "Another program has the file open. " : "")
+                + "Try again.",
             error
         );
     }
 
     // The SHA-256, size and time of a file that the list or the records name; null when it is really gone, or when no
     // file of the system folder can have the name. "" when this computer cannot open it, now or later: its path is too
-    // long here, crosses a link, or is refused by Windows. A file that cannot be read now is an error, never a file to leave out.
+    // long here or crosses a link, or Windows denies this operator access to it or to its folder. A file that cannot be
+    // read now is an error, never a file to leave out.
     private static string ListedFileHash(string root, string relative, out long size, out long modified)
     {
         size = modified = 0;
@@ -408,8 +413,13 @@ internal sealed partial class PortableStorage
         }
         try
         {
-            if (!File.Exists(path) && IsProvenGone(root, path))
-                return null;
+            if (!File.Exists(path))
+            {
+                if (IsProvenGone(root, path))
+                    return null;
+                // A folder that this operator may not list refuses here.
+                Directory.EnumerateFiles(Path.GetDirectoryName(path)).Any();
+            }
             var info = new FileInfo(path);
             string hash = FileHashWithRetry(path, Int64.MaxValue).ToLowerInvariant();
             info.Refresh();
@@ -421,11 +431,11 @@ internal sealed partial class PortableStorage
         {
             return "";
         }
-        catch (IOException error)
+        catch (UnauthorizedAccessException)
         {
-            throw ListedFileError(relative, error);
+            return "";
         }
-        catch (UnauthorizedAccessException error)
+        catch (IOException error)
         {
             throw ListedFileError(relative, error);
         }
