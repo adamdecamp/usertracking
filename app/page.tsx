@@ -75,6 +75,7 @@ import {
   type BackgroundCommitRequest
 } from './application/background-commit';
 import {startCommit} from './application/background-commit-start';
+import {afterAutomaticSave, automaticSaveFailure, automaticSaveRetryMs} from './application/automatic-save';
 import {CommitSaveGuard, SaveDuringCommitError} from './application/commit-save-guard';
 import {failLogOffCommit, finishLogOffCommit, logOffCommitRequest} from './application/log-off-commit';
 import {
@@ -1475,28 +1476,20 @@ export default function Home() {
     const save = async (attempt = 0) => {
       try {
         await writeSystemManifest(root, systemId, systems, users);
-        if (!cancelled) setSessionMessage(current => (current.startsWith('Automatic save is waiting') ? '' : current));
+        if (!cancelled) setSessionMessage(afterAutomaticSave);
       } catch (error) {
         if (cancelled) return;
-        if (error instanceof PortableStorageBusyError) {
-          setSessionMessage(
-            'Automatic save is waiting for another storage operation to finish. You still have Full Access.'
-          );
-          updateHealth(systemId, {
-            status: 'checking',
-            message: 'Automatic save is waiting for the current storage operation to finish.'
-          });
-          // A Commit can run for longer than a minute; waiting for its end uses up no attempt.
-          if (attempt < 12) {
-            timer = window.setTimeout(() => void save(commitSaves.running(systemId) ? attempt : attempt + 1), 5000);
-            return;
-          }
+        const failure = automaticSaveFailure(error, attempt, commitSaves.running(systemId));
+        if (failure.kind === 'wait') {
+          setSessionMessage(failure.session);
+          updateHealth(systemId, {status: 'checking', message: failure.health});
+          timer = window.setTimeout(() => void save(failure.nextAttempt), automaticSaveRetryMs);
+          return;
+        }
+        if (failure.kind === 'stopped') {
           await reportOperationalError('Automatic save waited one minute and did not run.', error, systemId);
-          updateHealth(systemId, {
-            status: 'error',
-            message:
-              'Automatic save has not run yet. Your next record change or shutdown will retry it. Full Access is still active.'
-          });
+          if (failure.session && !cancelled) setSessionMessage(failure.session);
+          updateHealth(systemId, {status: 'error', message: failure.health});
           return;
         }
         const reported = await reportOperationalError('Automatic save failed.', error, systemId);

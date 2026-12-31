@@ -134,10 +134,16 @@ internal sealed partial class PortableStorage
         }
     }
 
+    // Asked before each try puts the record in place, and throws when it must not (WithdrawLeftCommit alone sets it).
+    [ThreadStatic]
+    private static Action beforeFencePlaced;
+
     // Called by WriteAndVerify; for any write but a timed fence write only a Commit's own times are told
     // (PortableCommitTimes.cs). A try that fails ends its running stage, so the wait before the next try is in no stage.
     private static void FenceWriteStage(string stage)
     {
+        if (stage == "replace" && beforeFencePlaced != null)
+            beforeFencePlaced();
         CommitFileStage(stage);
         if (fenceWriteTimes != null)
             fenceWriteTimes.Begin(stage);

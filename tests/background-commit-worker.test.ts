@@ -14,6 +14,7 @@ import test from 'node:test';
 const worker = readSource(new URL('../portable-launcher/PortableCommitJobWorker.cs', import.meta.url), 'utf8');
 const lease = readSource(new URL('../portable-launcher/PortableCommitJobLease.cs', import.meta.url), 'utf8');
 const handOver = readSource(new URL('../portable-launcher/PortableCommitJobHandOver.cs', import.meta.url), 'utf8');
+const leftFile = readSource(new URL('../portable-launcher/PortableCommitJobLeftFile.cs', import.meta.url), 'utf8');
 const fencing = readSource(new URL('../portable-launcher/PortableLeaseFencing.cs', import.meta.url), 'utf8');
 const queue = readSource(new URL('../portable-launcher/PortableStorageQueue.cs', import.meta.url), 'utf8');
 const storage = readSource(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8');
@@ -70,7 +71,8 @@ test('every lease check inside the background publish is OwnsLease, the real fen
     worker,
     /PublishWorkspace\(\s*systemId,\s*job\.Envelope,\s*\(\) =>\s*\{\s*options\.Cancellation\.ThrowIfCancellationRequested\(\);\s*return OwnsLease\(systemId, job\.JobId\);\s*\}\s*\)/
   );
-  for (const source of [worker, lease, handOver]) assert.doesNotMatch(source, /HoldsLease|LeaseCheckReadsFence/);
+  for (const source of [worker, lease, handOver, leftFile])
+    assert.doesNotMatch(source, /HoldsLease|LeaseCheckReadsFence/);
   const publish = storage.slice(
     storage.indexOf('internal string PublishWorkspace(string systemId, byte[] bytes, Func<bool> leaseHeld)'),
     storage.indexOf('private PublicationEvidence PreparePublicationDestination')
@@ -119,7 +121,7 @@ test('the hand-over changes only the lease in memory, after the job was saved as
   // Fence read, then the saved job, then the move in memory, with nothing after it that can fail.
   assert.match(
     handOff,
-    /LeaseFenceCurrent[^]*job\.HandedOver = true;[^]*SaveCommitJob\(job\);[^]*catch[^]*RemoveFailedCommitJob\(systemId, job\.JobId, 3, held\);\s*return false;[^]*held\.SessionId = job\.JobId;\s*return true;/
+    /LeaseFenceCurrent[^]*job\.HandedOver = true;[^]*SaveCommitJob\(job\);[^]*catch[^]*if \(!RemoveFailedCommitJob\(systemId, job\.JobId, 3, held\)\)\s*WithdrawLeftCommit\(held\);\s*return false;[^]*held\.SessionId = job\.JobId;\s*return true;/
   );
   assert.match(handBack, /LeftCommitJobRefusal\(systemId, false\) != null/);
   assert.match(handBack, /held\.SessionId = toSessionId;/);
@@ -132,7 +134,13 @@ test('the hand-over changes only the lease in memory, after the job was saved as
     'private string PublishWorkspace\\([^)]*\\)'
   ])
     assert.match(storage, new RegExp(`${method} \\{ RequireNoLeftCommit\\(systemId\\);`));
-  // Full Access given up while such a file is there: the record gets a new generation before the lock file closes.
+  // The record gets a new generation as soon as the delete failed. When that write failed too, it is tried again at a
+  // refused request and before the lock file closes. The lock file is proved to be held before the record is read and
+  // again before it is put in place.
+  assert.match(
+    leftFile,
+    /RequireLeaseLockHeld\(held\);\s*if \(!TryReadLeaseFenceOwnerAt[^]*beforeFencePlaced = \(\) => RequireLeaseLockHeld\(held\);\s*WriteLeaseRecord\(/
+  );
   assert.match(
     storage,
     /private void DisposeLease\(HeldLease held, bool markReleased\) \{ if \(held == null\)\s*return;\s*WithdrawLeftCommit\(held\);/
@@ -183,6 +191,7 @@ test('failures follow the retry table', () => {
 test('the new launcher partials are compiled into the release and the test build, and tested', () => {
   for (const file of [
     'PortableCommitJobHandOver.cs',
+    'PortableCommitJobLeftFile.cs',
     'PortableCommitJobLease.cs',
     'PortableCommitJobWorker.cs',
     'PortableStorageQueue.cs'

@@ -555,8 +555,7 @@ internal static partial class PortableStorageTests
         {
             Assert(
                 left.StartsWith("HTTP/1.1 409", StringComparison.Ordinal)
-                    && ResponseBody(left)
-                        == PortableStorage.LeftCommitStartMessage + PortableStorage.LeftCommitJobStopNote
+                    && ResponseBody(left) == PortableStorage.LeftCommitStartMessage
                     && storage.OwnsLease("e2e-system", "e2e-session"),
                 "A job file that cannot be deleted is no marked refusal. " + left
             );
@@ -574,13 +573,37 @@ internal static partial class PortableStorageTests
                                 change == "workspace-publish" || change == "commit-start"
                                     ? PortableStorage.LeftCommitStartMessage
                                     : PortableStorage.LeftCommitJobMessage
-                            ) + PortableStorage.LeftCommitJobStopNote,
+                            ),
                     change + " is refused while the job file is there. " + refused
                 );
             }
             Assert(
                 send("GET", "organizations", null).StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
                 "Reads go on."
+            );
+            // A Commit asks this first, so its second click is answered by commit-start too, with the text above.
+            Assert(
+                send(
+                        "POST",
+                        "workspace-status",
+                        Encoding.UTF8.GetBytes("{\"stateHash\":\"" + new string('a', 64) + "\"}")
+                    )
+                    .StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "The check for uncommitted changes goes on."
+            );
+            // Not sent, because it opens a File Explorer window.
+            Assert(
+                !(
+                    (System.Threading.Tasks.Task<bool>)TrackerMember(
+                        context,
+                        "RefuseForLeftCommitJob",
+                        null,
+                        "e2e-system",
+                        "workspace-open",
+                        "POST"
+                    )
+                ).Result,
+                "Opening the local copy goes on."
             );
         }
         string newer = send(

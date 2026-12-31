@@ -154,7 +154,7 @@ internal sealed partial class PortableStorage
                     CommitJobNeverHadLease(job)
                         ? "R.A.P.T.O.R. stopped before this Commit had Full Access, so it was not started."
                     : owner == WithdrawnCommitJobName(job.JobId)
-                        ? "This Commit could not start, and R.A.P.T.O.R. gave Full Access up, so it was not published."
+                        ? "This Commit could not start, so it was not published."
                     : "Another Full Access session took the system folder after this Commit paused.";
                 return CommitJobLeaseState.Lost;
             }

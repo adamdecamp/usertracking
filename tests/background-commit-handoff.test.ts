@@ -32,6 +32,7 @@ const startup = readSource(new URL('../portable-launcher/PortableCommitJobStartu
 const launcherTests = readSource(new URL('./PortableStorageTests.cs', import.meta.url), 'utf8');
 const raceTests = readSource(new URL('./PortableCommitJobRaceTests.cs', import.meta.url), 'utf8');
 const leaseSource = readSource(new URL('../portable-launcher/PortableCommitJobHandOver.cs', import.meta.url), 'utf8');
+const leftFile = readSource(new URL('../portable-launcher/PortableCommitJobLeftFile.cs', import.meta.url), 'utf8');
 const routeTests = readSource(new URL('./PortableCommitJobRoutesTests.cs', import.meta.url), 'utf8');
 const startSource = readSource(new URL('../app/application/background-commit-start.ts', import.meta.url), 'utf8');
 const logOffSource = readSource(new URL('../app/application/log-off-commit.ts', import.meta.url), 'utf8');
@@ -426,7 +427,7 @@ test('only a commit-start refusal the launcher marked falls back to the foregrou
   // without the mark. A receipt that cannot be written after commit-start is logged, not answered as a failure.
   assert.match(start, /catch \{ RequireNoLeftCommitJobAtStart\(systemId\);\s*throw;/);
   assert.match(start, /RequireNoLeftCommitJobAtStart\(systemId\);\s*throw new CommitStartConflictException/);
-  assert.match(leaseSource, /if \(refusal != null\)\s*throw new CommitStartConflictException\(refusal\);/);
+  assert.match(leftFile, /if \(refusal != null\)\s*throw new CommitStartConflictException\(refusal\);/);
   assert.match(
     leaseSource,
     /job\.Phase = "lease";\s*try\s*\{\s*SaveCommitJob\(job\);\s*\}\s*catch \(Exception error\)/

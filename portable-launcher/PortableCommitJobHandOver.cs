@@ -19,9 +19,9 @@ using System.Threading.Tasks;
 // - the job file says handedOver, with that name and generation, before the lease moves in memory; nothing after that
 //   save can fail;
 // - when that save fails, the hand-over fails and the job file is deleted. While it cannot be deleted, every save,
-//   Commit and hand-back is refused (leftCommitJobs), so there are no newer changes it could replace. When Full Access
-//   is given up first, the fence is written once more with a new generation (WithdrawLeftCommit), so the file that
-//   is left no longer matches it;
+//   Commit and hand-back is refused (leftCommitJobs), so there are no newer changes it could replace. The fence is
+//   then written at once with a new generation, under which the page's lease goes on (WithdrawLeftCommit), so the
+//   file that is left no longer matches it;
 // - a job continues in a new launcher run only when the fence names the job itself (it took Full Access again, or an
 //   earlier release handed it over), or when the file says handedOver and the fence has exactly that name and
 //   generation. Whoever takes Full Access in between, this computer's page too, writes a new generation;
@@ -32,17 +32,6 @@ using System.Threading.Tasks;
 // changes stay in the local copy.
 internal sealed partial class PortableStorage
 {
-    // A job whose first save or hand-over failed and whose file could not be deleted. Held is the page's lease when the
-    // file may say handedOver with its name and generation; null when the file cannot publish: it was never handed
-    // over, or it was withdrawn.
-    private sealed class LeftCommitJob
-    {
-        public string JobId;
-        public string JobPath;
-        public string FencePath;
-        public HeldLease Held;
-    }
-
     // What a job can learn from the local copy. State is null and Records "" when they are missing or damaged. Busy: a
     // file is there and cannot be opened or read now, so nothing is known about it.
     private sealed class CommitJobLocalCopy
@@ -52,26 +41,11 @@ internal sealed partial class PortableStorage
         public bool Busy;
     }
 
-    // By system id. Guarded by commitJobGate.
-    private readonly Dictionary<string, LeftCommitJob> leftCommitJobs = new Dictionary<string, LeftCommitJob>(
-        StringComparer.Ordinal
-    );
-
     // The job whose runs found the local copy busy one after the other, and how many. Only the worker's run uses it.
     private string busyLocalCopyJob;
     private int busyLocalCopyRuns;
 
     internal const string LocalCopyBusySentence = "The local copy on this computer could not be read.";
-
-    // The answers while such a file is there: to a save or another change, and to a Commit.
-    internal const string LeftCommitJobMessage =
-        "Nothing was saved: a background Commit could not start, and Windows does not let R.A.P.T.O.R. delete its file on this computer. Another program may have the file open. Try again in a minute; R.A.P.T.O.R. tries to delete the file each time, and saving works again once it is gone.";
-    internal const string LeftCommitStartMessage =
-        "The Commit did not start. The changes saved before it are kept in the local copy. Windows does not let R.A.P.T.O.R. delete the file of a background Commit on this computer; another program may have the file open. Try again in a minute; R.A.P.T.O.R. tries to delete the file each time, and saving and Commit work again once it is gone.";
-
-    // Added while the file could still publish (LeftCommitJob.Held).
-    internal const string LeftCommitJobStopNote =
-        " If you sign out of Windows before then, or the computer, the network or R.A.P.T.O.R. stops unexpectedly, that Commit may still be made the next time R.A.P.T.O.R. opens.";
 
     // S1 hand-off. Under the lease lock, and only while the page's lease is current (a real fence read). False when the
     // page holds no current lease or the job could not be saved as handed over: the page then keeps its lease, and the
@@ -106,7 +80,8 @@ internal sealed partial class PortableStorage
             catch (Exception error)
             {
                 Program.WriteLocalError("Background Commit hand-over: the job file was not saved", error);
-                RemoveFailedCommitJob(systemId, job.JobId, 3, held);
+                if (!RemoveFailedCommitJob(systemId, job.JobId, 3, held))
+                    WithdrawLeftCommit(held);
                 return false;
             }
             lock (mapGate)
@@ -268,145 +243,5 @@ internal sealed partial class PortableStorage
         {
             return false;
         }
-    }
-
-    // Deletes the file of a job whose first save or hand-over failed after the file was in place. True when it is
-    // certainly gone, or is another job's. Otherwise the job is remembered, with the page's lease (held) when the file
-    // may say handedOver, and every change is refused until a later try finds the file gone.
-    private bool RemoveFailedCommitJob(string systemId, string jobId, int tries, HeldLease held)
-    {
-        string path = CommitJobPath(systemId);
-        bool gone = false;
-        for (int attempt = 0; attempt < tries && !gone; attempt++)
-        {
-            if (attempt > 0)
-                Thread.Sleep(100 * attempt);
-            CommitJobLoadResult load = LoadCommitJob(systemId);
-            if (load.Status == CommitJobLoadStatus.Loaded && load.Job.JobId != jobId)
-                gone = true;
-            else
-                try
-                {
-                    DeleteCommitJob(systemId);
-                    gone = CommitJobFileIsAbsent(path);
-                }
-                catch (Exception error)
-                {
-                    if (attempt + 1 == tries && tries > 1)
-                        Program.WriteLocalError(
-                            "Background Commit: the file of a job that failed was not deleted",
-                            error
-                        );
-                }
-        }
-        lock (commitJobGate)
-            if (gone)
-                leftCommitJobs.Remove(systemId);
-            else if (!leftCommitJobs.ContainsKey(systemId))
-                leftCommitJobs[systemId] = new LeftCommitJob
-                {
-                    JobId = jobId,
-                    JobPath = path,
-                    FencePath = LeaseFencePath(systemId),
-                    Held = held,
-                };
-        return gone;
-    }
-
-    // Null when no job file is left over from a job that failed, after one more try to delete it; else the refusal.
-    internal string LeftCommitJobRefusal(string systemId, bool commit)
-    {
-        LeftCommitJob left;
-        lock (commitJobGate)
-            if (!leftCommitJobs.TryGetValue(systemId ?? "", out left))
-                return null;
-        if (RemoveFailedCommitJob(systemId, left.JobId, 1, null))
-            return null;
-        return (commit ? LeftCommitStartMessage : LeftCommitJobMessage)
-            + (left.Held == null ? "" : LeftCommitJobStopNote);
-    }
-
-    internal void RequireNoLeftCommit(string systemId)
-    {
-        string refusal = LeftCommitJobRefusal(systemId, false);
-        if (refusal != null)
-            throw new IOException(refusal);
-    }
-
-    // The name the fence gets when Full Access is given up while a job file is left over.
-    private static string WithdrawnCommitJobName(string jobId)
-    {
-        return "withdrawn-" + jobId;
-    }
-
-    // Called by DisposeLease while the lock file is still open. The operator was told that the Commit did not start, so
-    // a file that still cannot be deleted must not publish at the next start: the fence gets a new generation. Only a
-    // fence that still stands for this lease is written. The paths are the remembered ones, because the system may be
-    // mapped to another folder by now.
-    private void WithdrawLeftCommit(HeldLease held)
-    {
-        LeftCommitJob left;
-        lock (commitJobGate)
-        {
-            KeyValuePair<string, LeftCommitJob> item = leftCommitJobs.FirstOrDefault(entry =>
-                Object.ReferenceEquals(entry.Value.Held, held)
-            );
-            left = item.Value;
-            if (left == null)
-                return;
-            try
-            {
-                File.Delete(left.JobPath);
-            }
-            catch { }
-            if (CommitJobFileIsAbsent(left.JobPath))
-            {
-                leftCommitJobs.Remove(item.Key);
-                return;
-            }
-        }
-        try
-        {
-            string owner;
-            long generation;
-            if (!held.Stream.CanWrite || !TryReadLeaseFenceOwnerAt(left.FencePath, out owner, out generation))
-                throw new IOException("The Full Access record could not be read.");
-            if (generation == held.Generation && String.Equals(owner, held.RecordSessionId, StringComparison.Ordinal))
-                WriteLeaseRecord(left.FencePath, generation + 1, WithdrawnCommitJobName(left.JobId));
-            lock (commitJobGate)
-                left.Held = null;
-        }
-        catch (Exception error)
-        {
-            Program.WriteLocalError("Background Commit: a job that failed was not withdrawn", error);
-        }
-    }
-}
-
-internal sealed partial class TrackerContext
-{
-    // After queueing, so a request that waited behind the failed commit-start is refused too. Every request that needs
-    // Full Access to change something, commit-start included; reads and giving Full Access up go on.
-    private async Task<bool> RefuseForLeftCommitJob(NetworkStream stream, string systemId, string action, string method)
-    {
-        if (method != "POST" && method != "DELETE" || !StorageActionRequiresLease(action, method))
-            return false;
-        string refusal = storage.LeftCommitJobRefusal(
-            systemId,
-            action == "commit-start" || action == "workspace-publish"
-        );
-        if (refusal == null)
-            return false;
-        await Respond(stream, 409, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(refusal), false, "no-store");
-        return true;
-    }
-
-    // For StartCommitJob: 409 with the text as it is, and without the refusal mark, because the page must not commit in
-    // the foreground beside the file.
-    private void RequireNoLeftCommitJobAtStart(string systemId)
-    {
-        string refusal = storage.LeftCommitJobRefusal(systemId, true);
-        if (refusal != null)
-            throw new CommitStartConflictException(refusal);
     }
 }

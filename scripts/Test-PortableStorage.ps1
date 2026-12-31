@@ -120,6 +120,7 @@ try {
         (Join-Path $projectRoot "portable-launcher\PortableCommitJob.cs")
         (Join-Path $projectRoot "portable-launcher\PortableCommitJobFile.cs")
         (Join-Path $projectRoot "portable-launcher\PortableCommitJobHandOver.cs")
+        (Join-Path $projectRoot "portable-launcher\PortableCommitJobLeftFile.cs")
         (Join-Path $projectRoot "portable-launcher\PortableCommitJobLease.cs")
         (Join-Path $projectRoot "portable-launcher\PortableCommitJobWorker.cs")
         (Join-Path $projectRoot "portable-launcher\PortableCommitJobAudit.cs")

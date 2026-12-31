@@ -181,6 +181,7 @@ test('architectural size budgets prevent silent monolith growth', () => {
     'PortableCommitJob.cs',
     'PortableCommitJobFile.cs',
     'PortableCommitJobHandOver.cs',
+    'PortableCommitJobLeftFile.cs',
     'PortableCommitJobLease.cs',
     'PortableCommitJobWorker.cs',
     'PortableCommitJobAudit.cs',
