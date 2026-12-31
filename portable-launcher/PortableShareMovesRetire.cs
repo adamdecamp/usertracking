@@ -138,6 +138,7 @@ internal sealed partial class PortableStorage
         Action requireLease
     )
     {
+        CommitStep("moves");
         HashSet<string> named = RecordPaths(database);
         RemoveOrphanCopies(plan, sharedRoot, records, named, database, requireLease);
         bool changed = false;

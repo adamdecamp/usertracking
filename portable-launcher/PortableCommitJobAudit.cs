@@ -28,6 +28,31 @@ internal sealed partial class PortableStorage
     internal static Action<string> BeforeCommitJobAuditForTests { get; set; }
     internal static Action<string> AfterCommitJobAuditForTests { get; set; }
 
+    // One pass over the system's job (RunCommitJobPass, PortableCommitJobWorker.cs), timed.
+    internal CommitJobRunResult RunCommitJobOnce(string systemId, CommitJobWorkerOptions options)
+    {
+        options = options ?? new CommitJobWorkerOptions();
+        string root;
+        lock (mapGate)
+            roots.TryGetValue(systemId ?? "", out root);
+        if (root == null)
+            return RunCommitJobPass(systemId, options);
+        var times = new CommitTimes(root, true, options.RequestStart) { LaterRun = options.LaterRun };
+        commitTimes = times;
+        try
+        {
+            CommitJobRunResult result = RunCommitJobPass(systemId, options);
+            times.Enter("ended");
+            if (result.Outcome == CommitJobRunOutcome.Completed)
+                KeepCommitEnding(result.Job, times);
+            return result;
+        }
+        finally
+        {
+            commitTimes = null;
+        }
+    }
+
     // S4. The job file records the step as done only after the line is in the audit log (or the job needed none), so a
     // stop anywhere in it repeats only this step, and AppendAuditBatchIfAbsent keeps it to one line.
     private void AuditCommitJob(CommitJob job)
@@ -44,7 +69,7 @@ internal sealed partial class PortableStorage
         }
         if (BeforeCommitJobAuditForTests != null)
             BeforeCommitJobAuditForTests(job.SystemId);
-        string line = CommitJobAuditLine(job);
+        string line = WithCommitTimes(CommitJobAuditLine(job), job);
         if (line != null)
             AppendAuditBatchIfAbsent(
                 job.JobId,

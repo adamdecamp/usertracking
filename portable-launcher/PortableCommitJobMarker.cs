@@ -219,6 +219,7 @@ internal sealed partial class PortableStorage
     // the job holds its lease again, so no take-over moved its fence (a take-over that did stops the job at S1).
     private void WritePendingPublicationMarker(CommitJob job)
     {
+        CommitStep("marker");
         var marker = new PendingPublicationMarker
         {
             Readable = true,
@@ -244,6 +245,7 @@ internal sealed partial class PortableStorage
             }
         }
         TryDelete(PendingPublicationNoticePath(job.SystemId, job.JobId));
+        CommitStep("start");
     }
 
     // Call under pendingPublicationGate.

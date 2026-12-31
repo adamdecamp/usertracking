@@ -146,15 +146,16 @@ export const withMoveWarnings = (result: PublishResponse, warnings: string[]): P
  * What a publish that has no Commit line of its own (the switch to Read-Only, a system folder change, the first map)
  * tells about its warnings: the queued moves' warnings and the Commit's local warnings. auditSuffix is added to the
  * path's audit line in the form of the Commit line; message ends the text the user sees. Both are empty without any.
+ * lineLength: the length of that audit line, for one that can be long (commitWarningsAuditSuffix).
  */
-export function publishWarnings(result: PreparedPublishResponse) {
+export function publishWarnings(result: PreparedPublishResponse, lineLength?: number) {
   const moves = result.moveWarnings ?? [],
     errors = result.completionErrors ?? [],
     count = moves.length + errors.length,
     details = [...moves, ...errors].slice(0, 3).join(' | ');
   return {
     count,
-    auditSuffix: commitWarningsAuditSuffix(moves, errors),
+    auditSuffix: commitWarningsAuditSuffix(moves, errors, result.commitTimes, lineLength),
     message: count ? ` ${count} warning${count === 1 ? ' needs' : 's need'} review: ${details}` : ''
   };
 }

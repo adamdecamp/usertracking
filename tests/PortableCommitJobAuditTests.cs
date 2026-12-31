@@ -171,7 +171,8 @@ internal static partial class PortableStorageTests
             Assert(
                 done.Outcome == PortableStorage.CommitJobRunOutcome.Completed
                     && lines.Length == 1
-                    && lines[0] == "COMMIT LOCAL WORKSPACE: " + CommitAuditEvidenceText + "; job " + job.JobId,
+                    && WithoutCommitTimes(lines[0], true)
+                        == "COMMIT LOCAL WORKSPACE: " + CommitAuditEvidenceText + "; job " + job.JobId,
                 "The resume writes exactly one COMMIT line with the job's counts. "
                     + done.Message
                     + " "
@@ -259,7 +260,8 @@ internal static partial class PortableStorageTests
                     done.Outcome == PortableStorage.CommitJobRunOutcome.Completed
                         && storage.LoadCommitJob(fixture.SystemId).Status == PortableStorage.CommitJobLoadStatus.None
                         && final.Length == 1
-                        && final[0] == "COMMIT LOCAL WORKSPACE: " + CommitAuditEvidenceText + "; job " + job.JobId,
+                        && WithoutCommitTimes(final[0], true)
+                            == "COMMIT LOCAL WORKSPACE: " + CommitAuditEvidenceText + "; job " + job.JobId,
                     "The job completes with one line whose counts are the stored ones. " + String.Join(" / ", final)
                 );
                 AssertCommitAuditChain(storage, fixture.SystemId, "after the job completed");

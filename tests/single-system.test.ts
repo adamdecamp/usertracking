@@ -71,7 +71,7 @@ test('moving to another system asks first and never points the current workspace
   );
   assert.match(
     mapping,
-    /await publishSystemWorkspace\(leavingRoot,leaving\.id,systems,users\)\);warnAuditFailure\(await appendAudit\(`SYSTEM FOLDER CHANGE: pending changes/,
+    /await publishSystemWorkspace\(leavingRoot,leaving\.id,systems,users\),89\+leaving\.name\.length\);warnAuditFailure\(await appendAudit\(`SYSTEM FOLDER CHANGE: pending changes/,
     'pending changes are published before a folder is chosen'
   );
   assert.match(

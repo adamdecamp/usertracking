@@ -1486,6 +1486,7 @@ internal sealed partial class PortableStorage : IDisposable
                 Dictionary<string, object> existing = ValidateDatabase(existingText);
                 if (String.Equals(StateHash(existing), requestedStateHash, StringComparison.OrdinalIgnoreCase))
                 {
+                    CommitStep("catalog");
                     EnsureCatalogRecoveryHeads(root, manifest);
                     string existingSaved = existing.ContainsKey("updated")
                         ? Convert.ToString(existing["updated"], CultureInfo.InvariantCulture)
@@ -1506,7 +1507,9 @@ internal sealed partial class PortableStorage : IDisposable
             database["updated"] = now;
             string canonical = json.Serialize(database);
             HashSet<string> activeShardFiles;
+            CommitStep("sections");
             byte[] manifestBytes = BuildShardedManifest(root, database, now, out activeShardFiles);
+            CommitStep("records");
             // A first save has no database to hash, and hashing a file that is not there waits out the whole network
             // retry budget (about 15 seconds).
             bool firstRecords = !manifestFound && FileIsAbsent(manifest);
@@ -1523,7 +1526,9 @@ internal sealed partial class PortableStorage : IDisposable
                     firstRecords ? "" : TryFileHash(manifest),
                     destinationHash
                 );
+            CommitStep("catalog");
             CatalogRecoveryHead previousCatalog = CaptureCatalogRecoveryHead(root, manifest);
+            CommitStep("records");
             try
             {
                 AtomicWrite(manifest, manifestBytes);
@@ -1531,8 +1536,11 @@ internal sealed partial class PortableStorage : IDisposable
                 WriteManifestChecksum(manifest, destinationHash);
                 SaveLocalManifestCache(root, canonical, destinationHash, RecordsMinimumApplicationVersion(database));
                 FailAfter("manifest-write");
+                CommitStep("catalog");
                 CommitCatalogRecoveryHeads(root, manifestBytes, destinationHash, previousCatalog);
+                CommitStep("records");
                 CompleteTransaction(transaction);
+                CommitStep("sections");
                 PruneManifestShardFiles(root, activeShardFiles);
             }
             catch
@@ -1766,10 +1774,14 @@ internal sealed partial class PortableStorage : IDisposable
 
     private string PublishWorkspace(string systemId, byte[] bytes, Func<bool> leaseHeld, string sessionId)
     {
+        // The steps are for the times in the audit line (PortableCommitTimes.cs).
+        CommitStep("preparation");
         Action requireLease = () =>
         {
+            string step = CommitStep("lock");
             if (leaseHeld != null && !leaseHeld())
                 throw new PublicationLeaseLostException();
+            CommitStep(step);
         };
         if (bytes == null || bytes.LongLength <= 0 || bytes.LongLength > ManifestLimit * 2)
             throw new InvalidDataException("The Commit request is empty or exceeds the 100 MB safety limit.");
@@ -1909,7 +1921,9 @@ internal sealed partial class PortableStorage : IDisposable
         SaveSystemState(systemId, bytes);
         // The Commit gate, first part: the start-up checks of the system folder have passed in this launcher run, or
         // the pending ones are waited for or run here. Nothing has been copied yet.
+        CommitStep("startChecks");
         FinishStartChecksForCommit(systemId, leaseHeld == null ? sessionId : null, requireLease);
+        CommitStep("preparation");
         lock (RootLock(systemId))
         {
             string sharedRoot = Root(systemId),
@@ -1922,7 +1936,9 @@ internal sealed partial class PortableStorage : IDisposable
                 throw new InvalidDataException("The local copy state is missing.");
             // The Commit gate, second part (PortableStartChecksGate.cs): the records in the system folder are read and
             // checked before the first write to it, just below.
+            CommitStep("recordsCheck");
             string currentSharedHash = CheckSharedRecordsBeforeCommit(systemId, sessionId, requireLease);
+            CommitStep("documents");
             string localOrganizations = Path.Combine(workspaceRoot, "Organizations"),
                 sharedOrganizations = Path.Combine(sharedRoot, "Organizations");
             Directory.CreateDirectory(sharedOrganizations);
@@ -2108,6 +2124,7 @@ internal sealed partial class PortableStorage : IDisposable
                 state.BaseSharedSha256,
                 StringComparison.OrdinalIgnoreCase
             );
+            CommitStep("moves");
             ShareMovePlan movePlan = PlanShareMoves(
                 systemId,
                 sharedRoot,
@@ -2133,6 +2150,7 @@ internal sealed partial class PortableStorage : IDisposable
                 requireLease
             );
             ApplyShareMoveReviews(systemId, movePlan, localEvidence, requestedDatabase, reconciledNames);
+            CommitStep("documents");
             // A skipped artifact may still be pointed at an already-published copy of its
             // recorded version (same PDF SHA-256); its changed local file stays unpublished.
             ReconcilePublicationReferences(
@@ -2146,6 +2164,7 @@ internal sealed partial class PortableStorage : IDisposable
                 hashCache,
                 skips
             );
+            CommitStep("preparation");
             requestEnvelope["csv"] = PublicationCsvFilenames(
                 Convert.ToString(requestEnvelope["csv"], CultureInfo.InvariantCulture) ?? "",
                 requestedDatabase,
@@ -2158,6 +2177,7 @@ internal sealed partial class PortableStorage : IDisposable
             bool manifestAlreadyCommitted = false;
             if (!baseCurrent)
             {
+                CommitStep("recordsCheck");
                 string currentSharedText = ReadManifest(systemId);
                 Dictionary<string, object> currentSharedDatabase =
                     currentSharedText == null ? null : ValidateDatabase(currentSharedText);
@@ -2172,6 +2192,7 @@ internal sealed partial class PortableStorage : IDisposable
                     throw PublicationBaseMoved(
                         "The records file in the system folder changed during this session. No local records were committed. Reopen the system and reconcile the newer records in the system folder before retrying."
                     );
+                CommitStep("preparation");
             }
             // SAAR copies of requests open in these records whose local copy waits for Commit; read locally only.
             List<SaarCopyPublication> saarPlan = PlanSaarCopyPublication(systemId, workspaceRoot, requestedDatabase);
@@ -2191,6 +2212,7 @@ internal sealed partial class PortableStorage : IDisposable
             var successfulPublications = new List<PublicationEvidence>();
             var publicationFailures = new List<string>();
             var publicationErrors = new List<Exception>();
+            CommitStep("documents");
             // Transfer and verify evidence first. The shared JSON remains the commit record.
             foreach (PublicationEvidence item in staged)
             {
@@ -2228,6 +2250,7 @@ internal sealed partial class PortableStorage : IDisposable
             }
 
             requireLease();
+            CommitStep("receipts");
             preparationWarnings.AddRange(
                 RecordPublishedEvidence(
                     sharedRoot,
@@ -2243,6 +2266,7 @@ internal sealed partial class PortableStorage : IDisposable
                     publicationErrors
                 );
             requireLease();
+            CommitStep("documents");
             int publishedSaarCopies = PublishSaarCopiesAtCommit(
                 systemId,
                 sharedRoot,
@@ -2260,7 +2284,9 @@ internal sealed partial class PortableStorage : IDisposable
             );
             FailAfter("publication-evidence-verified");
             // The operator's audit lines go before the records they explain (PortableWaitingAudit.cs).
+            CommitStep("audit");
             bool auditLinesWaited = TryAppendWaitingWorkAudit(systemId, workspaceRoot);
+            CommitStep("records");
             // The last lease check before the records file; the write itself follows without another fence read.
             requireLease();
             var commitFileWarnings = new List<string>();
@@ -2292,6 +2318,7 @@ internal sealed partial class PortableStorage : IDisposable
                     out csvSaved
                 );
             }
+            CommitStep("records");
             string publishedHash = ReadManifestChecksumHash(sharedManifest, false),
                 now = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
             WritePublicationJournal(
@@ -2305,6 +2332,7 @@ internal sealed partial class PortableStorage : IDisposable
                 ShareMoveJournal(movePlan, true)
             );
             FailAfter("publication-manifest-committed");
+            CommitStep("documents");
             CommitFilesResult commitFiles = PublishCommitFiles(sharedRoot, workspaceRoot, commitFileWarnings);
             int unarchived = PublishUnarchivedPdfs(
                 sharedRoot,
@@ -2315,6 +2343,7 @@ internal sealed partial class PortableStorage : IDisposable
                 commitFileWarnings
             );
             RetireShareMoves(movePlan, systemId, sharedRoot, localEvidence, requestedDatabase, requireLease);
+            CommitStep("finish");
             WriteLocalWorkspaceState(
                 workspaceRoot,
                 WithShareMoveCounts(
@@ -2342,8 +2371,10 @@ internal sealed partial class PortableStorage : IDisposable
             var completionErrors = new List<string>(skips.Warnings);
             completionErrors.AddRange(preparationWarnings);
             completionErrors.AddRange(commitFileWarnings);
+            CommitStep("audit");
             completionErrors.AddRange(AuditChangedRecordedEvidence(systemId, skips));
             completionErrors.AddRange(RemoveEndedSaarCopiesAfterCommit(systemId, requestedDatabase));
+            CommitStep("finish");
             int completedFiles = 0,
                 finalizationProcessed = 0;
             foreach (PublicationEvidence item in staged)
@@ -2505,7 +2536,9 @@ internal sealed partial class PortableStorage : IDisposable
             CompleteLocalWorkspaceReview(workspaceReview);
             // This Commit's file move lines. The background job appends them in S4, next to its COMMIT line.
             auditLinesWaited |= File.Exists(ShareMoveAuditPath(workspaceRoot));
+            CommitStep("audit");
             string moveAuditWarning = leaseHeld == null ? TryAppendWaitingShareMoveAudit(systemId) : null;
+            CommitStep("finish");
             if (moveAuditWarning != null)
                 completionErrors.Add(moveAuditWarning);
             Dictionary<string, object> result = WithWaitingAuditResult(
@@ -3049,7 +3082,9 @@ internal sealed partial class PortableStorage : IDisposable
         // Shutdown only needs to force out state that changed during this session.
         // Re-reading and snapshotting every cached mapping turns a no-op exit into
         // multiple SMB/VPN round trips and was a major source of slow shutdowns.
+        CommitStep("endBackup");
         FlushDueBackups(true);
+        CommitStep("ended");
     }
 
     private void QueueBackup(string systemId, Dictionary<string, object> database, byte[] csvBytes)
@@ -12449,7 +12484,15 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static void AtomicWrite(string path, byte[] bytes)
     {
-        WriteAndVerify(path, bytes, false);
+        CommitFileBegins(path);
+        try
+        {
+            WriteAndVerify(path, bytes, false);
+        }
+        finally
+        {
+            CommitFileEnds();
+        }
     }
 
     // renameFirst is for the Full Access record alone (WriteLeaseFence): its first try renames the temporary file onto

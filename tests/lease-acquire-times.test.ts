@@ -354,7 +354,11 @@ test('AtomicWrite does what it did, only the lock record tries a rename, and the
   assert.match(write, /File\.Move\(temporary, path\);\s*FencePlaced\("move"\);/);
   assert.match(write, /failed its SHA-256 verification\."\);\s*TryDelete\(temporary\);\s*FencePlaced\("copy"\);/);
   // Every other write enters by AtomicWrite, which never asks for the rename; the lock record alone asks for it.
-  assert.match(write, /AtomicWrite\(string path, byte\[\] bytes\) \{\s*WriteAndVerify\(path, bytes, false\);\s*\}/);
+  // Around it only the times of a Commit are kept (PortableCommitTimes.cs).
+  assert.match(
+    write,
+    /AtomicWrite\(string path, byte\[\] bytes\) \{\s*CommitFileBegins\(path\);\s*try \{\s*WriteAndVerify\(path, bytes, false\);\s*\} finally \{\s*CommitFileEnds\(\);\s*\}\s*\}/
+  );
   const launcher = new URL('../portable-launcher/', import.meta.url),
     all = readdirSync(launcher)
       .filter(name => name.endsWith('.cs'))

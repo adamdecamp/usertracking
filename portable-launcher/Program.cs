@@ -1151,9 +1151,9 @@ internal sealed partial class TrackerContext : ApplicationContext
                     else if (action == "catalog-restore-previous" && parts[0] == "POST")
                         response = RestoreEarlierRecords(systemId, target);
                     else if (action == "workspace-publish" && parts[0] == "POST")
-                        response = storage.PublishForSession(systemId, requestBody, leaseSession);
+                        response = storage.PublishForSession(systemId, requestBody, leaseSession, requestStart);
                     else if (action == "commit-start" && parts[0] == "POST")
-                        response = StartCommitJob(systemId, requestBody, leaseSession, target);
+                        response = StartCommitJob(systemId, requestBody, leaseSession, target, requestStart);
                     else if (action == "commit-status" && parts[0] == "GET")
                         response = CommitJobs.StatusJson(systemId);
                     else if (action == "workspace-open" && parts[0] == "POST")

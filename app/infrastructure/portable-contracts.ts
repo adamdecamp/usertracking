@@ -868,7 +868,18 @@ export type PublishResponse = {
    * background Commit does not set it, because it ends only once they are.
    */
   waitingAudit?: 'written' | 'waiting' | undefined;
+  /** How long the steps of a foreground Commit took, for its audit line: the same times from the fullest text on. */
+  commitTimes?: string[] | undefined;
 };
+/** The texts only inform, so texts that cannot be read are left out and never refuse the answer: the Commit is done. */
+function decodeCommitTimes(value: unknown, context: string) {
+  try {
+    const texts = stringArrayValue(value, context, '$.commitTimes', 100, 500);
+    return texts.length ? {commitTimes: texts} : {};
+  } catch {
+    return {};
+  }
+}
 export const decodePublishResponse: RuntimeDecoder<PublishResponse> = value => {
   const context = 'Workspace publication',
     record = objectValue(value, context),
@@ -901,7 +912,8 @@ export const decodePublishResponse: RuntimeDecoder<PublishResponse> = value => {
     archivedConflicts: optionalNumber(record, 'archivedConflicts', context),
     heldMoves:
       record.moves === undefined ? undefined : optionalNumber(objectValue(record.moves, context), 'held', context),
-    ...(waitingAudit === undefined ? {} : {waitingAudit})
+    ...(waitingAudit === undefined ? {} : {waitingAudit}),
+    ...decodeCommitTimes(record.commitTimes, context)
   };
 };
 

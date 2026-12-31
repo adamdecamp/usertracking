@@ -17,15 +17,6 @@ internal sealed partial class PortableStorage
     // The live progress phase of a Commit that waits for the start-up checks or makes them.
     internal const string StartChecksProgressPhase = "start-checks";
 
-    /// <summary>
-    /// The foreground Commit of the page that holds Full Access as sessionId. The route asked for the lease before the
-    /// Commit began. When the Commit then waited for the start-up checks, or made them, it is asked for again.
-    /// </summary>
-    internal string PublishForSession(string systemId, byte[] bytes, string sessionId)
-    {
-        return PublishWorkspace(systemId, bytes, null, sessionId);
-    }
-
     // sessionId is the page session of a foreground Commit, or null for a background Commit, whose requireLease asks for
     // its lease here and again right after (CheckSharedRecordsBeforeCommit), and for a caller without a session.
     //
@@ -66,6 +57,7 @@ internal sealed partial class PortableStorage
     // Read as RequireStartChecksFence reads it, without LeaseLock, because one caller holds RootLock.
     private void RequireCommitSession(string systemId, string sessionId)
     {
+        string step = CommitStep("lock");
         HeldLease held;
         lock (mapGate)
             heldLeases.TryGetValue(systemId, out held);
@@ -76,6 +68,7 @@ internal sealed partial class PortableStorage
             || ReadLeaseFence(systemId, held, true, out reason) != LeaseFenceState.Current
         )
             throw new PublicationLeaseLostException();
+        CommitStep(step);
     }
 
     // The page and the background Commit's status read this file. A Commit is not stopped when it cannot be written.
