@@ -24,11 +24,12 @@ using System.Text.RegularExpressions;
 // organize-normalize and organize-relabel are organizes; rename-sync, relabel-rename and rename-archive are renames;
 // archive-unarchive and unarchive-relabel unarchive the archived file (PortableShareMovesSweepUnarchiveTests.cs);
 // rework-pdf, rework-chain, rework-unsaved, rework-fixed, rework-same, rework-same-back, rework-unsupported,
-// rework-zip-waiting, rework-zip-relabel, rework-zip-fixed and rework-zip-back are reworks (PortableShareMovesSweepReworkTests.cs); all made
-// through the launcher's routes. held-organize, held-rename and held-with-receipt are moves of a Full Rescan run whose
-// review is open (PortableShareMovesSweepHeldTests.cs), and organize-run, rename-run, archive-run, relabel-run,
-// rework-run, collision-run, drop-run, archive-retention, update-organize-run and update-rename-run are moves of such a run after Apply
-// (PortableShareMovesSweepRunTests.cs)). All names and files are synthetic.
+// rework-zip-waiting, rework-zip-relabel, rework-zip-fixed and rework-zip-back are reworks
+// (PortableShareMovesSweepReworkTests.cs); all made through the launcher's routes. held-organize, held-rename and
+// held-with-receipt are moves of a Full Rescan run whose review is open (PortableShareMovesSweepHeldTests.cs), and
+// organize-run, rename-run, archive-run, relabel-run, rework-run, collision-run, drop-run, archive-retention,
+// update-organize-run and update-rename-run are moves of such a run after Apply (PortableShareMovesSweepRunTests.cs);
+// held-restore, held-restore-lost and restore-run are the same of Archive recovery). All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private const string SweepStop = "Sweep stop";
@@ -40,7 +41,6 @@ internal static partial class PortableStorageTests
         "organize-move",
         "relabel-user-evidence-move",
         "rename-move",
-        "restore-active-move",
         "restore-before-write",
         "rework-move",
         "rework-retention-move",
@@ -1179,11 +1179,16 @@ internal static partial class PortableStorageTests
                 )
                 {
                     SweepQueue(run, main);
-                    if (main.Recorded)
+                    if (run.Case.Kind == "held-restore-lost")
+                        SweepRecordRestored(run);
+                    else if (main.Recorded)
                         PointArtifact(SweepArtifact(run.Page, main.Name), main.Target);
                     else if (SweepsAgain(run.Case.Scenario, run.Case.Kind) && SweepIsAtTarget(run))
                         SweepRefusesChange(run);
-                    run.OtherMoved = true;
+                    // A restore finds the copy of a Commit that stopped at its place, and queues nothing.
+                    run.OtherMoved =
+                        !SweepRestores.Contains(run.Case.Kind)
+                        || LedgerCount(MoveLedgerMap(other, fixture.SystemId)) > 0;
                 }
                 else if (
                     run.Case.Other == "take"

@@ -862,12 +862,13 @@ export default function Guide() {
             name at its old place, and not at its new one, is cancelled first when the Full Rescan covers the folder the
             move is from or to and no Commit that stopped has already moved the file; a Full Rescan that covers the
             file&apos;s folder then finds that file where it is and decides again whether it moves. A waiting move in an
-            organization that a one-organization Full Rescan does not cover is left as it is. The audit log gets one
-            line for each cancelled move at the next Commit. A waiting move that the saved records already follow is
-            left as it is. A filename normalization or document-type filing that the Full Rescan would make for such a
-            file is not made, and the reason given is &quot;An earlier move of this file still waits for Commit. Commit
-            first, then run Sync again.&quot; That file is listed under Rejected Files in the Sync review, and the
-            review can propose its document as Missing although the file exists.
+            organization that a one-organization Full Rescan does not cover is left as it is. A waiting move back from
+            the Archive is cancelled in the same way whenever the saved records do not name the file at its new place.
+            The audit log gets one line for each cancelled move at the next Commit. A waiting move that the saved
+            records already follow is left as it is. A filename normalization or document-type filing that the Full
+            Rescan would make for such a file is not made, and the reason given is &quot;An earlier move of this file
+            still waits for Commit. Commit first, then run Sync again.&quot; That file is listed under Rejected Files in
+            the Sync review, and the review can propose its document as Missing although the file exists.
           </li>
           <li>
             <b>Archive check of a Full Rescan:</b> A Full Rescan first looks for files that belong elsewhere: disabled
@@ -883,6 +884,18 @@ export default function Guide() {
             again while that PDF is in the organization&apos;s folder of the local copy or beside the ZIP on the system
             folder, or while a document that this computer has on record with that PDF is still in its place. Files
             outside the Organizations folder (older folder layouts) still move at once.
+          </li>
+          <li>
+            <b>Archive recovery of a Full Rescan:</b> When an active user&apos;s record has a document that is not at
+            its place and an Archive folder of the organization has the file, a Full Rescan puts it back into its
+            document-type folder. When R.A.P.T.O.R. is opened from its Windows launcher, it queues the move, and the
+            file moves on the system folder at a Commit. If the records already name the file at that place, that is the
+            next Commit. If they name it in the Archive or at another place, the move waits for the Sync review: the
+            next Commit after you apply the review makes it, and the next Commit after you discard the review cancels
+            it. If there is nothing to review, the Sync records the place itself and the next Commit makes the move. A
+            cancelled move leaves the file in the Archive, and the next Full Rescan finds it again. A file whose move
+            was left for review is put back only after you answer it in the Recovery Center. The document stays in the
+            user&apos;s record all the time.
           </li>
           <li>Document-type subfolders cannot be selected as independent Sync scopes.</li>
         </ul>

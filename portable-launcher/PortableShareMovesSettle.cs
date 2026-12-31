@@ -21,15 +21,14 @@ using System.Linq;
 // nothing is kept about it, so a Commit sent again and one sent after the system was opened decide the same.
 internal sealed partial class PortableStorage
 {
-    // A relabel or a restored SAAR belongs to a user's record, so Commit leaves one that no record names for review,
-    // unless Apply left the file out of the records on purpose (LeaveRelabelUnrecorded). It archives, organizes or
-    // renames a file that no record was known to name, with neither name in the records, and reworks one, which was
-    // dropped from the records on purpose.
+    // A relabel or a restored SAAR belongs to a user's record, so Commit leaves one that no record names for review
+    // (it cancels a restore of Archive recovery, IsRestore), unless Apply left the file out of the records on purpose
+    // (LeaveRelabelUnrecorded). It archives, organizes or renames a file that no record was known to name, with neither
+    // name in the records, and reworks one, which was dropped from the records on purpose.
     private static bool AppliesWithoutRecord(Dictionary<string, object> entry)
     {
-        string action = MapField(entry, "shareMoveAction");
         return !MapFlag(entry, "shareMoveRecordsNamedSource")
-            && (MapFlag(entry, ShareMoveUnrecordedField) || (action != "relabel" && action != "restore-saar"));
+            && (MapFlag(entry, ShareMoveUnrecordedField) || !NeedsRecord(MapField(entry, "shareMoveAction")));
     }
 
     // One move to one new name: a move that is chained keeps its id and gets another name.

@@ -91,6 +91,9 @@ internal sealed partial class PortableStorage
         Dictionary<string, string> renamed
     )
     {
+        // A restore is done only for a record at its own new name: one at another name can be of a review still open.
+        if (MapField(entry, "shareMoveAction") == "restore")
+            return false;
         string source = MapField(entry, "shareSource"),
             destination = MapField(entry, "destination"),
             reserved = MapField(entry, "shareMoveReservedFrom");
@@ -260,8 +263,8 @@ internal sealed partial class PortableStorage
         return view.Leftovers.ContainsKey(relative) && CommitRemovesCopy(view, relative);
     }
 
-    // Archive recovery puts no file at the old or new name of a waiting move, or at that of an old copy. A Document left
-    // for review has its own name still, and its file is put back there as before.
+    // Archive recovery puts no file at the old or new name of a waiting move, or at that of an old copy. The name of a
+    // Document left for review is refused by the queue (QueueRestoreMove).
     private static void RefuseHeldName(ShareListing view, string destination)
     {
         if (view != null && view.Keeps(destination))

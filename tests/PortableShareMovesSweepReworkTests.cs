@@ -78,9 +78,11 @@ internal static partial class PortableStorageTests
     private static string[] SweepMovers(SweepCase item)
     {
         bool held = SweepHeldKinds.Contains(item.Kind),
-            pdf = SweepPdfReworks.Contains(item.Kind) || (held && item.Kind != "held-with-receipt");
+            restore = SweepRestores.Contains(item.Kind),
+            pdf = SweepPdfReworks.Contains(item.Kind) || (held && !restore && item.Kind != "held-with-receipt");
         string main =
             item.Kind == "rework-unsupported" ? "Memo"
+            : restore ? (item.Kind == "held-restore-lost" ? "Shelf" : "Shelved")
             : !pdf ? item.Scenario.Main
             : item.Scenario.Main == "Released" ? "Loose"
             : "Filed";

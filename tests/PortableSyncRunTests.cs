@@ -372,7 +372,7 @@ internal static partial class PortableStorageTests
                 "WriteProtectedLocalJson",
                 mapPath,
                 "workspace-evidence",
-                text.Replace("\"version\":4", "\"version\":5")
+                text.Replace("\"version\":4", "\"version\":6")
             );
             string later = RefusalMessage(() => MoveLedgerMap(fixture.Storage, fixture.SystemId));
             InvokePrivate(fixture.Storage, "WriteProtectedLocalJson", mapPath, "workspace-evidence", text);

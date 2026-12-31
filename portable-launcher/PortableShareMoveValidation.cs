@@ -4,8 +4,9 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 
-// Checks of the move-ledger fields (PortableShareMoves.cs) as ReadLocalEvidenceMap reads them. Any malformed value,
-// including a number, date or flag of the wrong type, is reported as an invalid map (InvalidDataException).
+// Checks of the move-ledger fields (PortableShareMoves.cs) as ReadLocalEvidenceMap reads them, and the version of the
+// map. Any malformed value, including a number, date or flag of the wrong type, is reported as an invalid map
+// (InvalidDataException).
 internal sealed partial class PortableStorage
 {
     // Review kinds a Commit can record besides the move actions: an old copy left in place, and an old copy kept
@@ -49,6 +50,32 @@ internal sealed partial class PortableStorage
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.None,
                 out parsed
+            );
+    }
+
+    // Version 2 while any ledger field is present, so an older launcher refuses the map instead of publishing records
+    // that name Q without moving the file; version 3 while a rework waits or is left for review, which a launcher from
+    // before PR 9b does not know; version 4 while a move has a hold (PortableSyncRun.cs), which one from before PR 9d
+    // would cancel; version 5 while a restore waits or is left for review (PortableRestoreActiveQueue.cs), which one
+    // from before PR 9h does not know; version 1 otherwise.
+    private static int LocalEvidenceMapVersion(Dictionary<string, Dictionary<string, object>> records)
+    {
+        if (records.Values.Any(item => HasMoveAction(item, "restore")))
+            return 5;
+        if (records.Values.Any(item => item.ContainsKey(ShareMoveHeldField)))
+            return 4;
+        if (records.Values.Any(item => HasMoveAction(item, "rework")))
+            return 3;
+        return records.Values.Any(HasShareLedgerFields) ? 2 : 1;
+    }
+
+    // Of its waiting move, or of the one left for review.
+    private static bool HasMoveAction(Dictionary<string, object> item, string action)
+    {
+        return MapField(item, "shareMoveAction") == action
+            || (
+                item.ContainsKey("shareMoveReview")
+                && MapField(ObjectDictionary(item["shareMoveReview"]), "action") == action
             );
     }
 

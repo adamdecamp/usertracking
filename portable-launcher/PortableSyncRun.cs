@@ -21,7 +21,7 @@ using System.Linq;
 internal sealed partial class PortableStorage
 {
     private const string ShareMoveHeldField = "shareMoveHeld";
-    private const string ShareMoveSettledLine = "FILE MOVE CANCELLED BEFORE FULL RESCAN: records still name ";
+    private const string ShareMoveSettledLine = "FILE MOVE CANCELLED BEFORE FULL RESCAN: ";
     private const string SyncRunFilename = "sync-run.json.dpapi";
     private const long SyncRunLimit = 4L * 1024;
     private static readonly TimeSpan SyncReviewLifetime = TimeSpan.FromDays(7);
@@ -194,11 +194,14 @@ internal sealed partial class PortableStorage
     // with one line that is kept and appended at the next Commit (PortableShareMovesAudit.cs). The run lists the file
     // at P and asks again.
     //
-    // Left as they are: a move whose records name Q, both names or neither (a file no record names, a Rework, a relabel
-    // that Apply left out of the records: Commit decides those, and they are listed at Q); a move that a stopped Commit
-    // did after it wrote its records, whose file is at Q; and a move with the token of the run that is open. The page
-    // ends the run before it starts a Full Rescan (EndSyncRun), so that token is of this run. A move left for review
-    // does not wait.
+    // A restore of Archive recovery is cancelled here also when they name neither name: it was made for a record that
+    // was never saved (IsRestore), and the run finds the file in the Archive again.
+    //
+    // Left as they are: a move whose records name Q or both names, or neither (a file no record names, a Rework, a
+    // relabel that Apply left out of the records: Commit decides those, and they are listed at Q); a move that a
+    // stopped Commit did after it wrote its records, whose file is at Q; and a move with the token of the run that is
+    // open. The page ends the run before it starts a Full Rescan (EndSyncRun), so that token is of this run. A move
+    // left for review does not wait.
     //
     // organization: the one organization that the Full Rescan covers, else null or empty. Only a move from or to its
     // folder is then cancelled: the run lists no other folder, so it could not ask for another move again. The others
@@ -226,8 +229,7 @@ internal sealed partial class PortableStorage
                         PathInOrganizationScope(MapField(entry, "shareSource"), organization)
                         || PathInOrganizationScope(MapField(entry, "destination"), organization)
                     )
-                    && named.Contains(MapField(entry, "shareSource"))
-                    && !named.Contains(MapField(entry, "destination"))
+                    && SettledReason(named, entry) != null
                     && !IsMoveIn(done, entry)
                     && (run == null || !SamePath(MapField(entry, ShareMoveHeldField), run))
                 )
@@ -250,7 +252,7 @@ internal sealed partial class PortableStorage
                 lines.Add(
                     NewShareMoveAuditLine(
                         "move:" + source,
-                        ShareMoveSettledLine + source,
+                        ShareMoveSettledLine + SettledReason(named, entry),
                         MapField(entry, "shareMoveId")
                     )
                 );

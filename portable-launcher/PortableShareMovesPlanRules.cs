@@ -12,6 +12,7 @@ using System.Linq;
 // P and Q                 left for review
 // P and not Q             left waiting while its hold is live (PortableSyncRun.cs), or when it has a hold, live or not,
 //                         and the Commit runs again after its records file was written; else cancelled, with a line
+// neither, a restore      as P and not Q (IsRestore, PortableRestoreActiveQueue.cs)
 // neither, P was named    left for review
 // neither, P never was    applied; a relabel or a restored SAAR is left for review (AppliesWithoutRecord)
 //
@@ -57,7 +58,7 @@ internal sealed partial class PortableStorage
     )
     {
         reason = null;
-        if (sourceNamed && !destinationNamed)
+        if (!destinationNamed && (sourceNamed || IsRestore(entry)))
             return waits() ? RecordsRule.LeaveWaiting : RecordsRule.Cancel;
         if (sourceNamed)
             reason = "records still name the old path";
@@ -112,7 +113,8 @@ internal sealed partial class PortableStorage
                 plan.MapChanged = true;
                 plan.Audit(
                     "move:" + item.Source,
-                    "COMMIT FILE MOVE CANCELLED: records still name " + item.Source,
+                    "COMMIT FILE MOVE CANCELLED: "
+                        + (sourceNamed ? ShareMoveStillNamed + item.Source : ShareMoveNotNamed + item.Destination),
                     item.MoveId
                 );
                 return false;

@@ -417,8 +417,10 @@ import {createKeyedSerialQueue} from './application/keyed-serial-queue';
 import {
   preflightQueuedMoves,
   preflightSummary,
+  recoveryQueuedMoves,
   unacceptedFormatRejections,
-  writePreflightAudits
+  writePreflightAudits,
+  writeRecoveryAudits
 } from './application/archive-preflight';
 import {
   followOrganizedFile,
@@ -3609,6 +3611,8 @@ export default function Home() {
       const currentSystem = baseSystems.find(s => s.id === systemId),
         sourceSystem = shared?.systems[0] ?? currentSystem;
       if (!sourceSystem) throw new Error('The selected information system could not be loaded.');
+      const appendRunAudits = async (lines: string[], atOnce: boolean) =>
+        warnAuditFailure(await appendAudits(lines, sourceSystem.id, atOnce));
       let sourceUsers = (
         shared?.users.filter(u => u.systemId === sourceSystem.id) ??
         baseUsers.filter(u => u.systemId === sourceSystem.id)
@@ -3626,19 +3630,8 @@ export default function Home() {
         const recovery = await restoreActiveArchivedEvidence(h, sourceUsers, controller.signal, organization);
         sourceUsers = recovery.users;
         throwIfSyncCancelled(controller.signal);
-        const recoveredMoves = recovery.result.restored.filter(item => !item.alreadyActive);
-        if (recoveredMoves.length || recovery.result.errors.length) {
-          const actions = [
-            ...recoveredMoves.map(
-              item =>
-                `RESTORE ACTIVE ASSOCIATED EVIDENCE: ${item.source} moved to ${item.path}; user ${item.userId}; artifact ${item.kind}; recorded association retained`
-            ),
-            ...recovery.result.errors.map(item =>
-              errorAuditAction(`Active associated evidence recovery failed for ${item.filename}.`, item.message)
-            )
-          ];
-          warnAuditFailure(await appendAudits(actions, sourceSystem.id));
-        }
+        run.queued(recoveryQueuedMoves(recovery.result));
+        await writeRecoveryAudits(recovery.result, appendRunAudits);
       }
       updateProcessing(
         'Applying Archive Preflight',
@@ -3676,9 +3669,7 @@ export default function Home() {
       }
       throwIfSyncCancelled(controller.signal);
       run.queued(preflightQueuedMoves(retention.moved));
-      await writePreflightAudits(retention, async (lines, atOnce) =>
-        warnAuditFailure(await appendAudits(lines, sourceSystem.id, atOnce))
-      );
+      await writePreflightAudits(retention, appendRunAudits);
       updateProcessing(
         'Discovering and Validating Files',
         0,

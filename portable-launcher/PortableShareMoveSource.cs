@@ -121,7 +121,7 @@ internal sealed partial class PortableStorage
     {
         stamp = null;
         string known = MapField(entry, "publishedSha256") ?? MapField(entry, "sha256");
-        if (recordsNamedSource || !IsMoveOnlyEntry(entry) || action == "relabel" || action == "restore-saar")
+        if (recordsNamedSource || !IsMoveOnlyEntry(entry) || NeedsRecord(action))
             return known;
         try
         {

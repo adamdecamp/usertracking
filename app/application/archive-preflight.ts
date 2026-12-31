@@ -1,5 +1,6 @@
 import {errorAuditAction} from '../error-utils.ts';
 import type {ReworkRetentionResult} from '../evidence-storage.ts';
+import type {ActiveEvidenceRecovery} from '../tracker-workflow-types.ts';
 
 /**
  * What a Sync says of the files its Archive preflight moved (portable-launcher/PortableRetentionQueue.cs). The launcher
@@ -87,3 +88,38 @@ export function preflightSummary(moved: readonly PreflightMove[]) {
 /** The moves of a run that Commit makes, as `syncRunMoves` takes them. */
 export const preflightQueuedMoves = (moved: readonly PreflightMove[]) =>
   moved.filter(waits).map(item => ({from: item.source, to: item.archived}));
+
+/**
+ * The files that Archive recovery of a Full Rescan put back, or queued to go back at Commit (local-first PR 9h,
+ * portable-launcher/PortableRestoreActiveQueue.cs). A file that was at its place already did not move.
+ */
+const putBack = (recovery: ActiveEvidenceRecovery) => recovery.restored.filter(item => !item.alreadyActive);
+
+/** Gives the lines of Archive recovery to `append`, as `writePreflightAudits` does. */
+export async function writeRecoveryAudits(
+  recovery: ActiveEvidenceRecovery,
+  append: (lines: string[], atOnce: boolean) => Promise<void>
+) {
+  const line = (item: ActiveEvidenceRecovery['restored'][number]) =>
+      `RESTORE ACTIVE ASSOCIATED EVIDENCE: ${item.source} ${
+        item.queued
+          ? `queued to move to ${item.path} at Commit, once the records name it there`
+          : `moved to ${item.path}`
+      }; user ${item.userId}; artifact ${item.kind}; recorded association retained`,
+    moved = putBack(recovery),
+    kept = moved.filter(item => item.queued).map(line),
+    now = [
+      ...moved.filter(item => !item.queued).map(line),
+      ...recovery.errors.map(item =>
+        errorAuditAction(`Active associated evidence recovery failed for ${item.filename}.`, item.message)
+      )
+    ];
+  if (kept.length) await append(kept, false);
+  if (now.length) await append(now, true);
+}
+
+/** The moves back from the Archive that Commit makes, as `syncRunMoves` takes them. */
+export const recoveryQueuedMoves = (recovery: ActiveEvidenceRecovery) =>
+  putBack(recovery)
+    .filter(item => item.queued)
+    .map(item => ({from: item.source, to: item.path}));

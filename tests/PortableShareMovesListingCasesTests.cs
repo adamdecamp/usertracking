@@ -581,7 +581,8 @@ internal static partial class PortableStorageTests
                     && ShareState(fixture) == before,
                 "Archive recovery does not take the file of a waiting move: " + Json.Serialize(missing)
             );
-            // A Document whose move was left for review because its file was gone is put back at its own name.
+            // A Document whose move was left for review because its file was gone is answered in the Recovery Center
+            // first. After Keep Where It Is its file is queued to go back to its own name.
             Dictionary<string, object> lost = CommitDocument(fixture, "Lost");
             string place = (string)lost["path"],
                 kept = archive + Path.GetFileName(place);
@@ -593,19 +594,28 @@ internal static partial class PortableStorageTests
             PointArtifact(lost, place);
             File.WriteAllBytes(SharePath(fixture, kept), bytes);
             bool reviewed = ReviewOf(fixture, place) != null;
+            missing = RecoverActive(fixture, place, Path.GetFileName(place));
+            PostReview(fixture, "dismiss", place, place);
             present = RecoverActive(fixture, place, Path.GetFileName(place));
             Assert(
                 reviewed
-                    && ((object[])present["errors"]).Length == 0
-                    && ((object[])present["restored"]).Length == 1
-                    && File.ReadAllBytes(SharePath(fixture, place)).SequenceEqual(bytes),
-                "Archive recovery still puts back the file of a move left for review: " + Json.Serialize(present)
+                    && RestoreRows(missing).Length == 0
+                    && Json.Serialize(missing["errors"]).Contains("This file has a move left for review.")
+                    && IsQueuedRestore(present, kept, place),
+                "Archive recovery puts back the file of a move left for review once that is answered: "
+                    + Json.Serialize(new object[] { missing, present })
+            );
+            Publish(fixture);
+            Assert(
+                File.ReadAllBytes(SharePath(fixture, place)).SequenceEqual(bytes)
+                    && !File.Exists(SharePath(fixture, kept)),
+                "The next Commit puts it back: " + LoggedMoves(fixture)
             );
         }
     }
 
     // Archive recovery takes no archived copy that the next Commit removes. When it is the last file of its Document,
-    // Commit leaves it, and it is put back.
+    // Commit leaves it, and its move back is queued.
     private static void RunListingRecoveryCopies(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "listing-last-copy");
@@ -672,11 +682,15 @@ internal static partial class PortableStorageTests
         File.Delete(SharePath(fixture, active));
         Dictionary<string, object> back = RecoverActive(fixture, active, file);
         Assert(
-            ((object[])back["restored"]).Length == 1
-                && ((object[])back["errors"]).Length == 0
+            IsQueuedRestore(back, archived, active) && WaitsAsRestore(fixture, archived, active),
+            "Archive recovery queues the last copy of a Document: " + Json.Serialize(back)
+        );
+        Dictionary<string, object> result = Publish(fixture);
+        Assert(
+            MoveCount(result, "applied") == 1
                 && !File.Exists(SharePath(fixture, archived))
                 && File.ReadAllBytes(SharePath(fixture, active)).SequenceEqual(bytes),
-            "Archive recovery puts back the last copy of a Document: " + Json.Serialize(back)
+            "The next Commit puts it back: " + Json.Serialize(result)
         );
     }
 }

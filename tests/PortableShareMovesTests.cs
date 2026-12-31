@@ -544,7 +544,7 @@ internal static partial class PortableStorageTests
                 "WriteProtectedLocalJson",
                 mapPath,
                 "workspace-evidence",
-                "{\"version\":5,\"items\":[]}"
+                "{\"version\":6,\"items\":[]}"
             );
             failure = RefusalMessage(() => MoveLedgerMap(storage, systemId));
             InvokePrivate(storage, "WriteProtectedLocalJson", mapPath, "workspace-evidence", mapText);
