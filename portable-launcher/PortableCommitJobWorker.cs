@@ -322,9 +322,9 @@ internal sealed partial class PortableStorage
 
     // True when the job's records may already be in the system folder: the job saved its publish result, the
     // publication journal reached manifest-committed, or the records file's state hash is the job's or the journal's
-    // target. Also true when this cannot be told (the records file or the journal could not be read), so that an
+    // target. unknown when this cannot be told (the records file or the journal could not be read): true, so that an
     // unknown never ends a job whose records were published.
-    private bool CommitJobRecordsMayBeCommitted(CommitJob job)
+    private bool CommitJobRecordsMayBeCommitted(CommitJob job, bool unknown = true)
     {
         if (job.ManifestCommitted)
             return true;
@@ -352,7 +352,7 @@ internal sealed partial class PortableStorage
         }
         catch
         {
-            return true;
+            return unknown;
         }
     }
 
@@ -401,6 +401,7 @@ internal sealed partial class PortableStorage
     // its lease released so the next interactive Full Access can reconcile; a stopped job gets a Recovery Center entry.
     private CommitJobRunResult EndCommitJob(CommitJob job, string phase, CommitJobRunOutcome outcome, string message)
     {
+        message = TellLateStop(job, phase, message);
         message = EndCommitJobMarker(job, phase, message);
         job.Phase = phase;
         job.NextRetryUtc = "";

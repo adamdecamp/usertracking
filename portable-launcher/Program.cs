@@ -2753,7 +2753,7 @@ internal sealed partial class TrackerContext : ApplicationContext
     {
         lock (lifecycleGate)
         {
-            if (shutdownFinalizationActive || shutdownFinalizationComplete || shutdownFinalizationAttempts >= 2)
+            if (shutdownFinalizationActive || shutdownFinalizationComplete || !FinalizationDue)
                 return;
             shutdownFinalizationActive = true;
             shutdownFinalizationAttempts++;
@@ -2771,7 +2771,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                 lock (lifecycleGate)
                 {
                     shutdownFinalizationActive = false;
-                    shutdownFinalizationComplete = completed;
+                    shutdownFinalizationComplete = completed = FinalizationEnded(completed);
                     backupClean = completed;
                 }
             }
@@ -2881,7 +2881,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                     !operationBusy
                     && !shutdownFinalizationActive
                     && !shutdownFinalizationComplete
-                    && shutdownFinalizationAttempts < 2
+                    && FinalizationDue
                 )
                     finalize = true;
                 // Local-first state and atomic shared writes make a bounded forced exit

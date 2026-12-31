@@ -25,11 +25,14 @@ using System.Text;
 // 7. The marker is cleared, Full Access goes back or is released, and the job file is removed.
 //
 // - The backup and the CSV come from the request stored in the job file, never from the local copy.
-// - Before each copy the job asks for the fence. Lost: no more copies; the heads are left to the journal. Unknown: the
-//   job pauses. After a restart the job takes the lease again first.
+// - Before each copy, and before a later run queues one that failed, the job asks for the fence. Lost: no more copies;
+//   the heads are left to the journal. Unknown: the job pauses. After a restart the job takes the lease again first.
 // - A copy that fails gets one try, with the retries every write has. The backup and the CSV then go to the queue of the
 //   launcher, the job gets a warning and one audit line of its own, and it ends: a full disk never holds the next Commit
-//   back. Heads that fail are left to the journal, which the next save or Commit finishes before it writes.
+//   back. The queue writes them only while the records in the system folder are still this Commit's (BackupStillWanted).
+//   Heads that fail are left to the journal, which the next save or Commit finishes before it writes.
+// - A job that ends for good after step 1 and before step 4 (another session took Full Access, or a check failed) says
+//   in the same audit line that the backup and the CSV are missing, and mostly in its message too (TellLateStop).
 // - The copies are written outside RootLock and the storage slot. While they are, RecoverTransactions and the complete
 //   check pass the journal by (IsLateJournal), and the backup queue passes the system by. The GET routes that reach
 //   RecoverTransactions on the system folder are scan and locations (complete); verify reaches the journals through
@@ -38,6 +41,8 @@ using System.Text;
 internal sealed partial class PortableStorage
 {
     private const string CommitCopiesPrefix = "COMMIT COPIES: ";
+    private const string LateCopyFailedText =
+        "The records were committed, but the backup snapshot or daily CSV could not be written to System/backup.";
     private readonly object lateCopiesGate = new object();
 
     // The late copies of the run going on now, or null. Set under RootLock.
@@ -61,7 +66,7 @@ internal sealed partial class PortableStorage
 
     internal sealed partial class CommitJobWorkerOptions
     {
-        // Called when the job begins its late copies.
+        // Called when the records and the COMMIT line of the job are in the system folder.
         public Action LateCopiesBegin { get; set; }
     }
 
@@ -69,6 +74,8 @@ internal sealed partial class PortableStorage
     // the job file and of the audit log pause the job.
     private void FinishLateCopies(CommitJob job, CommitJobWorkerOptions options)
     {
+        if (options.LateCopiesBegin != null)
+            options.LateCopiesBegin();
         CommitLateCopies late = job.LateCopies;
         if (late == null)
             return;
@@ -76,11 +83,11 @@ internal sealed partial class PortableStorage
         {
             if (late.Heads || late.Backup || late.Csv)
                 WriteLateCopies(job, options);
+            // A run after a stop has no copy left to try, but another session may have committed since.
+            else if (late.Problem == "failed" && !(TakeLateLease(job, options) && LateLeaseHolds(job, options)))
+                LoseLateCopies(job);
             if (late.Problem == "failed")
-            {
-                Dictionary<string, object> request = LateRequest(job);
-                QueueBackup(job.SystemId, ObjectDictionary(request["database"]), LateCsv(request));
-            }
+                QueueLateBackup(job);
         }
         finally
         {
@@ -108,8 +115,6 @@ internal sealed partial class PortableStorage
     {
         CommitLateCopies late = job.LateCopies;
         string systemId = job.SystemId;
-        if (options.LateCopiesBegin != null)
-            options.LateCopiesBegin();
         bool ours = TakeLateLease(job, options);
         LateStage stage;
         // A read or a flush of the queue that is going on ends first.
@@ -147,8 +152,7 @@ internal sealed partial class PortableStorage
                     );
                     FailAfter("commit-backup");
                     // What waited in the queue is older than this backup.
-                    lock (backupGate)
-                        pendingBackups.Remove(systemId);
+                    DropWaitingBackup(systemId);
                     // The last of two values counts (PublishSummary).
                     if (!String.IsNullOrEmpty(created) && !String.IsNullOrEmpty(job.PublishResponse))
                         job.PublishResponse =
@@ -182,19 +186,26 @@ internal sealed partial class PortableStorage
         }
         if (ours)
             return;
-        bool missing = late.Backup || late.Csv;
-        late.Heads = late.Backup = late.Csv = false;
-        if (missing)
+        if (late.Backup || late.Csv)
+            LoseLateCopies(job);
+        else
         {
-            late.Problem = "lost";
-            // The queue must not write what is older than the records of the session that took over.
-            lock (backupGate)
-                pendingBackups.Remove(systemId);
-            AddLateWarning(
-                job,
-                "The records were committed, but not all of the backup and the daily CSV were written, because another session took Full Access or changed the records."
-            );
+            late.Heads = false;
+            SaveCommitJob(job);
         }
+    }
+
+    private void LoseLateCopies(CommitJob job)
+    {
+        CommitLateCopies late = job.LateCopies;
+        late.Heads = late.Backup = late.Csv = false;
+        late.Problem = "lost";
+        // The queue must not write what is older than the records of the session that took over.
+        DropWaitingBackup(job.SystemId);
+        AddLateWarning(
+            job,
+            "The records were committed, but not all of the backup and the daily CSV were written, because another session took Full Access or changed the records."
+        );
         SaveCommitJob(job);
     }
 
@@ -293,22 +304,27 @@ internal sealed partial class PortableStorage
         if (job.LateCopies.Problem == "")
             AddLateWarning(
                 job,
-                "The records were committed, but the backup snapshot or daily CSV could not be written to System/backup. R.A.P.T.O.R. tries again in the background and at logoff. "
+                LateCopyFailedText
+                    + " R.A.P.T.O.R. tries again in the background and at logoff. "
                     + CleanLine(error.Message, 240)
             );
         job.LateCopies.Problem = "failed";
     }
 
-    // First, so that a long list never cuts it.
+    // First, so that a long list never cuts it. A copy that failed and is then lost is not tried again, so the earlier
+    // warning goes.
     private static void AddLateWarning(CommitJob job, string warning)
     {
-        job.S3Result.WarningCount++;
-        job.S3Result.Warnings = BoundCommitJobWarnings(new[] { warning }.Concat(job.S3Result.Warnings));
+        string[] others = job
+            .S3Result.Warnings.Where(item => !item.StartsWith(LateCopyFailedText, StringComparison.Ordinal))
+            .ToArray();
+        job.S3Result.WarningCount += 1 - (job.S3Result.Warnings.Length - others.Length);
+        job.S3Result.Warnings = BoundCommitJobWarnings(new[] { warning }.Concat(others));
     }
 
     // One line for the job. When the log cannot be written now, the line waits on this computer for the next Commit
-    // (PortableWaitingAudit.cs); a job that stopped before it noted that finds it there.
-    private void TellLateProblem(CommitJob job)
+    // (PortableWaitingAudit.cs); a job that stopped before it noted that finds it there. keepHere: it waits there at once.
+    private void TellLateProblem(CommitJob job, bool keepHere = false)
     {
         CommitStep("endAudit");
         string jobText = "; job " + job.JobId,
@@ -317,32 +333,40 @@ internal sealed partial class PortableStorage
                 + (
                     job.LateCopies.Problem == "lost"
                         ? "not all of the backup and the daily CSV were written after the records were committed, because another session took Full Access or changed the records"
-                        : "the backup or the daily CSV could not be written after the records were committed; R.A.P.T.O.R. tries again on this computer while it is open"
+                    : job.LateCopies.Problem == "stopped"
+                        ? "not all of the backup and the daily CSV were written after the records were committed, because the Commit stopped before that"
+                    : "the backup or the daily CSV could not be written after the records were committed; R.A.P.T.O.R. tries again on this computer while it is open"
                 )
                 + jobText,
             first = CommitJobAuditFirstFile(DateTime.UtcNow, new[] { job.CreatedUtc, job.AuditFromUtc });
         Func<string, bool> same = action =>
             action.StartsWith(CommitCopiesPrefix, StringComparison.Ordinal)
             && action.IndexOf(jobText, StringComparison.Ordinal) >= 0;
+        Exception error = new IOException(line);
         try
         {
             if (ReadShareMoveAudit(LocalWorkspaceRoot(job.SystemId)).Any(item => same(item.Line)))
                 return;
-            AppendAuditBatch(
-                job.SystemId,
-                new[] { line },
-                directory => AuditActionsFrom(directory, first, job.JobId, same).Any()
-            );
+            if (!keepHere)
+            {
+                AppendAuditBatch(
+                    job.SystemId,
+                    new[] { line },
+                    directory => AuditActionsFrom(directory, first, job.JobId, same).Any()
+                );
+                return;
+            }
         }
-        catch (Exception error)
+        catch (Exception failure)
         {
-            ShareMoveAuditLine kept = NewShareMoveAuditLine(WaitingWorkKey, line);
-            kept.Key += kept.Id;
-            kept.Move = kept.Id;
-            kept.Actor = actor;
-            if (!TryKeepWorkLines(job.SystemId, new List<ShareMoveAuditLine> { kept }, DateTime.UtcNow))
-                Program.WriteLocalError("Commit: the audit line about the backup was not written", error);
+            error = failure;
         }
+        ShareMoveAuditLine kept = NewShareMoveAuditLine(WaitingWorkKey, line);
+        kept.Key += kept.Id;
+        kept.Move = kept.Id;
+        kept.Actor = actor;
+        if (!TryKeepWorkLines(job.SystemId, new List<ShareMoveAuditLine> { kept }, DateTime.UtcNow))
+            Program.WriteLocalError("Commit: the audit line about the backup was not written", error);
     }
 
     // Step 7. Backups that failed now, or that waited and fail again, stay in the queue and do not hold the job back.

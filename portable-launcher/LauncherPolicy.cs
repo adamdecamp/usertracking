@@ -39,6 +39,12 @@ internal static class LauncherPolicy
         return !hold || queuedFor >= TimeSpan.FromSeconds(BackupMaximumHoldSeconds);
     }
 
+    // The backups that wait at a shutdown: two tries at once, then one every 30 seconds.
+    internal static bool FinalizationDue(int attempts, TimeSpan sinceLast)
+    {
+        return attempts < 2 || sinceLast >= TimeSpan.FromSeconds(30);
+    }
+
     internal static bool BackupsShouldWait(TimeSpan sinceLaunch, int activeStorageRequests)
     {
         return activeStorageRequests > 0 || sinceLaunch < TimeSpan.FromSeconds(BackupStartupGraceSeconds);

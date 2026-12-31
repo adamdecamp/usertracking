@@ -43,8 +43,7 @@ internal sealed partial class PortableStorage
         {
             CommitJobRunResult result = RunCommitJobPass(systemId, options);
             times.Enter("ended");
-            if (result.Outcome == CommitJobRunOutcome.Completed)
-                KeepCommitEnding(result.Job, times);
+            KeepCommitEnding(result, times);
             return result;
         }
         finally

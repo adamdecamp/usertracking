@@ -36,6 +36,7 @@ internal static partial class PortableStorageTests
         RunCommitLateClosing(parent);
         RunCommitLateReaders(parent);
         RunCommitLateForeground(parent);
+        RunCommitLateCases(parent);
     }
 
     private static string LateBackupFolder(CommitJobFixture fixture)
@@ -653,6 +654,8 @@ internal static partial class PortableStorageTests
             {
                 job = StartCommitJob(storage, fixture);
                 CommitJobRunner runner = driven(storage);
+                bool early = false;
+                PortableStorage.BeforeCommitJobAuditForTests = id => early = runner.RecordsPublished;
                 PortableStorage.BeforeLateCopyForTests = copy =>
                 {
                     if (copy != "backup")
@@ -662,8 +665,10 @@ internal static partial class PortableStorageTests
                 };
                 // Log Off: no page session takes the lease back.
                 Assert(runner.Start(fixture.SystemId, job.JobId, job.MappedPath, false), "The runner starts.");
-                Assert(reached.WaitOne(60000), "The job reaches the backup.");
+                Assert(reached.WaitOne(60000) && !early, "The job reaches the backup.");
+                PortableStorage.BeforeCommitJobAuditForTests = null;
                 string shown = runner.StatusText();
+                Assert(runner.RecordsPublished, "The Exit question is the one for records that are in place.");
                 Assert(
                     Equals(RunnerStatus(runner, fixture.SystemId)["phase"], "marker-clear-pending")
                         && shown.Contains("are in the system folder. R.A.P.T.O.R. is finishing the Commit."),
@@ -701,6 +706,7 @@ internal static partial class PortableStorageTests
         finally
         {
             PortableStorage.BeforeLateCopyForTests = null;
+            PortableStorage.BeforeCommitJobAuditForTests = null;
             go.Set();
             entry.Delete();
         }

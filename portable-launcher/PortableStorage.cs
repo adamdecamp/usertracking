@@ -299,6 +299,9 @@ internal sealed partial class PortableStorage : IDisposable
         public byte[] CsvBytes;
         public DateTime QueuedUtc;
         public bool FailureReported;
+
+        // The records file a background Commit left this backup for, or null (PortableCommitLateNote.cs).
+        public string RecordsSha256;
     }
 
     private sealed class SyncJournalState
@@ -2884,6 +2887,8 @@ internal sealed partial class PortableStorage : IDisposable
             try
             {
                 AtomicReplace(manifestPath, restoredBytes, transaction);
+                // A backup that still waits has the records of before, which were backed up above.
+                DropWaitingBackup(systemId);
                 FailAfter("manifest-write-before-checksum");
                 WriteManifestChecksum(manifestPath, destinationHash, transaction);
                 SaveLocalManifestCache(
@@ -3196,6 +3201,7 @@ internal sealed partial class PortableStorage : IDisposable
                 pending.CsvBytes = csvBytes.ToArray();
             pending.QueuedUtc = DateTime.UtcNow;
             pending.FailureReported = false;
+            pending.RecordsSha256 = null;
             pendingBackups[systemId] = pending;
         }
     }
@@ -3220,15 +3226,15 @@ internal sealed partial class PortableStorage : IDisposable
         foreach (PendingBackupState pending in due)
         {
             // Nothing is written to a system folder whose start-up checks have not passed in this launcher run
-            // (PortableStartChecks.cs). The backup stays queued.
-            if (!StartChecksAllowWrites(pending.SystemId))
+            // (PortableStartChecks.cs), but for what a resumed Commit left. The backup stays queued.
+            if (!QueueMayWrite(pending))
                 continue;
             try
             {
                 lock (RootLock(pending.SystemId))
                 {
                     // The job writes a newer backup now, or queues it when that fails.
-                    if (LateCopiesRun(pending.SystemId))
+                    if (LateCopiesRun(pending.SystemId) || !BackupStillWanted(pending))
                         continue;
                     string root = Root(pending.SystemId),
                         manifest = SystemFile(root, ManifestFilename);

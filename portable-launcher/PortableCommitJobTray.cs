@@ -15,6 +15,8 @@ internal sealed partial class TrackerContext
 {
     private const string CommitJobExitQuestion =
         "Publishing is not finished. Exit anyway?\n\nR.A.P.T.O.R. stops the Commit at the next safe point and resumes it the next time you open R.A.P.T.O.R. on this computer. If another operator opens Full Access for this system first, the Commit stops and your changes stay in the local copy.";
+    private const string CommitJobLateExitQuestion =
+        "The records are in the system folder, but R.A.P.T.O.R. is still finishing the Commit. Exit anyway?\n\nR.A.P.T.O.R. stops at the next safe point and finishes the Commit the next time you open R.A.P.T.O.R. on this computer. If another operator opens Full Access for this system first, the backup of this Commit may be missing.";
     private readonly object commitJobRunnerGate = new object();
     private CommitJobRunner commitJobRunner;
     private System.Threading.Timer commitJobTrayTimer;
@@ -49,6 +51,39 @@ internal sealed partial class TrackerContext
     internal static bool LifecycleBusy(int activeStorageRequests, bool longOperationActive, bool commitJobActive)
     {
         return activeStorageRequests > 0 || longOperationActive || commitJobActive;
+    }
+
+    // At a shutdown the backups that wait are tried again while they fail, and R.A.P.T.O.R. closes without them once they
+    // have failed for as long as a shutdown may wait. A folder that cannot be written must not keep it open for good; the
+    // records are in the system folder, and the warning and the audit line of the Commit told of the missing backup.
+    // Under lifecycleGate.
+    private DateTime finalizationTriedUtc;
+    private DateTime? finalizationFailedUtc;
+
+    private bool FinalizationDue
+    {
+        get
+        {
+            return LauncherPolicy.FinalizationDue(shutdownFinalizationAttempts, DateTime.UtcNow - finalizationTriedUtc);
+        }
+    }
+
+    // One try ended. True when the shutdown may go on. A failure from before this shutdown does not count.
+    private bool FinalizationEnded(bool completed)
+    {
+        DateTime now = DateTime.UtcNow;
+        finalizationTriedUtc = now;
+        if (completed)
+            return true;
+        if (!finalizationFailedUtc.HasValue || finalizationFailedUtc < shutdownRequestedUtc)
+            finalizationFailedUtc = now;
+        if (now - finalizationFailedUtc.Value < ForcedShutdownLimit(shutdownReason))
+            return false;
+        Program.WriteLocalError(
+            "Closing without a waiting backup",
+            new IOException("The backup could not be written.")
+        );
+        return true;
     }
 
     private bool SessionInFullAccess()
@@ -260,7 +295,7 @@ internal sealed partial class TrackerContext
         }
         if (
             MessageBox.Show(
-                CommitJobExitQuestion,
+                CommitJobs.RecordsPublished ? CommitJobLateExitQuestion : CommitJobExitQuestion,
                 "R.A.P.T.O.R.",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning,

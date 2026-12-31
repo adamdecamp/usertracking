@@ -348,6 +348,8 @@ internal sealed partial class PortableStorage
             );
             FailAfter("restore-before-write");
             AtomicReplace(manifest, bytes, transaction);
+            // A backup that still waits has the records of before, which were backed up above.
+            DropWaitingBackup(systemId);
             FailAfter("manifest-write-before-checksum");
             WriteManifestChecksum(manifest, previous.Sha256, transaction);
             CommitCatalogRecoveryHeads(root, bytes, previous.Sha256, kept, transaction);

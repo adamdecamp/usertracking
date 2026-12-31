@@ -411,18 +411,6 @@ internal sealed partial class PortableStorage
         return line + texts.FirstOrDefault(item => line.Length + item.Length <= AuditActionLimit);
     }
 
-    // A completed job: its texts are not needed any more, and when this run wrote or found its line, what came after it
-    // is kept for the next line. A job that wrote no line leaves the times of the one before as they are.
-    private void KeepCommitEnding(CommitJob job, CommitTimes times)
-    {
-        lock (commitEndings)
-        {
-            commitTexts.Remove(job.JobId);
-            if (times.Reached("endAudit"))
-                commitEndings[job.SystemId] = new CommitEnding { JobId = job.JobId, Ticks = times.Ending() };
-        }
-    }
-
     private long[] TakeCommitEnding(string systemId)
     {
         lock (commitEndings)

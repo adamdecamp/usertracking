@@ -91,6 +91,16 @@ internal sealed partial class CommitJobRunner
         }
     }
 
+    // The records of the pending job are in the system folder; it only has to be finished.
+    internal bool RecordsPublished
+    {
+        get
+        {
+            lock (gate)
+                return active && (s3 != null || phase == "marker-clear-pending");
+        }
+    }
+
     internal static bool IsTerminal(string jobPhase)
     {
         return TerminalPhases.Contains(jobPhase ?? "", StringComparer.Ordinal);
