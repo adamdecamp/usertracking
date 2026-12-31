@@ -1517,15 +1517,9 @@ internal sealed partial class PortableStorage : IDisposable
             // the start-up checks have nothing older to check (PortableStartChecks.cs).
             if (firstRecords)
                 MarkStartChecksForNewRecords(systemId);
-            string destinationHash = Sha256Bytes(manifestBytes),
-                transaction = BeginTransaction(
-                    root,
-                    "manifest-write",
-                    manifest,
-                    manifest,
-                    firstRecords ? "" : TryFileHash(manifest),
-                    destinationHash
-                );
+            string sourceHash = firstRecords ? "" : RecordsHashBeforeWrite(manifest),
+                destinationHash = Sha256Bytes(manifestBytes),
+                transaction = BeginTransaction(root, "manifest-write", manifest, manifest, sourceHash, destinationHash);
             CommitStep("catalog");
             CatalogRecoveryHead previousCatalog = CaptureCatalogRecoveryHead(root, manifest);
             CommitStep("records");
@@ -1545,8 +1539,7 @@ internal sealed partial class PortableStorage : IDisposable
             }
             catch
             {
-                if (!String.Equals(TryFileHash(manifest), destinationHash, StringComparison.OrdinalIgnoreCase))
-                    CompleteTransaction(transaction);
+                DropUnneededRecordsJournal(transaction, manifest, sourceHash);
                 throw;
             }
             saved = database;
@@ -2255,7 +2248,8 @@ internal sealed partial class PortableStorage : IDisposable
                 RecordPublishedEvidence(
                     sharedRoot,
                     successfulPublications.Concat(ShareMoveReceipts(movePlan, sharedRoot, requestedDatabase)).ToList(),
-                    requestedDatabase
+                    requestedDatabase,
+                    requireLease
                 )
             );
             if (publicationFailures.Count > 0)
@@ -2784,12 +2778,13 @@ internal sealed partial class PortableStorage : IDisposable
                 current != null
                     ? CaptureCatalogRecoveryHead(Root(systemId), manifestPath)
                     : IntactEarlierHead(Root(systemId), destinationHash);
-            string transaction = BeginTransaction(
+            string sourceHash = RecordsHashBeforeWrite(manifestPath),
+                transaction = BeginTransaction(
                     Root(systemId),
                     "manifest-write",
                     manifestPath,
                     manifestPath,
-                    TryFileHash(manifestPath),
+                    sourceHash,
                     destinationHash
                 );
             FailAfter("restore-before-write");
@@ -2811,8 +2806,7 @@ internal sealed partial class PortableStorage : IDisposable
             }
             catch
             {
-                if (!String.Equals(TryFileHash(manifestPath), destinationHash, StringComparison.OrdinalIgnoreCase))
-                    CompleteTransaction(transaction);
+                DropUnneededRecordsJournal(transaction, manifestPath, sourceHash);
                 throw;
             }
             if (!keepLocalChanges)
@@ -2899,6 +2893,7 @@ internal sealed partial class PortableStorage : IDisposable
             directory = SupportDirectory(Root(systemId), "backup");
         if (!File.Exists(manifestPath))
             throw new FileNotFoundException("The current records file is missing.");
+        FinishRecordsBeforeCheck(systemId, manifestPath);
         string fullyVerifiedCatalogHash,
             storedMinimum;
         var clock = new StageClock();
@@ -8552,17 +8547,27 @@ internal sealed partial class PortableStorage : IDisposable
         throw new InvalidOperationException("Map the selected information system folder first.");
     }
 
+    // requireLease is asked again only after a repair, which can take long.
     private List<string> RecordPublishedEvidence(
         string root,
         List<PublicationEvidence> staged,
-        Dictionary<string, object> database
+        Dictionary<string, object> database,
+        Action requireLease
     )
     {
-        var recoveries = new List<string>();
+        var warnings = new List<string>();
         if (staged == null || staged.Count == 0)
-            return recoveries;
+            return warnings;
         string directory = SupportDirectory(root, PublicationDirectoryName);
-        Dictionary<string, Dictionary<string, object>> shardReferences = EnsurePublishedEvidenceShards(root);
+        ReceiptList list = ReadReceiptList(root);
+        var repair = new ReceiptRepair();
+        // The sections to write, by organization. They are written after everything that can fail was read.
+        Dictionary<string, Dictionary<string, Dictionary<string, object>>> sections = ReceiptSectionsToWrite(
+            root,
+            list,
+            database,
+            repair
+        );
         foreach (
             var group in staged.GroupBy(
                 item => PublicationOrganization(item.Relative),
@@ -8570,20 +8575,9 @@ internal sealed partial class PortableStorage : IDisposable
             )
         )
         {
-            string organization = group.Key;
-            var damaged = new List<string>();
-            var records = LoadPublishedEvidence(root, organization, damaged);
-            if (damaged.Count > 0)
-            {
-                records = RebuildPublishedEvidenceRecords(root, organization, database);
-                recoveries.Add(
-                    "Recovered the "
-                        + organization
-                        + " publication-receipt cache from "
-                        + records.Count.ToString(CultureInfo.InvariantCulture)
-                        + " verified database evidence reference(s) after its prior SHA-256 check failed. Evidence files and the master database were preserved."
-                );
-            }
+            Dictionary<string, Dictionary<string, object>> records;
+            if (!sections.TryGetValue(group.Key, out records))
+                sections[group.Key] = records = ReceiptsOf(root, list, group.Key, database, repair);
             foreach (PublicationEvidence item in group)
             {
                 var info = new FileInfo(item.Destination);
@@ -8615,16 +8609,24 @@ internal sealed partial class PortableStorage : IDisposable
                     { "publishedAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
                     { "publishedBy", actor },
                 };
+                repair.LeftOut.Remove(relative);
                 if (item.Unproven)
                     records[relative]["recovered"] = true;
             }
-            Dictionary<string, object> reference = WritePublishedEvidenceShard(directory, organization, records);
-            shardReferences[organization] = reference;
         }
-        WritePublishedEvidenceCatalog(directory, shardReferences);
-        return recoveries;
+        if (repair.Organizations.Count > 0)
+        {
+            requireLease();
+            warnings.AddRange(ReceiptRepairWarnings(repair));
+        }
+        foreach (var section in sections)
+            list.References[section.Key] = WritePublishedEvidenceShard(directory, section.Key, section.Value);
+        WritePublishedEvidenceCatalog(directory, list.References);
+        return warnings;
     }
 
+    // The entries of one organization, or of all. An entry whose section does not have the hash the list gives is checked
+    // against its file; with damagedOrganizations it is left out and its organization is added there instead.
     private Dictionary<string, Dictionary<string, object>> LoadPublishedEvidence(
         string root,
         string organization = null,
@@ -8632,162 +8634,29 @@ internal sealed partial class PortableStorage : IDisposable
     )
     {
         var result = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
-        string directory = Path.Combine(root, SystemDirectoryName, PublicationDirectoryName),
-            path = Path.Combine(directory, PublicationIndexFilename);
-        Dictionary<string, Dictionary<string, object>> references;
-        if (TryReadPublishedEvidenceCatalog(path, out references))
+        ReceiptList list = ReadReceiptList(root);
+        var unproven = new Dictionary<string, object[]>(StringComparer.OrdinalIgnoreCase);
+        foreach (KeyValuePair<string, Dictionary<string, object>> reference in list.References)
         {
-            IEnumerable<Dictionary<string, object>> selected = String.IsNullOrWhiteSpace(organization)
-                ? references.Values
-                : references
-                    .Where(item => String.Equals(item.Key, organization, StringComparison.OrdinalIgnoreCase))
-                    .Select(item => item.Value);
-            foreach (Dictionary<string, object> reference in selected)
-            {
-                string referencedOrganization = Convert.ToString(
-                    reference["organization"],
-                    CultureInfo.InvariantCulture
-                );
-                try
-                {
-                    LoadPublishedEvidenceShard(directory, reference, result);
-                }
-                catch (InvalidDataException)
-                {
-                    if (
-                        damagedOrganizations != null
-                        && !damagedOrganizations.Contains(referencedOrganization, StringComparer.OrdinalIgnoreCase)
-                    )
-                        damagedOrganizations.Add(referencedOrganization);
-                }
-                catch (FileNotFoundException)
-                {
-                    if (
-                        damagedOrganizations != null
-                        && !damagedOrganizations.Contains(referencedOrganization, StringComparer.OrdinalIgnoreCase)
-                    )
-                        damagedOrganizations.Add(referencedOrganization);
-                }
-                catch (DirectoryNotFoundException)
-                {
-                    if (
-                        damagedOrganizations != null
-                        && !damagedOrganizations.Contains(referencedOrganization, StringComparer.OrdinalIgnoreCase)
-                    )
-                        damagedOrganizations.Add(referencedOrganization);
-                }
-            }
-            return result;
+            if (!String.IsNullOrWhiteSpace(organization) && !SamePath(reference.Key, organization))
+                continue;
+            Dictionary<string, Dictionary<string, object>> proven = ProvenReceipts(root, reference.Value);
+            if (proven != null)
+                AddReceipts(result, proven);
+            else if (damagedOrganizations != null)
+                damagedOrganizations.Add(reference.Key);
+            else
+                unproven[reference.Key] = UnprovenReceipts(root, reference.Value);
         }
-        return LoadLegacyPublishedEvidence(path, organization);
-    }
-
-    private Dictionary<string, Dictionary<string, object>> EnsurePublishedEvidenceShards(string root)
-    {
-        string directory = SupportDirectory(root, PublicationDirectoryName),
-            catalogPath = Path.Combine(directory, PublicationIndexFilename);
-        Dictionary<string, Dictionary<string, object>> references;
-        if (TryReadPublishedEvidenceCatalog(catalogPath, out references))
-            return references;
-        references = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
-        Dictionary<string, Dictionary<string, object>> legacy = LoadLegacyPublishedEvidence(catalogPath, null);
-        foreach (
-            var group in legacy.Values.GroupBy(
-                item => PublicationOrganization(Convert.ToString(item["path"], CultureInfo.InvariantCulture)),
-                StringComparer.OrdinalIgnoreCase
-            )
-        )
-            references[group.Key] = WritePublishedEvidenceShard(
-                directory,
-                group.Key,
-                group.ToDictionary(
-                    item => Convert.ToString(item["path"], CultureInfo.InvariantCulture),
-                    item => item,
-                    StringComparer.OrdinalIgnoreCase
-                )
-            );
-        WritePublishedEvidenceCatalog(directory, references);
-        return references;
-    }
-
-    private bool TryReadPublishedEvidenceCatalog(
-        string path,
-        out Dictionary<string, Dictionary<string, object>> references
-    )
-    {
-        references = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            if (!File.Exists(path) || !File.Exists(path + ".sha256"))
-                return false;
-            byte[] bytes = ReadAllBytesWithRetry(path, SyncIndexLimit);
-            if (!VerifySidecarChecksum(path, bytes))
-                return false;
-            Dictionary<string, object> envelope = ObjectDictionary(
-                json.DeserializeObject(new UTF8Encoding(false, true).GetString(bytes))
-            );
-            if (
-                !envelope.ContainsKey("storageFormat")
-                || !String.Equals(
-                    Convert.ToString(envelope["storageFormat"], CultureInfo.InvariantCulture),
-                    PublicationIndexStorageFormat,
-                    StringComparison.Ordinal
-                )
-            )
-                return false;
-            object[] shards = ObjectArray(envelope["shards"]);
-            if (shards.Length > 1000)
-                return false;
-            foreach (object value in shards)
-            {
-                Dictionary<string, object> reference = ObjectDictionary(value);
-                string organization = ValidOrganizationName(
-                        Convert.ToString(reference["organization"], CultureInfo.InvariantCulture)
-                    ),
-                    file = Convert.ToString(reference["file"], CultureInfo.InvariantCulture),
-                    hash = Convert.ToString(reference["sha256"], CultureInfo.InvariantCulture);
-                if (
-                    !String.Equals(file, Path.GetFileName(file), StringComparison.Ordinal)
-                    || !file.StartsWith("published-", StringComparison.Ordinal)
-                    || !file.EndsWith(".json", StringComparison.Ordinal)
-                    || !IsSha256(hash)
-                )
-                    return false;
-                references[organization] = reference;
-            }
-            return true;
-        }
-        catch
-        {
-            references.Clear();
-            return false;
-        }
-    }
-
-    private Dictionary<string, Dictionary<string, object>> LoadLegacyPublishedEvidence(string path, string organization)
-    {
-        var result = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            if (!File.Exists(path) || !File.Exists(path + ".sha256"))
-                return result;
-            byte[] bytes = ReadAllBytesWithRetry(path, SyncIndexLimit);
-            if (!VerifySidecarChecksum(path, bytes))
-                return result;
-            Dictionary<string, object> envelope = ObjectDictionary(
-                json.DeserializeObject(new UTF8Encoding(false, true).GetString(bytes))
-            );
-            if (
-                !envelope.ContainsKey("items")
-                || Convert.ToInt32(envelope["version"], CultureInfo.InvariantCulture) != PublicationIndexVersion
-            )
-                return result;
-            LoadPublishedEvidenceItems(ObjectArray(envelope["items"]), organization, result);
-        }
-        catch
-        {
-            result.Clear();
-        }
+        if (list.Proven)
+            LoadPublishedEvidenceItems(list.Items, organization, result);
+        else if (damagedOrganizations != null)
+            damagedOrganizations.Add(organization ?? "");
+        else
+            AddUnlistedReceipts(root, list, unproven);
+        foreach (KeyValuePair<string, object[]> item in unproven)
+            if (String.IsNullOrWhiteSpace(organization) || SamePath(item.Key, organization))
+                AddReceipts(result, CheckedReceipts(root, item.Key, item.Value, null));
         return result;
     }
 
@@ -8872,7 +8741,7 @@ internal sealed partial class PortableStorage : IDisposable
         if (records.Count > 100000)
             throw new InvalidDataException("A published-evidence organization shard exceeds its safety limit.");
         string cleanOrganization = ValidOrganizationName(organization),
-            filename = "published-" + Sha256(cleanOrganization.ToUpperInvariant()).Substring(0, 20) + ".json",
+            filename = ReceiptSectionFile(cleanOrganization),
             shardDirectory = Path.Combine(directory, PublicationIndexShardDirectoryName),
             path = Path.Combine(shardDirectory, filename);
         Directory.CreateDirectory(shardDirectory);
@@ -8931,20 +8800,11 @@ internal sealed partial class PortableStorage : IDisposable
         if (bytes.LongLength > SyncIndexLimit)
             throw new InvalidDataException("The published-evidence catalog exceeds its size limit.");
         AtomicWrite(path, bytes);
+        FailAfter("receipt-list-before-checksum");
         AtomicWrite(
             path + ".sha256",
             Encoding.ASCII.GetBytes(Sha256Bytes(bytes) + "  " + PublicationIndexFilename + Environment.NewLine)
         );
-    }
-
-    private static bool VerifySidecarChecksum(string path, byte[] bytes)
-    {
-        string[] checksumParts = File.ReadAllText(path + ".sha256", Encoding.ASCII)
-            .Trim()
-            .Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
-        return checksumParts.Length == 2
-            && String.Equals(checksumParts[1], Path.GetFileName(path), StringComparison.Ordinal)
-            && String.Equals(checksumParts[0], Sha256Bytes(bytes), StringComparison.OrdinalIgnoreCase);
     }
 
     private static string PublicationOrganization(string relative)
@@ -10190,25 +10050,19 @@ internal sealed partial class PortableStorage : IDisposable
                     continue;
                 }
                 string currentHash = Sha256Bytes(File.ReadAllBytes(destination));
-                if (
-                    !String.IsNullOrEmpty(destinationHash)
-                    && String.Equals(currentHash, destinationHash, StringComparison.OrdinalIgnoreCase)
-                )
-                {
-                    WriteManifestChecksum(destination, currentHash);
-                    EnsureCatalogRecoveryHeads(root, destination);
-                    CompleteTransaction(path);
-                    continue;
-                }
-                if (
-                    !String.IsNullOrEmpty(sourceHash)
-                    && String.Equals(currentHash, sourceHash, StringComparison.OrdinalIgnoreCase)
-                )
+                if (!SamePath(currentHash, destinationHash) && SamePath(currentHash, sourceHash))
                 {
                     // Nothing was written yet, so the checksum is still the one of before. It is not written again:
                     // when a restore was replacing damaged records, that would make them pass as whole.
                     CompleteTransaction(path);
                     continue;
+                }
+                // This journal, or the one of a later write, may say that the records file is whole. That settles every
+                // journal of the records at once.
+                if (FinishRecordsJournals(root, destination))
+                {
+                    RecoverTransactions(root);
+                    return;
                 }
                 throw new InvalidDataException("An interrupted manifest transaction could not be reconciled safely.");
             }

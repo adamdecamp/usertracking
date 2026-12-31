@@ -116,7 +116,13 @@ internal sealed partial class PortableStorage
             candidates = RelabelMapCandidates(systemId, organization, requestedName, expected);
         if (candidates.Count == 0)
         {
-            foreach (Dictionary<string, object> receipt in LoadPublishedEvidence(sharedRoot, organization).Values)
+            foreach (
+                Dictionary<string, object> receipt in LoadPublishedEvidence(
+                    sharedRoot,
+                    organization,
+                    new List<string>()
+                ).Values
+            )
             {
                 string receiptPath = Convert.ToString(receipt["path"], CultureInfo.InvariantCulture),
                     receiptName = Path.GetFileName(receiptPath),

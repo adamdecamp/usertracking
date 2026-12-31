@@ -189,14 +189,10 @@ internal sealed partial class PortableStorage
         if (named.Contains(relative) || records.ContainsKey(relative) || IsLedgerOccupied(records, relative))
             return false;
         var damaged = new List<string>();
-        Dictionary<string, Dictionary<string, object>> references,
-            receipts;
+        Dictionary<string, Dictionary<string, object>> receipts;
         Dictionary<string, object> receipt;
         if (
-            !TryReadPublishedEvidenceCatalog(
-                Path.Combine(sharedRoot, SystemDirectoryName, PublicationDirectoryName, PublicationIndexFilename),
-                out references
-            )
+            !ReceiptListIsWhole(sharedRoot)
             || (receipts = LoadPublishedEvidence(sharedRoot, PublicationOrganization(relative), damaged)) == null
             || damaged.Count > 0
         )
