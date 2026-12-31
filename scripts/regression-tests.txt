@@ -283,3 +283,4 @@ tests/waiting-audit-on.test.ts
 tests/waiting-audit-wiring.test.ts
 tests/queued-move-answers.test.ts
 tests/commit-save-guard.test.ts
+tests/automatic-save.test.ts

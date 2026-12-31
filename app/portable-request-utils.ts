@@ -52,6 +52,19 @@ export class PortableStorageBusyError extends Error {
   }
 }
 
+/**
+ * The launcher refused a save because the file of a background Commit that could not start is still on this computer
+ * (409, LeftCommitJobMessage in PortableCommitJobLeftFile.cs). It is refused only until the file is gone, so the automatic
+ * save tries it again. The name stays 'Error', which errorDetail does not put before the message.
+ */
+export class LeftCommitJobError extends PortableStorageBusyError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'Error';
+  }
+}
+export const leftCommitJobRefusal = /^Nothing was saved: a background Commit could not start\b/;
+
 /** The launcher refused a change because a background Commit of this system is still publishing (409). */
 export class CommitInProgressError extends Error {
   constructor(message: string) {

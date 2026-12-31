@@ -31,7 +31,8 @@ const runner = readSource(new URL('../portable-launcher/PortableCommitJobRunner.
 const startup = readSource(new URL('../portable-launcher/PortableCommitJobStartup.cs', import.meta.url), 'utf8');
 const launcherTests = readSource(new URL('./PortableStorageTests.cs', import.meta.url), 'utf8');
 const raceTests = readSource(new URL('./PortableCommitJobRaceTests.cs', import.meta.url), 'utf8');
-const leaseSource = readSource(new URL('../portable-launcher/PortableCommitJobLease.cs', import.meta.url), 'utf8');
+const leaseSource = readSource(new URL('../portable-launcher/PortableCommitJobHandOver.cs', import.meta.url), 'utf8');
+const leftFile = readSource(new URL('../portable-launcher/PortableCommitJobLeftFile.cs', import.meta.url), 'utf8');
 const routeTests = readSource(new URL('./PortableCommitJobRoutesTests.cs', import.meta.url), 'utf8');
 const startSource = readSource(new URL('../app/application/background-commit-start.ts', import.meta.url), 'utf8');
 const logOffSource = readSource(new URL('../app/application/log-off-commit.ts', import.meta.url), 'utf8');
@@ -422,8 +423,11 @@ test('only a commit-start refusal the launcher marked falls back to the foregrou
   assert.equal(start.match(/R\.A\.P\.T\.O\.R\. commits in the foreground instead\./g)?.length, 3);
   assert.doesNotMatch(start, /kept in the local copy/);
   assert.doesNotMatch(tray + policy, /Commit Session again/);
-  // After the lease moved to the job: a job file that cannot be saved still counts as handed off, and a receipt that
-  // cannot be written after commit-start is logged, not answered as a failure.
+  // A job file that cannot be saved as handed over fails the hand-over, and one that then cannot be deleted is answered
+  // without the mark. A receipt that cannot be written after commit-start is logged, not answered as a failure.
+  assert.match(start, /catch \{ RequireNoLeftCommitJobAtStart\(systemId\);\s*throw;/);
+  assert.match(start, /RequireNoLeftCommitJobAtStart\(systemId\);\s*throw new CommitStartConflictException/);
+  assert.match(leftFile, /if \(refusal != null\)\s*throw new CommitStartConflictException\(refusal\);/);
   assert.match(
     leaseSource,
     /job\.Phase = "lease";\s*try\s*\{\s*SaveCommitJob\(job\);\s*\}\s*catch \(Exception error\)/

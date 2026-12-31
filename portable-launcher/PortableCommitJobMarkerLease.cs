@@ -266,6 +266,7 @@ internal sealed partial class PortableStorage
         try
         {
             InitializeLeaseFence(systemId, held);
+            ForgetLeftCommitLease(systemId);
             LeaseStage("lockDetails");
             WriteLeaseMetadata(held, false);
             LeaseStagesComplete();

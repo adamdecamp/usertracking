@@ -218,7 +218,11 @@ internal sealed partial class PortableStorage : IDisposable
 
     private sealed class HeldLease
     {
+        // Who holds the lease in this launcher: the page session, or the background Commit it was handed to.
         public string SessionId;
+
+        // The name the Full Access record in the system folder has for this lease. A hand-over leaves it as it is.
+        public string RecordSessionId;
         public FileStream Stream;
         public DateTime LastRenewedUtc;
         public long Generation;
@@ -1586,6 +1590,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     public string SaveSystemState(string systemId, byte[] bytes)
     {
+        RequireNoLeftCommit(systemId);
         if (bytes == null || bytes.LongLength <= 0 || bytes.LongLength > ManifestLimit * 2)
             throw new InvalidDataException("The combined records save is empty or exceeds the 100 MB safety limit.");
         Dictionary<string, object> envelope;
@@ -1773,6 +1778,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     private string PublishWorkspace(string systemId, byte[] bytes, Func<bool> leaseHeld, string sessionId)
     {
+        RequireNoLeftCommit(systemId);
         // The steps are for the times in the audit line (PortableCommitTimes.cs).
         CommitStep("preparation");
         Action requireLease = () =>
@@ -8526,6 +8532,7 @@ internal sealed partial class PortableStorage : IDisposable
     {
         if (held == null)
             return;
+        WithdrawLeftCommit(held);
         try
         {
             if (markReleased)

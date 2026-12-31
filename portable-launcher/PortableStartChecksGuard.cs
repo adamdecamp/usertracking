@@ -79,6 +79,8 @@ internal sealed partial class TrackerContext
         string target
     )
     {
+        if (await RefuseForLeftCommitJob(stream, systemId, action, method))
+            return true;
         // The handlers read "full" from the same first value of the request.
         string refusal = LauncherPolicy.StartChecksGated(action, method, OptionalQueryValue(target, "full"))
             ? storage.StartChecksRefusalText(systemId)

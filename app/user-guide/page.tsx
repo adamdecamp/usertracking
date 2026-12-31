@@ -1148,6 +1148,16 @@ export default function Guide() {
             Changes remain local until <b>Commit Session</b> saves them to the system folder. While a Commit runs, a
             change to a record is not saved, and R.A.P.T.O.R. says so. Make it again when the Commit has finished.
           </li>
+          <li>
+            Other operators cannot take Full Access while a Commit runs in the background. If R.A.P.T.O.R. closes before
+            the Commit finishes, it continues the next time you open R.A.P.T.O.R. on the same computer, unless someone
+            took Full Access in between. Then it stops, and your changes stay in the local copy.
+          </li>
+          <li>
+            If R.A.P.T.O.R. says that it cannot delete the file of a background Commit, another program may have the
+            file open. You cannot save or Commit until the file is gone. Try again in a minute. Changes saved before the
+            Commit are kept in the local copy.
+          </li>
           <li>Only changed files and changed organization data are written at each Commit.</li>
           <li>Successful files move to the local Complete area for manual review; nothing is deleted automatically.</li>
           <li>
