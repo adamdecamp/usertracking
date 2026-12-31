@@ -6,6 +6,7 @@ import {
   SaveDuringCommitError,
   savedBeforeCommitMessage
 } from '../app/application/commit-save-guard.ts';
+import {automaticSaveFailure} from '../app/application/automatic-save.ts';
 import {errorDetail} from '../app/error-utils.ts';
 import {PortableStorageBusyError} from '../app/portable-request-utils.ts';
 import {readSource} from './support/read-source.ts';
@@ -216,8 +217,13 @@ test('every save of records and every Commit of the page goes through the guard'
     "only the Commit's own saves"
   );
   // The automatic save tries again without using up its attempts while a Commit runs.
-  assert.match(page, /void save\(commitSaves\.running\(systemId\)\?attempt:attempt\+1\)/);
-  const refusal = new SaveDuringCommitError();
+  assert.match(page, /automaticSaveFailure\(error,attempt,commitSaves\.running\(systemId\)\)/);
+  assert.match(page, /void save\(failure\.nextAttempt\)/);
+  const refusal = new SaveDuringCommitError(),
+    during = automaticSaveFailure(refusal, 4, true),
+    after = automaticSaveFailure(refusal, 4, false);
+  assert.ok(during.kind === 'wait' && during.nextAttempt === 4);
+  assert.ok(after.kind === 'wait' && after.nextAttempt === 5);
   assert.ok(refusal instanceof PortableStorageBusyError, 'the automatic save waits and tries again');
   assert.equal(errorDetail(refusal), refusal.message, 'the operator reads the sentence only');
   assert.match(refusal.message, /this change was not saved/);

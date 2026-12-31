@@ -42,11 +42,17 @@ internal sealed partial class PortableStorage
         }
         LeaseStage(null);
         held.Generation = generation + 1;
+        held.RecordSessionId = held.SessionId;
+        WriteLeaseRecord(path, held.Generation, held.RecordSessionId);
+    }
+
+    private void WriteLeaseRecord(string path, long generation, string sessionId)
+    {
         var next = new Dictionary<string, object>
         {
             { "version", LeaseFenceVersion },
-            { "generation", held.Generation },
-            { "sessionId", held.SessionId },
+            { "generation", generation },
+            { "sessionId", sessionId },
             { "actor", actor },
             { "computer", Environment.MachineName },
             { "createdAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
@@ -65,6 +71,8 @@ internal sealed partial class PortableStorage
         return state == LeaseFenceState.Current;
     }
 
+    // Compared with the name the fence was written with (RecordSessionId), which stays the page session's while a
+    // background Commit holds the lease.
     // Lost means certain: the lock handle is closed, or the fence names another session or generation. A read that
     // fails (share unreachable, file busy, partial record) is Unknown, never Lost. A missing fence is Unknown too:
     // File.Exists is also false after a transient share or permission error, and the fence is only ever replaced,
@@ -117,7 +125,7 @@ internal sealed partial class PortableStorage
             reason = "unreadable";
             return LeaseFenceState.Unknown;
         }
-        if (generation != held.Generation || !String.Equals(sessionId, held.SessionId, StringComparison.Ordinal))
+        if (generation != held.Generation || !String.Equals(sessionId, held.RecordSessionId, StringComparison.Ordinal))
         {
             reason = "taken-over";
             return LeaseFenceState.Lost;
