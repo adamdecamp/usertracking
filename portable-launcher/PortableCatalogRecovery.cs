@@ -76,7 +76,8 @@ internal sealed partial class PortableStorage
         string headsPath = CatalogHeadsPath(root);
         try
         {
-            if (File.Exists(headsPath))
+            // Asked only when the caller knows no earlier records.
+            if (previous == null && File.Exists(headsPath))
             {
                 Dictionary<string, object> existing = ObjectDictionary(
                         json.DeserializeObject(ReadText(headsPath, CatalogHeadsLimit))

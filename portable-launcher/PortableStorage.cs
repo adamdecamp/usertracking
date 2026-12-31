@@ -1034,8 +1034,13 @@ internal sealed partial class PortableStorage : IDisposable
 
     private string ReadManifestOptimized(string root, string path, out bool cacheHit)
     {
+        return ReadManifestOptimized(root, path, ReadManifestChecksumHash(path, true), out cacheHit);
+    }
+
+    // expectedHash: what the checksum file says, read just before; null when there is none.
+    private string ReadManifestOptimized(string root, string path, string expectedHash, out bool cacheHit)
+    {
         cacheHit = false;
-        string expectedHash = ReadManifestChecksumHash(path, true);
         ManifestCacheRecord cached = ReadLocalManifestCacheRecord(root);
         if (
             cached != null
@@ -1336,12 +1341,9 @@ internal sealed partial class PortableStorage : IDisposable
                 intact = found && String.Equals(TryFileHash(path), hash, StringComparison.OrdinalIgnoreCase);
             if (found && !intact && !replaceDamaged)
                 throw new InvalidDataException("An existing records section failed its SHA-256 integrity check.");
+            // AtomicWrite reads the section back and compares its SHA-256 before it returns.
             if (!intact)
-            {
                 AtomicWrite(path, bytes);
-                if (!String.Equals(TryFileHash(path), hash, StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("A records section failed SHA-256 verification after it was written.");
-            }
             references.Add(
                 new Dictionary<string, object>
                 {
@@ -1478,11 +1480,13 @@ internal sealed partial class PortableStorage : IDisposable
                 manifest = SystemFile(root, ManifestFilename);
             RecoverTransactions(root);
             bool manifestFound = File.Exists(manifest);
+            string checkedHash = null;
             if (manifestFound)
             {
                 // Records that cannot be read are never written over: any error here stops the save.
                 bool cacheHit;
-                string existingText = ReadManifestOptimized(root, manifest, out cacheHit);
+                checkedHash = ReadManifestChecksumHash(manifest, true);
+                string existingText = ReadManifestOptimized(root, manifest, checkedHash, out cacheHit);
                 Dictionary<string, object> existing = ValidateDatabase(existingText);
                 if (String.Equals(StateHash(existing), requestedStateHash, StringComparison.OrdinalIgnoreCase))
                 {
@@ -1517,11 +1521,13 @@ internal sealed partial class PortableStorage : IDisposable
             // the start-up checks have nothing older to check (PortableStartChecks.cs).
             if (firstRecords)
                 MarkStartChecksForNewRecords(systemId);
-            string sourceHash = firstRecords ? "" : RecordsHashBeforeWrite(manifest),
+            RecordsInPlace inPlace = firstRecords ? new RecordsInPlace() : ReadRecordsInPlace(manifest);
+            string sourceHash = inPlace.Sha256,
                 destinationHash = Sha256Bytes(manifestBytes),
                 transaction = BeginTransaction(root, "manifest-write", manifest, manifest, sourceHash, destinationHash);
+            FailAfter("records-journal");
             CommitStep("catalog");
-            CatalogRecoveryHead previousCatalog = CaptureCatalogRecoveryHead(root, manifest);
+            CatalogRecoveryHead previousCatalog = CaptureCatalogRecoveryHead(root, manifest, inPlace, checkedHash);
             CommitStep("records");
             try
             {
@@ -9869,10 +9875,13 @@ internal sealed partial class PortableStorage : IDisposable
             { "destinationHash", destinationHash ?? "" },
             { "state", "prepared" },
         };
-        AtomicWrite(
-            Path.Combine(directory, StorageTransactionPendingFilename),
-            Encoding.ASCII.GetBytes("1" + Environment.NewLine)
-        );
+        // The flag is only read in the local copy. One that an earlier release left in the system folder goes with the
+        // last journal, as in the local copy (RefreshTransactionPendingMarker).
+        if (!IsSharedRoot(root))
+            AtomicWrite(
+                Path.Combine(directory, StorageTransactionPendingFilename),
+                Encoding.ASCII.GetBytes("1" + Environment.NewLine)
+            );
         AtomicWrite(path, Encoding.UTF8.GetBytes(json.Serialize(value)));
         return path;
     }

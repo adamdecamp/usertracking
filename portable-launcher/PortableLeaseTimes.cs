@@ -155,6 +155,8 @@ internal sealed partial class PortableStorage
     // Called after the step that put the record in place, never before it.
     private static void FencePlaced(string way)
     {
+        if (way == "move")
+            CommitFileStage("new");
         if (fenceWriteTimes != null)
             fenceWriteTimes.PlacedBy = way;
     }

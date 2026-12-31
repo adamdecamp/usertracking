@@ -12,7 +12,7 @@ import {lastLogonFromAudit} from '../app/last-logon-utils.ts';
 // the page only takes the longest text that fits. Synthetic lines only.
 const steps =
     'start 1.1, preparation 0.4, start-up checks 0.0, lock 0.0, records check 2.2, marker 0.0, moves 0.0, documents 22.5, receipts 54.6, sections 18.2, records 72.8, catalog 54.6, backup 54.6, audit 14.2, finish 0.5',
-  full = `; COMMIT TIMES: total 295.7 s (${steps}); 13 small files 236.6 (write 48.1, replace 175.5, read back 13.0, rest 0.0)`,
+  full = `; COMMIT TIMES: total 295.7 s (${steps}); 13 small files 236.6 (write 48.1, 6 new 81.0, 7 replaced 94.5, read back 13.0, rest 0.0)`,
   short = '; COMMIT TIMES: total 295.7 s (records 72.8, rest 222.9)',
   total = '; COMMIT TIMES: total 295.7 s',
   texts = [full, short, total],

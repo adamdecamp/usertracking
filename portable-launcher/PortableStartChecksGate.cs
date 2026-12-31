@@ -263,7 +263,7 @@ internal sealed partial class PortableStorage
         RecoverTransactions(sharedRoot);
         string expected = ReadManifestChecksumHash(sharedManifest, false);
         bool cacheHit;
-        ReadManifestOptimized(sharedRoot, sharedManifest, out cacheHit);
+        ReadManifestOptimized(sharedRoot, sharedManifest, expected, out cacheHit);
         // The recent check was accepted on the checksum file's text and the catalog's length and time. The
         // catalog's bytes are hashed here, so a catalog changed without those moving is still refused.
         if (

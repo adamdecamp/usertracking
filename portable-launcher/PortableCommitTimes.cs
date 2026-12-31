@@ -104,7 +104,10 @@ internal sealed partial class PortableStorage
         private long since;
 
         // The files AtomicWrite put in the system folder: how many, the time for them, and the parts of it by stage.
+        // newFiles are those among them under a name that was not there yet; their placing is timed apart ("new").
         private int files;
+        private int newFiles;
+        private bool newName;
         private long fileTicks;
         private long fileStart;
         private long fileStageSince;
@@ -160,7 +163,20 @@ internal sealed partial class PortableStorage
                 return;
             // A try that failed ends its stage first, so only a write that was read back and matched comes here.
             if (fileStage == "readBack" && next == "tidyUp")
+            {
                 files++;
+                if (newName)
+                    newFiles++;
+            }
+            // The file was moved to a name that was not there yet: the whole running stage was that of a new file.
+            if (next == "new")
+            {
+                newName = true;
+                fileStage = next;
+                return;
+            }
+            if (next == "write")
+                newName = false;
             long now = Stopwatch.GetTimestamp();
             if (fileStage != null)
                 fileStages[fileStage] = Of(fileStages, fileStage) + now - fileStageSince;
@@ -206,13 +222,23 @@ internal sealed partial class PortableStorage
                 parts =
                     " (write "
                     + Seconds(Of(fileStages, "write"))
-                    + ", replace "
+                    + ", "
+                    + newFiles.ToString(CultureInfo.InvariantCulture)
+                    + " new "
+                    + Seconds(Of(fileStages, "new"))
+                    + ", "
+                    + (files - newFiles).ToString(CultureInfo.InvariantCulture)
+                    + " replaced "
                     + Seconds(Of(fileStages, "replace"))
                     + ", read back "
                     + Seconds(Of(fileStages, "readBack"))
                     + ", rest "
                     + Seconds(
-                        fileTicks - Of(fileStages, "write") - Of(fileStages, "replace") - Of(fileStages, "readBack")
+                        fileTicks
+                            - Of(fileStages, "write")
+                            - Of(fileStages, "new")
+                            - Of(fileStages, "replace")
+                            - Of(fileStages, "readBack")
                     )
                     + ")";
             string[] shortestFirst = Steps.OrderBy(name => Ticks(name)).ToArray();

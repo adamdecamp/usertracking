@@ -82,6 +82,13 @@ internal sealed partial class PortableStorage
             sharedFolderRoots.Add(root);
     }
 
+    // True for a mapped system folder itself, false for the local copy.
+    private static bool IsSharedRoot(string root)
+    {
+        lock (ensuredFolderGate)
+            return sharedFolderRoots.Contains(root);
+    }
+
     // Creates a directory unless it is on a mapped system folder and was created moments ago. Local folders are
     // always created, because recovery can move the local copy away during a session.
     private static void EnsureDirectory(string directory)
