@@ -34,6 +34,31 @@ internal static partial class PortableStorageTests
             : new string[0];
     }
 
+    // The same count while another thread may be writing to the log: the read does not stand in the way of the write,
+    // and a last line that is not finished yet does not count.
+    private static int LoggedSoFar(MoveFixture fixture, string start)
+    {
+        string directory = Path.Combine(fixture.Shared, "System", "Audit Logs");
+        int count = 0;
+        foreach (string path in Directory.GetFiles(directory, "audit-*.jsonl"))
+            using (
+                var stream = new FileStream(
+                    path,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete
+                )
+            )
+            using (var reader = new StreamReader(stream))
+            {
+                string text = reader.ReadToEnd();
+                count += text.Substring(0, text.LastIndexOf('\n') + 1)
+                    .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Count(line => ((string)Decode(line)["action"]).StartsWith(start, StringComparison.Ordinal));
+            }
+        return count;
+    }
+
     private static int Logged(MoveFixture fixture, string start)
     {
         return AuditActions(fixture).Count(action => action.StartsWith(start, StringComparison.Ordinal));
