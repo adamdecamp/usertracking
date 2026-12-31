@@ -142,7 +142,11 @@ test('the launcher reads a file once to organize it and skips the reread after a
     storage,
     /string sourceHash = Sha256Bytes\(sourceBytes\), transaction = BeginTransaction\(root, "organize"/
   );
-  assert.equal((storage.match(/!MoveKeepsContents\(root, /g) ?? []).length, 5);
+  // The two moves of Archive preflight are one method now, in its own file.
+  const retention = readSource('portable-launcher/PortableRetentionQueue.cs', 'utf8');
+  assert.equal((storage.match(/!MoveKeepsContents\(root, /g) ?? []).length, 3);
+  assert.equal((retention.match(/!MoveKeepsContents\(root, /g) ?? []).length, 1);
+  assert.equal((retention.match(/MoveRetentionAtOnce\(root, /g) ?? []).length, 2);
   assert.match(
     storage,
     /if \(String\.Equals\(from, to, StringComparison\.OrdinalIgnoreCase\)\) return true;return !IsNetworkRoot\(root\) && String\.Equals\(Path\.GetPathRoot\(from\), Path\.GetPathRoot\(to\), StringComparison\.OrdinalIgnoreCase\) && !ThroughReparsePoint\(from\) && !ThroughReparsePoint\(to\);/

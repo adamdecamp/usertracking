@@ -128,6 +128,7 @@ tests/performance-budget.test.ts
 tests/system-commit-service.test.ts
 tests/next-item-due.test.ts
 tests/runtime-contract-fuzz.test.ts
+tests/archive-preflight.test.ts
 tests/architecture-boundaries.test.ts
 tests/security-workflow.test.ts
 tests/build-gate-once.test.ts

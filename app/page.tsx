@@ -414,6 +414,12 @@ import {
 } from './application/last-results';
 import {createKeyedSerialQueue} from './application/keyed-serial-queue';
 import {
+  preflightQueuedMoves,
+  preflightSummary,
+  unacceptedFormatRejections,
+  writePreflightAudits
+} from './application/archive-preflight';
+import {
   followOrganizedFile,
   heldMovesNote,
   organizingEvidenceDetail,
@@ -3665,24 +3671,10 @@ export default function Home() {
         retention = await processReworkRetention(h, controller.signal, forceFull, organization, legacyImport);
       }
       throwIfSyncCancelled(controller.signal);
-      const retentionAudits = [
-        ...retention.moved.map(
-          item =>
-            `${item.bucket === 'Unaccepted File Format' ? 'UNACCEPTED FILE FORMAT' : 'ARCHIVE PREFLIGHT'}: ${item.source} moved to ${item.archived}; evidence date ${item.evidenceDate}; destination ${item.bucket}; filename preserved`
-        ),
-        ...(retention.compressed ?? []).map(
-          item =>
-            `ARCHIVE COMPRESSION: ${item.source} converted to verified one-PDF ZIP ${item.compressed}; source PDF removed after ZIP verification`
-        ),
-        ...(retention.preserved ?? [])
-          .filter(item => !item.auditRecorded)
-          .map(
-            item =>
-              `PRESERVE OPERATOR-MARKED INCOMPLETE EVIDENCE: ${item.source}; SHA-256 ${item.sha256}; reason ${item.reason}`
-          ),
-        ...retention.errors.map(item => errorAuditAction(`Archive preflight failed for ${item.path}.`, item.message))
-      ];
-      if (retentionAudits.length) warnAuditFailure(await appendAudits(retentionAudits, sourceSystem.id));
+      run.queued(preflightQueuedMoves(retention.moved));
+      await writePreflightAudits(retention, async (lines, atOnce) =>
+        warnAuditFailure(await appendAudits(lines, sourceSystem.id, atOnce))
+      );
       updateProcessing(
         'Discovering and Validating Files',
         0,
@@ -3739,14 +3731,7 @@ export default function Home() {
           : [];
       if (scanResult.runId) syncRunIds.push(scanResult.runId);
       if (portablePipelineDiagnostics) console.info('R.A.P.T.O.R. Sync performance', portablePipelineDiagnostics);
-      for (const moved of retention.moved)
-        if (moved.bucket === 'Unaccepted File Format')
-          scanResult.rejected.push({
-            filename: moved.source.split('/').pop() ?? moved.source,
-            path: moved.archived,
-            reason:
-              'Unaccepted File Format: only PDF evidence or a ZIP containing exactly one PDF is accepted. The file was renamed with REWORK_ in its organization folder.'
-          });
+      scanResult.rejected.push(...unacceptedFormatRejections(retention.moved));
       for (const error of retention.errors)
         scanResult.rejected.push({
           filename: error.path.split('/').pop() ?? error.path,
@@ -5434,9 +5419,6 @@ export default function Home() {
           contentDuplicates,
           identityConflicts
         },
-        retentionSummary = retention.moved.length
-          ? ` Archive check moved ${retention.moved.length} administrative or misplaced file${retention.moved.length === 1 ? '' : 's'}. File age alone did not remove any evidence.`
-          : '',
         retentionModeSummary =
           retention.dailyFullSweep === false
             ? ` The daily Archive check already ran; ${retention.unchangedSkipped ?? 0} unchanged file${retention.unchangedSkipped === 1 ? ' was' : 's were'} skipped.`
@@ -5457,7 +5439,7 @@ export default function Home() {
         externalSummary = externalSharedAdditions.length
           ? ` Warning: ${externalSharedAdditions.length} file${externalSharedAdditions.length === 1 ? ' in the system folder has' : 's in the system folder have'} no record of being added through R.A.P.T.O.R.`
           : '',
-        scanSummary = `${modeLabel} (${scopeLabel}): ${scanResult.scanned} file${scanResult.scanned === 1 ? '' : 's'} found in ${(scanDurationMs / 1000).toFixed(1)} seconds; ${scanResult.unchanged} unchanged and skipped; ${scanResult.validated} new or changed and checked; ${scanResult.ignored} non-evidence file${scanResult.ignored === 1 ? '' : 's'} ignored.${retentionModeSummary}${reworkSummary}${retentionSummary}${preservationSummary}${promotionSummary}${run.summary()}${encryptedSummary}${externalSummary}`;
+        scanSummary = `${modeLabel} (${scopeLabel}): ${scanResult.scanned} file${scanResult.scanned === 1 ? '' : 's'} found in ${(scanDurationMs / 1000).toFixed(1)} seconds; ${scanResult.unchanged} unchanged and skipped; ${scanResult.validated} new or changed and checked; ${scanResult.ignored} non-evidence file${scanResult.ignored === 1 ? '' : 's'} ignored.${retentionModeSummary}${reworkSummary}${preflightSummary(retention.moved)}${preservationSummary}${promotionSummary}${run.summary()}${encryptedSummary}${externalSummary}`;
       const hasReviewItems = !!(
         candidates.length ||
         archiveCandidates.length ||

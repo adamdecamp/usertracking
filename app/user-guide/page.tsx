@@ -801,7 +801,8 @@ export default function Guide() {
           <li>
             Ambiguous, unidentified, incomplete, or invalid active files are listed under Rework Corrections in the Sync
             review and are marked REWORK in their organization folder when you select them there. Files in unaccepted
-            formats are marked REWORK by Sync itself, with no selection.
+            formats are marked REWORK by Sync itself, with no selection. Those that a Full Rescan finds on the system
+            folder get the new name at the next Commit.
           </li>
           <li>
             Ambiguous dates, multiple possible document types, identity conflicts, duplicate content under another
@@ -867,6 +868,18 @@ export default function Guide() {
             file is not made, and the reason given is &quot;An earlier move of this file still waits for Commit. Commit
             first, then run Sync again.&quot; That file is listed under Rejected Files in the Sync review, and the
             review can propose its document as Missing although the file exists.
+          </li>
+          <li>
+            <b>Archive check of a Full Rescan:</b> A Full Rescan first looks for files that belong elsewhere: disabled
+            SAARs, SAARs in another Archive folder than the SAAR Archive, files in the Superseded folder that are less
+            than five years old, and files in an unaccepted format. When R.A.P.T.O.R. is opened from its Windows
+            launcher in Full Access, it queues these moves, and the files move on the system folder at the next Commit.
+            If a user record names the file, the move also waits until you apply or discard the Sync review: the next
+            Commit then makes it when the records no longer name the file at its old place, and cancels it when they
+            still do. A ZIP outside the Archive folders whose name starts with REWORK is not changed; its PDF is
+            extracted into the local copy, where the next Daily Sync lists it. It is not extracted again while the local
+            copy or the system folder already has that PDF. Files outside the Organizations folder (older folder
+            layouts) still move at once.
           </li>
           <li>Document-type subfolders cannot be selected as independent Sync scopes.</li>
         </ul>

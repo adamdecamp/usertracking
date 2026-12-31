@@ -224,7 +224,8 @@ export function followOrganizedFile<T extends {artifacts: Artifact[]}>(users: T[
  * waits for Commit, for `PendingSync.queuedMoves`. `audits` are the lines not written yet: each group of steps writes
  * them when it ends (`write`), and the Sync once more in the end, so a stop in between loses none. `archived` takes the
  * line of a flattened SAAR and, when its archive waits for Commit, the path it had. Such a file is counted once, also when
- * it was renamed before; Apply does not record it, so it is not in `PendingSync.queuedMoves`.
+ * it was renamed before; Apply does not record it, so it is not in `PendingSync.queuedMoves`. `queued` takes the moves
+ * that Archive preflight queued before the scan: a disabled user's record follows its file, and Apply checks it.
  *
  * The launcher answers with a collision for a name that a waiting move still has on the system folder. When the move is
  * one of this run, the two files will not share a name after the Commit, so there is nothing to decide: `waitsForName`
@@ -247,6 +248,12 @@ export function syncRunMoves<Item extends {path: string}, Result extends MoveRes
     };
   return {
     audits,
+    queued: (moves: readonly {from: string; to: string}[]) => {
+      for (const {from, to} of moves) {
+        leaves(from);
+        queued.set(pathKey(to), to);
+      }
+    },
     apply: (item: Item, result: Result) => {
       if (!result.collisionPath) {
         if (result.queued && !result.cancelled) leaves(item.path);

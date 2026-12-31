@@ -40,7 +40,6 @@ function launcher(answer: (body: Body, call: number) => void = () => undefined) 
 const atOnce: Record<string, string> = {
   'ACCESS MODE SWITCH': 'a session',
   'ARCHIVE COMPRESSION': 'file work',
-  'ARCHIVE PREFLIGHT': 'file work',
   'CLEAR REWORK MARKER': 'file work',
   'COLLISION REVIEW': 'file work',
   'COMMIT LOCAL WORKSPACE': 'a Commit',
@@ -77,7 +76,6 @@ const atOnce: Record<string, string> = {
   'SET UP SYSTEM': 'a session',
   'SYNC DOCUMENT RENAMER': 'file work',
   'SYSTEM FOLDER CHANGE': 'a session',
-  'UNACCEPTED FILE FORMAT': 'file work',
   'UNARCHIVE EVIDENCE': 'file work',
   'VERIFY STORAGE': 'a check'
 };

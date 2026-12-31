@@ -1249,7 +1249,14 @@ export function browserRootControlFilename(name: string) {
   ].some(Boolean);
 }
 export type ReworkRetentionResult = {
-  moved: {source: string; archived: string; bucket: string; evidenceDate: string}[];
+  moved: {
+    source: string;
+    archived: string;
+    bucket: string;
+    evidenceDate: string;
+    /** The system folder did not change: the file moves at Commit, or its PDF is in the local copy. */
+    queued?: boolean | undefined;
+  }[];
   compressed: {source: string; compressed: string}[];
   deleted: {source: string; sha256: string; reason: string; auditRecorded?: boolean | undefined}[];
   preserved: {source: string; sha256: string; reason: string; auditRecorded?: boolean | undefined}[];

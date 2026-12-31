@@ -184,7 +184,7 @@ export type PendingSync = {
   collisionCandidates: CollisionCandidate[];
   newUsers: SyncNewUser[];
   disabledStatusUpdates: DisabledStatusUpdate[];
-  /** DISABLED SAARs this Sync's Archive preflight moved to a SAAR Archive (archived path and filename). */
+  /** DISABLED SAARs this Sync's Archive preflight moved, or queued to move at Commit, to a SAAR Archive (archived path and filename). */
   preflightDisabledSaars?: {path: string; filename: string}[] | undefined;
   reactivationCandidates: ReactivationCandidate[];
   unmatched: string[];
