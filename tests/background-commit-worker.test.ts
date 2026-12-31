@@ -87,7 +87,16 @@ test('every lease check inside the background publish is OwnsLease, the real fen
   );
   assert.match(
     publish,
-    /requireLease\(\);\s*var commitFileWarnings[^]*?SaveSharedSystemState\(systemId, bytes, commitFileWarnings\)/
+    /requireLease\(\);\s*if \(beside != null\) beside\.ThrowIfFailed\(\);\s*resultText = [^]*?SaveSharedSystemState\(systemId, bytes, commitFileWarnings, beside\)/
+  );
+  // Once more when every file written side by side is there, straight before the records file.
+  assert.match(
+    storage,
+    /if \(beside != null\) beside\.JoinBeforeRecords\(transaction\);\s*CommitStep\("records"\);\s*try \{ AtomicReplace\(manifest, manifestBytes, transaction\);/
+  );
+  assert.match(
+    readFileSync(new URL('../portable-launcher/PortableCommitBeside.cs', import.meta.url), 'utf8'),
+    /void JoinBeforeRecords\(string journal\)\s*\{\s*try\s*\{\s*Join\(\);\s*requireLease\(\);\s*\}/
   );
   assert.match(publish, /throw new PublicationLeaseLostException\(\)/);
 });

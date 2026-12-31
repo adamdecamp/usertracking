@@ -15,9 +15,9 @@ internal static partial class PortableStorageTests
 {
     private static readonly Regex CommitTimesText = new Regex(
         @"^; COMMIT TIMES(?<later> \(resumed, last run only\))?: total (?<total>\d+\.\d) s"
-            + @"(?: \((?<steps>[^()]+)\)(?:; (?<files>\d+) small files (?<time>\d+\.\d)"
+            + @"(?: \((?<steps>[^()]+)\))?(?:; side by side: (?<beside>[^;]+))?(?:; (?<files>\d+) small files (?<time>\d+\.\d)(?<added> added up)?"
             + @"(?: \(write (?<write>\d+\.\d), (?<new>\d+) new (?<placed>\d+\.\d), (?<replaced>\d+) replaced (?<replace>\d+\.\d), read back (?<read>\d+\.\d), rest (?<rest>\d+\.\d)\)"
-            + @"(?:; after the last COMMIT line: audit (?<audit>\d+\.\d), marker (?<marker>\d+\.\d), lock (?<lock>\d+\.\d)(?:, backup (?<backup>\d+\.\d))?)?)?)?)?$",
+            + @"(?:; after the last COMMIT line: audit (?<audit>\d+\.\d), marker (?<marker>\d+\.\d), lock (?<lock>\d+\.\d)(?:, backup (?<backup>\d+\.\d))?)?)?)?$",
         RegexOptions.CultureInvariant
     );
 
@@ -82,6 +82,7 @@ internal static partial class PortableStorageTests
         BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance;
         Type type = typeof(PortableStorage).GetNestedType("CommitTimes", BindingFlags.NonPublic);
         string[] names = (string[])type.GetField("Steps", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+        double[] beside = null;
         Func<bool, bool, double[], double[], long[], string[]> texts = (background, later, steps, file, ending) =>
         {
             object times = Activator.CreateInstance(
@@ -105,6 +106,16 @@ internal static partial class PortableStorageTests
             stages["replace"] = ticks(file[2]);
             stages["readBack"] = ticks(file[3]);
             stages["new"] = ticks(file[6]);
+            if (beside != null)
+                type.GetField("beside", hidden)
+                    .SetValue(
+                        times,
+                        new List<KeyValuePair<string, long>>
+                        {
+                            new KeyValuePair<string, long>("receipts", ticks(beside[0])),
+                            new KeyValuePair<string, long>("sections", ticks(beside[1])),
+                        }
+                    );
             return (string[])
                 type.GetMethod("Texts", hidden)
                     .Invoke(
@@ -150,33 +161,59 @@ internal static partial class PortableStorageTests
                 && page.Last() == "; COMMIT TIMES: total 317.9 s",
             "Every text reads the same way, down to the total alone."
         );
-        // A computer that slept for weeks inside every step, and a Commit of very many files.
-        double[] weeks = Enumerable.Repeat(9999999.9, names.Length).ToArray();
-        string[] longest = texts(
-            true,
-            true,
-            weeks,
-            new[] { 999999, 9999999.9, 9999999.9, 9999999.9, 9999999.9, 499999, 9999999.9 },
-            new long[] { 9999999, 9999999, 9999999, 9999999 }
+        // Two other threads wrote files too. The steps and the total stay those of the Commit's own thread.
+        beside = new[] { 54.6, 18.2 };
+        string[] shared = texts(true, false, usual, files, new long[] { 14, 5, 19, 0 });
+        Assert(
+            shared[0] == job[0].Replace("finish 0.5)", "finish 0.5); side by side: receipts 54.6, sections 18.2"),
+            "The line says what was written beside the steps. " + shared[0]
         );
-        foreach (int room in new[] { 278, 200, 100, 60 })
+        Assert(
+            shared.All(item => CommitTimesText.IsMatch(item))
+                && shared
+                    .Take(shared.Length - 1)
+                    .All(item => item.Contains("; side by side: receipts 54.6, sections 18.2"))
+                && shared.Last() == "; COMMIT TIMES: total 317.9 s"
+                && shared.First(item => item.Length <= 278).Contains(" small files 255.1 ("),
+            "It says so in every text but the shortest. " + shared.First(item => item.Length <= 278)
+        );
+        shared = texts(true, false, usual, new[] { 14, 151.8, 108, 14, 0.3, 8, 81 }, null);
+        Assert(
+            shared[0].Contains("; 14 small files 355.1 added up (write 151.8"),
+            "Files that took longer than the Commit, as they were written at the same time, are said to be added up. "
+                + shared[0]
+        );
+        // A computer that slept for weeks inside every step, and a Commit of very many files.
+        foreach (double[] helpers in new[] { null, new[] { 9999999.9, 9999999.9 } })
         {
-            string text = longest.FirstOrDefault(item => item.Length <= room);
+            beside = helpers;
+            double[] weeks = Enumerable.Repeat(9999999.9, names.Length).ToArray();
+            string[] longest = texts(
+                true,
+                true,
+                weeks,
+                new[] { 999999, 9999999.9, 9999999.9, 9999999.9, 9999999.9, 499999, 9999999.9 },
+                new long[] { 9999999, 9999999, 9999999, 9999999 }
+            );
+            foreach (int room in new[] { 278, 200, 100, 60 })
+            {
+                string text = longest.FirstOrDefault(item => item.Length <= room);
+                Assert(
+                    text != null
+                        && CommitTimesText.IsMatch(text)
+                        && text.StartsWith("; COMMIT TIMES (resumed, last run only): total "),
+                    "The longest times still fit in " + room + " characters. " + text
+                );
+            }
             Assert(
-                text != null
-                    && CommitTimesText.IsMatch(text)
-                    && text.StartsWith("; COMMIT TIMES (resumed, last run only): total "),
-                "The longest times still fit in " + room + " characters. " + text
+                longest.First(item => item.Length <= 278).Contains(" small files "),
+                "With usual room they keep the small files."
+            );
+            Assert(
+                longest.All(item => item.Length <= 500),
+                "No text is longer than an audit entry, which the page also refuses."
             );
         }
-        Assert(
-            longest.First(item => item.Length <= 278).Contains(" small files "),
-            "With usual room they keep the small files."
-        );
-        Assert(
-            longest.All(item => item.Length <= 500),
-            "No text is longer than an audit entry, which the page also refuses."
-        );
     }
 
     private static string CommitTimesUserRequest(CommitJobFixture fixture, string last)
@@ -550,7 +587,7 @@ internal static partial class PortableStorageTests
     }
 
     // A foreground Commit answers the texts, the same request sent again gets the same answer, and the system folder sees
-    // the operations of a Commit that is not timed.
+    // the operations of a Commit that is not timed. Files written side by side come in any order.
     private static void RunCommitTimesForeground(string parent)
     {
         UploadFixture fixture = NewUploadFixture(parent, "commit-times-page");
@@ -559,9 +596,13 @@ internal static partial class PortableStorageTests
             Func<string[], string> kinds = touches =>
                 String.Join(
                     "\n",
-                    touches.Select(item =>
-                        Regex.Replace(item, @"[0-9a-f]{24,}|\d{4}-\d\d-\d\dT[0-9-]+Z", "#", RegexOptions.IgnoreCase)
-                    )
+                    touches
+                        .Select(item =>
+                            Regex
+                                .Replace(item, @"[0-9a-f]{24,}|\d{4}-\d\d-\d\dT[0-9-]+Z", "#", RegexOptions.IgnoreCase)
+                                .Replace("_Six_", "_Two_")
+                        )
+                        .OrderBy(item => item, StringComparer.Ordinal)
                 );
             SendUserWithDocuments(fixture, "user-1", "MODIFY USER: first", "One");
             string answer = null;
@@ -595,7 +636,7 @@ internal static partial class PortableStorageTests
                 () => answer = fixture.Storage.PublishForSession(UploadSystem, records, "e2e-session")
             );
             Assert(
-                kinds(timed).Replace("_Six_", "_Two_") == kinds(plain),
+                kinds(timed) == kinds(plain),
                 "Timing adds no operation in the system folder.\n" + kinds(timed) + "\n---\n" + kinds(plain)
             );
         }

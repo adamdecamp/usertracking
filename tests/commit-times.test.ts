@@ -82,6 +82,13 @@ test('the times never refuse the answer of a Commit that is done', () => {
     assert.ok(!('commitTimes' in decodePublishResponse({...answer, commitTimes})));
 });
 
+test('the words for files written side by side fit into the line in the same way', () => {
+  const beside = `; COMMIT TIMES: total 233.0 s (documents 22.5, receipts 40.1, records 72.8, catalog 54.6, rest 43.0); side by side: receipts 54.6, sections 18.2; 13 small files 236.6 added up`,
+    timed = withCommitTimes(line, [beside + 'x'.repeat(auditEntryLimit), beside]);
+  assert.equal(timed, line + beside);
+  assert.equal(auditEntryParts(timed).length, 1);
+});
+
 test('the times change nothing in what the logon notice counts', () => {
   const hash = 'a'.repeat(64),
     counted = (last: string) =>

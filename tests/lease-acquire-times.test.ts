@@ -382,7 +382,7 @@ test('AtomicWrite does what it did, only the lock record and the files of the re
     'manifestPath + ".sha256"',
     'path'
   ]);
-  assert.match(storage, /AtomicReplace\(path, bytes\);\s*FailAfter\("receipt-list-before-checksum"\);/);
+  assert.match(storage, /byte\[\] WritePublishedEvidenceCatalog\([^]*?AtomicReplace\(path, bytes\);\s*return bytes;/);
   assert.equal(all.split('RenamedOver(').length - 1, 2, 'its definition and the one place that tries');
   assert.equal(all.split(' RenameOver(').length - 1, 2, 'its definition and RenamedOver');
   assert.equal(all.split('MoveFileExW(').length - 1, 2, 'its declaration and RenameOver');

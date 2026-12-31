@@ -98,7 +98,7 @@ test('Commit copies waiting files after the records, never fails on them, and re
 
 test('Commit writes the backup snapshot and CSV itself; nothing is queued for the 30-second timer', () => {
   const shared = section(storage, 'private string SaveSharedSystemState', 'public string LocalWorkspaceInfo');
-  assert.match(shared, /SaveManifest\(systemId, json\.Serialize\(database\), false, out savedDatabase\)/);
+  assert.match(shared, /SaveManifest\(systemId, json\.Serialize\(database\), false, out savedDatabase, beside\)/);
   assert.match(shared, /WriteCommitBackup\(/);
   assert.doesNotMatch(shared, /QueueBackup/);
   const save = section(
