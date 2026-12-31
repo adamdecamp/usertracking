@@ -1,7 +1,9 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -29,10 +31,12 @@ internal static partial class PortableStorageTests
             RunTornRecordsPutBack(parent);
             RunTornRecordsLeft(parent);
             RunTornRecordsJob(parent);
+            RunRecordsTakenOver(parent);
         }
         finally
         {
             PortableStorage.FenceRenameForTests = null;
+            ShareTouchProbe.TouchForTests = null;
             PortableStorage.NetworkRetryDelayForTests = delay;
         }
     }
@@ -552,5 +556,151 @@ internal static partial class PortableStorageTests
                 "The records of before are the earlier records."
             );
         }
+    }
+
+    // The computer that writes the records sleeps or loses its link part-way. Another one opens the folder with Full
+    // Access, which puts the old records back or finishes the write, and saves. Then the first one wakes and goes on:
+    // it must stop and leave the records of the other one alone.
+    private static void RunRecordsTakenOver(string parent)
+    {
+        foreach (
+            string when in new[]
+            {
+                // Between two tries of the records file, which is torn or still the old one.
+                "torn save",
+                "torn restore",
+                "torn earlier",
+                "whole save",
+                // Between two tries of a file that comes after it.
+                "checksum save",
+                "heads save",
+                // While the rename hangs, which is then refused, and before a copy over the file would be made.
+                "hang save",
+                // While a copy over the file is read back, before the old file would be put back.
+                "copy save",
+                // After the last file, before old sections are removed.
+                "late save",
+            }
+        )
+        {
+            string id = "taken-over-" + when.Replace(" ", "-"),
+                point = when.Split(' ')[0],
+                shared;
+            using (var other = new PortableStorage("DOMAIN\\other", Path.Combine(parent, id, "other", "m.json")))
+            using (PortableStorage storage = RepairStorage(parent, id, out shared))
+            {
+                Assert(storage.AcquireLease(id, "session-first-0001"), when + ": Full Access is given.");
+                string catalog = GateCatalog(shared),
+                    backup = RepairBackups(storage, id).Last(),
+                    target = point == "checksum" ? catalog + ".sha256"
+                    : point == "heads" ? Path.Combine(shared, "System", "Database Catalogs", SaferHeads)
+                    : catalog;
+                bool begun = false,
+                    slept = false;
+                int reads = 0;
+                FileStream held = null;
+                Action sleep = () =>
+                {
+                    slept = true;
+                    if (held != null)
+                        held.Dispose();
+                    DropLeaseLock(storage, id);
+                    Assert(other.MapForFullSession(id, shared, "session-other-0001"), when + ": the other one opens.");
+                    other.SaveManifest(id, MultiOrganizationDatabase("other@example.mil"));
+                };
+                PortableStorage.FenceRenameForTests = (temporary, path) =>
+                {
+                    if (path != target || begun || point == "late")
+                        return PortableStorage.RenameOver(temporary, path);
+                    begun = true;
+                    if (point == "hang")
+                        sleep();
+                    if (point == "hang" || point == "copy")
+                    {
+                        // Refuses the rename and File.Replace, not the copy.
+                        held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                        return 5;
+                    }
+                    if (point == "torn")
+                        File.WriteAllBytes(path, File.ReadAllBytes(temporary).Take(200).ToArray());
+                    File.Delete(temporary);
+                    held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+                    return 64;
+                };
+                PortableStorage.NetworkRetryDelayForTests = milliseconds =>
+                {
+                    if (begun && !slept)
+                        sleep();
+                    return 0;
+                };
+                ShareTouchProbe.TouchForTests = touch =>
+                {
+                    if (slept)
+                        return;
+                    // The first read is that of the refused rename, the second that of the copy.
+                    if (point == "copy" && begun && touch == "read " + catalog && ++reads == 2)
+                        sleep();
+                    if (point == "late" && touch.StartsWith("write ") && touch.EndsWith(SaferHeads + ".sha256"))
+                        sleep();
+                };
+                string text = null;
+                try
+                {
+                    if (when.EndsWith("restore"))
+                        storage.Restore(id, "system-1", backup);
+                    else if (when.EndsWith("earlier"))
+                        storage.RestorePreviousCatalog(id);
+                    else
+                        storage.SaveManifest(id, MultiOrganizationDatabase("first@example.mil"));
+                }
+                catch (IOException error)
+                {
+                    text = error.Message;
+                }
+                finally
+                {
+                    PortableStorage.FenceRenameForTests = null;
+                    ShareTouchProbe.TouchForTests = null;
+                    if (held != null)
+                        held.Dispose();
+                }
+                // The late one had written all its records before the other one saved, so its answer is true.
+                Assert(
+                    slept
+                        && text
+                            == (
+                                point == "late"
+                                    ? null
+                                    : "This write of the records stopped and was not tried again, because another R.A.P.T.O.R. with Full Access has finished or undone it since. Open the information system again to see which records are in the system folder."
+                            ),
+                    when + ": the first one stops. " + text
+                );
+                Assert(
+                    File.ReadAllText(catalog + ".sha256").StartsWith(Sha256(File.ReadAllBytes(catalog)))
+                        && RecordsJournals(shared) == 0
+                        && other.VerifyLatest(id, "system-1").Contains("other@example.mil"),
+                    when + ": the records of the other one are whole."
+                );
+                Assert(
+                    point == "late" || other.ReadCatalogRecoveryStatus(id).Contains(Sha256(File.ReadAllBytes(catalog))),
+                    when + ": so is its list of catalog copies."
+                );
+                other.SaveManifest(id, MultiOrganizationDatabase("next@example.mil"));
+                Assert(
+                    other.VerifyLatest(id, "system-1").Contains("next@example.mil")
+                        && other.ReadCatalogRecoveryStatus(id).Contains(Sha256(File.ReadAllBytes(catalog))),
+                    when + ": its later saves work."
+                );
+                other.ReleaseLease(id, "session-other-0001");
+            }
+        }
+    }
+
+    // The file server gives up the lock of a computer that it does not hear from.
+    private static void DropLeaseLock(PortableStorage storage, string id)
+    {
+        const BindingFlags fields = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance;
+        object lease = ((IDictionary)typeof(PortableStorage).GetField("heldLeases", fields).GetValue(storage))[id];
+        ((FileStream)lease.GetType().GetField("Stream", fields).GetValue(lease)).Dispose();
     }
 }

@@ -156,7 +156,7 @@ internal sealed partial class PortableStorage
         bool whole = journals.Any(wroteIt);
         if (whole)
         {
-            WriteManifestChecksum(manifestPath, live);
+            WriteManifestChecksum(manifestPath, live, journals.First(wroteIt).Key);
             EnsureCatalogRecoveryHeads(root, manifestPath);
         }
         foreach (var journal in journals.OrderBy(wroteIt))
@@ -175,7 +175,9 @@ internal sealed partial class PortableStorage
     //   are never replaced.
     // - The copy has the hash of the records of before, and every section it names is there and whole.
     // - This launcher has Full Access, read from the record now: on another computer the write may still be going on.
-    // The torn file is kept beside the catalogs. Called under RootLock. A file error is thrown.
+    // A writer on another computer that slept or lost its link is not gone: it stops at its next try, because its journal
+    // is (RequireWriteUnsettled). The torn file is kept beside the catalogs. Called under RootLock. A file error is
+    // thrown.
     private bool PutBackTornRecords(string root, string manifestPath)
     {
         var journals = StorageJournals(root).Where(item => IsRecordsJournal(item.Value)).ToArray();
@@ -217,7 +219,7 @@ internal sealed partial class PortableStorage
         if (!FullAccessForRecordsJournals(systemId, root))
             return false;
         KeepDamagedRecords(root, torn);
-        AtomicReplace(manifestPath, earlier);
+        AtomicReplace(manifestPath, earlier, journals[0].Key);
         CompleteTransaction(journals[0].Key);
         return true;
     }

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 
 // Files in the system folder that are put in place by one rename: the finished temporary file takes the file's name, and
@@ -31,18 +32,55 @@ internal sealed partial class PortableStorage
         EachTry,
     }
 
-    // As AtomicWrite, with the rename first.
-    private static void AtomicReplace(string path, byte[] bytes)
+    // As AtomicWrite, with the rename first. journal: the journal of the write of the records that this file is part of.
+    private static void AtomicReplace(string path, byte[] bytes, string journal = null)
     {
         CommitFileBegins(path);
         try
         {
-            WriteAndVerify(path, bytes, RenameFirst.EachTry);
+            WriteAndVerify(path, bytes, RenameFirst.EachTry, journal);
         }
         finally
         {
             CommitFileEnds();
         }
+    }
+
+    private sealed class WriteSettledException : IOException
+    {
+        public WriteSettledException()
+            : base(
+                "This write of the records stopped and was not tried again, because another R.A.P.T.O.R. with Full Access has finished or undone it since. Open the information system again to see which records are in the system folder."
+            ) { }
+    }
+
+    // Asked before anything that a write of the records does late: each try after the first, the copy, and putting the
+    // old file back after a copy that failed. The computer may have slept or lost its link since the write began, and
+    // another one may have opened the folder with Full Access and saved. A save always removes the journal of a stopped
+    // write first, or is refused (RecoverTransactions), so a journal that is gone ends this write at once: going on would
+    // put these records over the ones saved since. A folder that cannot be listed counts as a failed try. A write whose
+    // rename or File.Replace works in its first try asks nothing.
+    private static void RequireWriteUnsettled(string journal)
+    {
+        if (journal == null)
+            return;
+        bool listed;
+        try
+        {
+            listed = Directory
+                .EnumerateFiles(
+                    Path.GetDirectoryName(journal),
+                    Path.GetFileName(journal),
+                    SearchOption.TopDirectoryOnly
+                )
+                .Any();
+        }
+        catch (UnauthorizedAccessException error)
+        {
+            throw new IOException(error.Message, error);
+        }
+        if (!listed)
+            throw new WriteSettledException();
     }
 
     private static bool MayRenameOver(RenameFirst renameFirst, int attempt, string path)

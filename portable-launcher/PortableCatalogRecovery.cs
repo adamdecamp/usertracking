@@ -68,7 +68,8 @@ internal sealed partial class PortableStorage
         string root,
         byte[] currentBytes,
         string currentHash,
-        CatalogRecoveryHead previous
+        CatalogRecoveryHead previous,
+        string journal = null
     )
     {
         CatalogRecoveryHead current = PersistCatalogRecoveryCopy(root, currentBytes, currentHash);
@@ -105,7 +106,7 @@ internal sealed partial class PortableStorage
             },
         };
         byte[] headsBytes = Encoding.UTF8.GetBytes(json.Serialize(value));
-        AtomicReplace(headsPath, headsBytes);
+        AtomicReplace(headsPath, headsBytes, journal);
         AtomicWrite(
             headsPath + ".sha256",
             Encoding.ASCII.GetBytes(Sha256Bytes(headsBytes) + "  " + Path.GetFileName(headsPath) + Environment.NewLine)
@@ -334,10 +335,10 @@ internal sealed partial class PortableStorage
                 previous.Sha256
             );
             FailAfter("restore-before-write");
-            AtomicReplace(manifest, bytes);
+            AtomicReplace(manifest, bytes, transaction);
             FailAfter("manifest-write-before-checksum");
-            WriteManifestChecksum(manifest, previous.Sha256);
-            CommitCatalogRecoveryHeads(root, bytes, previous.Sha256, kept);
+            WriteManifestChecksum(manifest, previous.Sha256, transaction);
+            CommitCatalogRecoveryHeads(root, bytes, previous.Sha256, kept, transaction);
             SaveLocalManifestCache(root, json.Serialize(logical), previous.Sha256, storedMinimum);
             CompleteTransaction(transaction);
             RemoveRecordsJournals(root);

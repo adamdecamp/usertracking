@@ -370,7 +370,7 @@ test('AtomicWrite does what it did, only the lock record and the files of the re
     'its definition, AtomicWrite, AtomicReplace and the lock record'
   );
   assert.equal(all.split('WriteAndVerify(path, bytes, RenameFirst.Once)').length - 1, 1);
-  assert.equal(all.split('WriteAndVerify(path, bytes, RenameFirst.EachTry)').length - 1, 1);
+  assert.equal(all.split('WriteAndVerify(path, bytes, RenameFirst.EachTry, journal)').length - 1, 1);
   // The records file (a save, two restores and the one put back), its checksum, the catalog copies' list and the list
   // of added files.
   assert.deepEqual([...all.matchAll(/(?<!void )AtomicReplace\(([^,]+),/g)].map(call => call[1]).sort(), [
@@ -396,30 +396,34 @@ test('AtomicWrite does what it did, only the lock record and the files of the re
     'FileMode.CreateNew',
     'stream.Write(bytes, 0, bytes.Length);',
     'FlushCompatible(stream);',
+    'if (attempt > 0) RequireWriteUnsettled(journal);',
     'MayRenameOver(renameFirst, attempt, path) && RenamedOver(temporary, path, expectedHash);',
     'if (!renamed && File.Exists(path))',
     'TryDelete(previous);',
     'File.Replace(temporary, path, previous, true);',
     'catch (PlatformNotSupportedException)',
-    'VerifiedCopyReplace(temporary, path, previous, bytes);',
+    'VerifiedCopyReplace(temporary, path, previous, bytes, journal);',
     'catch (IOException)',
-    'VerifiedCopyReplace(temporary, path, previous, bytes);',
+    'VerifiedCopyReplace(temporary, path, previous, bytes, journal);',
     'else if (!renamed) { File.Move(temporary, path);',
     'ReadAllBytesWithRetry(path, Math.Max(ManifestLimit, bytes.LongLength))',
     'renameFirst = RenameFirst.No;',
     'throw new IOException("The write completed but failed its SHA-256 verification.");',
     'TryDelete(previous);',
     'return;',
+    'catch (WriteSettledException)',
     'catch (IOException error)',
     'if (attempt + 1 >= NetworkWriteAttempts)',
     'Thread.Sleep(NetworkRetryDelay(attempt));',
     'finally',
     'TryDelete(temporary);',
     'private static void VerifiedCopyReplace(',
+    'RequireWriteUnsettled(journal);',
     'File.Copy(path, previous, true);',
     'File.Copy(temporary, path, true);',
     'throw new IOException("The fallback write failed its SHA-256 verification.");',
     'TryDelete(temporary);',
+    'RequireWriteUnsettled(journal);',
     'if (File.Exists(previous)) File.Copy(previous, path, true);',
     'throw;'
   ]) {
