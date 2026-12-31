@@ -165,6 +165,79 @@ internal sealed partial class PortableStorage
         return whole;
     }
 
+    // A write that copied over the records file, because the rename was refused, stopped part-way and left a torn file.
+    // The records of before that write are put back from the copy that is made before each write, so the folder is as it
+    // was when the write began: its checksum file and catalog heads are still those of before, its sections are pruned
+    // only after the journal is gone, and no save or Commit answered that the write was made. Every one of these must
+    // hold, or nothing is written and the torn file stops everyone as before:
+    // - One journal of the records, and the checksum file still names the records it says were there.
+    // - The file in place is neither those records nor the new ones, and is no JSON. Whole records of an unknown write
+    //   are never replaced.
+    // - The copy has the hash of the records of before, and every section it names is there and whole.
+    // - This launcher has Full Access, read from the record now: on another computer the write may still be going on.
+    // The torn file is kept beside the catalogs. Called under RootLock. A file error is thrown.
+    private bool PutBackTornRecords(string root, string manifestPath)
+    {
+        var journals = StorageJournals(root).Where(item => IsRecordsJournal(item.Value)).ToArray();
+        string systemId;
+        lock (mapGate)
+            systemId = roots
+                .Where(item => String.Equals(item.Value, root, StringComparison.OrdinalIgnoreCase))
+                .Select(item => item.Key)
+                .FirstOrDefault(heldLeases.ContainsKey);
+        if (journals.Length != 1 || systemId == null)
+            return false;
+        string before = MapField(journals[0].Value, "sourceHash");
+        if (!IsSha256(before))
+            return false;
+        string copy = Path.Combine(CatalogRecoveryDirectory(root), "catalog-" + before.ToLowerInvariant() + ".json");
+        if (!File.Exists(copy))
+            return false;
+        byte[] torn = ReadAllBytesWithRetry(manifestPath, ManifestLimit),
+            earlier = ReadAllBytesWithRetry(copy, ManifestLimit);
+        string live = Sha256Bytes(torn);
+        if (
+            SamePath(live, before)
+            || SamePath(live, MapField(journals[0].Value, "destinationHash"))
+            || !SamePath(Sha256Bytes(earlier), before)
+            || !IsTornJson(torn)
+        )
+            return false;
+        try
+        {
+            string storedMinimum;
+            if (!SamePath(ReadManifestChecksumHash(manifestPath, false), before))
+                return false;
+            ReadDatabaseManifest(root, Encoding.UTF8.GetString(earlier), out storedMinimum);
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+        if (!FullAccessForRecordsJournals(systemId, root))
+            return false;
+        KeepDamagedRecords(root, torn);
+        AtomicReplace(manifestPath, earlier);
+        CompleteTransaction(journals[0].Key);
+        return true;
+    }
+
+    private bool IsTornJson(byte[] bytes)
+    {
+        try
+        {
+            return json.DeserializeObject(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF')) == null;
+        }
+        catch (ArgumentException)
+        {
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return true;
+        }
+    }
+
     // A stopped write of the records is finished before the complete check reads them, or the check would call whole
     // records damaged. This writes the system folder, so the fence must name this computer's Full Access: another
     // computer may have taken it over unnoticed, and the journal may be that of its write. A file error counts only when
@@ -184,8 +257,8 @@ internal sealed partial class PortableStorage
             )
                 return;
             lock (RootLock(systemId))
-                if (FullAccessForRecordsJournals(systemId, root))
-                    FinishRecordsJournals(root, manifestPath);
+                if (FullAccessForRecordsJournals(systemId, root) && !FinishRecordsJournals(root, manifestPath))
+                    PutBackTornRecords(root, manifestPath);
         }
         catch (Exception error)
         {

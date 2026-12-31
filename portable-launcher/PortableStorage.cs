@@ -1535,7 +1535,7 @@ internal sealed partial class PortableStorage : IDisposable
             CommitStep("records");
             try
             {
-                AtomicWrite(manifest, manifestBytes);
+                AtomicReplace(manifest, manifestBytes);
                 FailAfter("manifest-write-before-checksum");
                 WriteManifestChecksum(manifest, destinationHash);
                 SaveLocalManifestCache(root, canonical, destinationHash, RecordsMinimumApplicationVersion(database));
@@ -2802,7 +2802,7 @@ internal sealed partial class PortableStorage : IDisposable
             FailAfter("restore-before-write");
             try
             {
-                AtomicWrite(manifestPath, restoredBytes);
+                AtomicReplace(manifestPath, restoredBytes);
                 FailAfter("manifest-write-before-checksum");
                 WriteManifestChecksum(manifestPath, destinationHash);
                 SaveLocalManifestCache(
@@ -8063,7 +8063,7 @@ internal sealed partial class PortableStorage : IDisposable
     {
         if (String.IsNullOrWhiteSpace(hash) || !Regex.IsMatch(hash, "^[a-fA-F0-9]{64}$"))
             throw new InvalidDataException("The records file SHA-256 value is invalid.");
-        AtomicWrite(manifestPath + ".sha256", Encoding.ASCII.GetBytes(ManifestChecksumText(hash)));
+        AtomicReplace(manifestPath + ".sha256", Encoding.ASCII.GetBytes(ManifestChecksumText(hash)));
     }
 
     private static string VerifyManifestChecksum(string manifestPath, bool allowMissing)
@@ -8812,7 +8812,7 @@ internal sealed partial class PortableStorage : IDisposable
         byte[] bytes = Encoding.UTF8.GetBytes(json.Serialize(envelope));
         if (bytes.LongLength > SyncIndexLimit)
             throw new InvalidDataException("The published-evidence catalog exceeds its size limit.");
-        AtomicWrite(path, bytes);
+        AtomicReplace(path, bytes);
         FailAfter("receipt-list-before-checksum");
         AtomicWrite(
             path + ".sha256",
@@ -10075,7 +10075,7 @@ internal sealed partial class PortableStorage : IDisposable
                 }
                 // This journal, or the one of a later write, may say that the records file is whole. That settles every
                 // journal of the records at once.
-                if (FinishRecordsJournals(root, destination))
+                if (FinishRecordsJournals(root, destination) || PutBackTornRecords(root, destination))
                 {
                     RecoverTransactions(root);
                     return;
@@ -12358,7 +12358,7 @@ internal sealed partial class PortableStorage : IDisposable
         CommitFileBegins(path);
         try
         {
-            WriteAndVerify(path, bytes, false);
+            WriteAndVerify(path, bytes, RenameFirst.No);
         }
         finally
         {
@@ -12366,9 +12366,9 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    // renameFirst is for the Full Access record alone (WriteLeaseFence): its first try renames the temporary file onto
-    // the record, and goes on as every other write when that is refused.
-    private static void WriteAndVerify(string path, byte[] bytes, bool renameFirst)
+    // A try that renames the temporary file onto the old one first (PortableLeaseFenceRename.cs) goes on as every other
+    // write when that is refused.
+    private static void WriteAndVerify(string path, byte[] bytes, RenameFirst renameFirst)
     {
         ShareTouchProbe.Record("write", path);
         string expectedHash = Sha256Bytes(bytes);
@@ -12396,7 +12396,7 @@ internal sealed partial class PortableStorage : IDisposable
                     FlushCompatible(stream);
                 }
                 FenceWriteStage("replace");
-                bool renamed = renameFirst && attempt == 0 && FenceRenamed(temporary, path, expectedHash);
+                bool renamed = MayRenameOver(renameFirst, attempt, path) && RenamedOver(temporary, path, expectedHash);
                 if (!renamed && File.Exists(path))
                 {
                     TryDelete(previous);
@@ -12427,7 +12427,11 @@ internal sealed partial class PortableStorage : IDisposable
                         StringComparison.OrdinalIgnoreCase
                     )
                 )
+                {
+                    // Other bytes are in place, whatever a rename answered, so the tries that are left do not rename.
+                    renameFirst = RenameFirst.No;
                     throw new IOException("The write completed but failed its SHA-256 verification.");
+                }
                 FenceWriteStage("tidyUp");
                 TryDelete(previous);
                 return;

@@ -105,7 +105,7 @@ internal sealed partial class PortableStorage
             },
         };
         byte[] headsBytes = Encoding.UTF8.GetBytes(json.Serialize(value));
-        AtomicWrite(headsPath, headsBytes);
+        AtomicReplace(headsPath, headsBytes);
         AtomicWrite(
             headsPath + ".sha256",
             Encoding.ASCII.GetBytes(Sha256Bytes(headsBytes) + "  " + Path.GetFileName(headsPath) + Environment.NewLine)
@@ -334,7 +334,7 @@ internal sealed partial class PortableStorage
                 previous.Sha256
             );
             FailAfter("restore-before-write");
-            AtomicWrite(manifest, bytes);
+            AtomicReplace(manifest, bytes);
             FailAfter("manifest-write-before-checksum");
             WriteManifestChecksum(manifest, previous.Sha256);
             CommitCatalogRecoveryHeads(root, bytes, previous.Sha256, kept);
