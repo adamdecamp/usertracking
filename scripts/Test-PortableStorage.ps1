@@ -226,6 +226,7 @@ try {
         (Join-Path $projectRoot "tests\PortableLeaseTimesTests.cs")
         (Join-Path $projectRoot "tests\PortableCommitTimesTests.cs")
         (Join-Path $projectRoot "tests\PortableCommitRecoveryTests.cs")
+        (Join-Path $projectRoot "tests\PortableCommitWritesTests.cs")
         (Join-Path $projectRoot "tests\PortableLeaseFenceRenameTests.cs")
         (Join-Path $projectRoot "tests\PortableAuditContinueTests.cs")
         (Join-Path $projectRoot "tests\PortableAuditTailTests.cs")

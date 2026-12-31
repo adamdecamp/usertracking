@@ -16,7 +16,7 @@ internal static partial class PortableStorageTests
     private static readonly Regex CommitTimesText = new Regex(
         @"^; COMMIT TIMES(?<later> \(resumed, last run only\))?: total (?<total>\d+\.\d) s"
             + @"(?: \((?<steps>[^()]+)\)(?:; (?<files>\d+) small files (?<time>\d+\.\d)"
-            + @"(?: \(write (?<write>\d+\.\d), replace (?<replace>\d+\.\d), read back (?<read>\d+\.\d), rest (?<rest>\d+\.\d)\)"
+            + @"(?: \(write (?<write>\d+\.\d), (?<new>\d+) new (?<placed>\d+\.\d), (?<replaced>\d+) replaced (?<replace>\d+\.\d), read back (?<read>\d+\.\d), rest (?<rest>\d+\.\d)\)"
             + @"(?:; after the last COMMIT line: audit (?<audit>\d+\.\d), marker (?<marker>\d+\.\d), lock (?<lock>\d+\.\d)(?:, backup (?<backup>\d+\.\d))?)?)?)?)?$",
         RegexOptions.CultureInvariant
     );
@@ -98,11 +98,13 @@ internal static partial class PortableStorageTests
             type.GetField("step", hidden).SetValue(times, "ended");
             type.GetField("LaterRun", hidden).SetValue(times, later);
             type.GetField("files", hidden).SetValue(times, (int)file[0]);
-            type.GetField("fileTicks", hidden).SetValue(times, ticks(file.Skip(1).Sum()));
+            type.GetField("newFiles", hidden).SetValue(times, (int)file[5]);
+            type.GetField("fileTicks", hidden).SetValue(times, ticks(file.Skip(1).Sum() - file[5]));
             var stages = (Dictionary<string, long>)type.GetField("fileStages", hidden).GetValue(times);
             stages["write"] = ticks(file[1]);
             stages["replace"] = ticks(file[2]);
             stages["readBack"] = ticks(file[3]);
+            stages["new"] = ticks(file[6]);
             return (string[])
                 type.GetMethod("Texts", hidden)
                     .Invoke(
@@ -111,9 +113,10 @@ internal static partial class PortableStorageTests
                     );
         };
         double[] usual =  { 19.2, 0.4, 0, 4.1, 2.2, 18.2, 0, 22.5, 54.6, 18.2, 54.6, 54.6, 54.6, 14.2, 0.5 },
-            files =  { 14, 51.8, 189, 14, 0.3 };
+            files =  { 14, 51.8, 108, 14, 0.3, 8, 81 };
         string[] job = texts(true, false, usual, files, new long[] { 14, 5, 19, 0 });
-        const string small = "; 14 small files 255.1 (write 51.8, replace 189.0, read back 14.0, rest 0.3)";
+        const string small =
+            "; 14 small files 255.1 (write 51.8, 8 new 81.0, 6 replaced 108.0, read back 14.0, rest 0.3)";
         Assert(
             job[0]
                 == "; COMMIT TIMES: total 317.9 s (hand-off 19.2, preparation 0.4, start-up checks 0.0, lock 4.1, records"
@@ -132,8 +135,8 @@ internal static partial class PortableStorageTests
         string fits = job.First(item => item.Length <= 278);
         Assert(
             fits
-                == "; COMMIT TIMES: total 317.9 s (hand-off 19.2, lock 4.1, records check 2.2, marker 18.2, documents"
-                    + " 22.5, receipts 54.6, sections 18.2, records 54.6, catalog 54.6, backup 54.6, audit 14.2, rest 0.9)"
+                == "; COMMIT TIMES: total 317.9 s (hand-off 19.2, lock 4.1, marker 18.2, documents"
+                    + " 22.5, receipts 54.6, sections 18.2, records 54.6, catalog 54.6, backup 54.6, audit 14.2, rest 3.1)"
                     + small,
             "Without the room the end of the Commit before goes first, then the shortest steps are added up. " + fits
         );
@@ -153,7 +156,7 @@ internal static partial class PortableStorageTests
             true,
             true,
             weeks,
-            new[] { 999999, 9999999.9, 9999999.9, 9999999.9, 9999999.9 },
+            new[] { 999999, 9999999.9, 9999999.9, 9999999.9, 9999999.9, 499999, 9999999.9 },
             new long[] { 9999999, 9999999, 9999999, 9999999 }
         );
         foreach (int room in new[] { 278, 200, 100, 60 })

@@ -39,12 +39,82 @@ internal sealed partial class PortableStorage
     private static string RecordsHashBeforeWrite(string manifestPath)
     {
         FailAfter("records-before-hash");
+        return RecordsHashNow(manifestPath);
+    }
+
+    private static string RecordsHashNow(string manifestPath)
+    {
         string hash = TryFileHash(manifestPath);
         if (!IsSha256(hash) && !FileIsAbsent(manifestPath))
             throw new IOException(
                 "The records file in the system folder cannot be read right now, so the records were not changed. Try again."
             );
         return hash;
+    }
+
+    // The records file that a save is about to replace, read once: for the hash in the journal and for the copy that is
+    // kept as the earlier records. Bytes is null when there is no records file or only its hash could be had.
+    private sealed class RecordsInPlace
+    {
+        public byte[] Bytes;
+        public string Sha256 = "";
+        public string Stamp;
+    }
+
+    // The size and time of the records file, which can be asked without opening it.
+    private static string RecordsStamp(string manifestPath)
+    {
+        var info = new FileInfo(manifestPath);
+        info.Refresh();
+        return info.Length + " " + info.LastWriteTimeUtc.Ticks;
+    }
+
+    // As RecordsHashBeforeWrite, with the bytes. The size and time are asked before the read, so a file that changes from
+    // then on no longer has them.
+    private static RecordsInPlace ReadRecordsInPlace(string manifestPath)
+    {
+        var records = new RecordsInPlace();
+        FailAfter("records-before-hash");
+        try
+        {
+            records.Stamp = RecordsStamp(manifestPath);
+            records.Bytes = ReadAllBytesWithRetry(manifestPath, ManifestLimit);
+            records.Sha256 = Sha256Bytes(records.Bytes);
+        }
+        catch (Exception error)
+        {
+            if (error is OutOfMemoryException)
+                throw;
+            // The hash can still be had while another program has the file open for writing.
+            records.Sha256 = RecordsHashNow(manifestPath);
+        }
+        return records;
+    }
+
+    // For a save: the bytes it read for its journal are kept, without reading them or the checksum file again, when they
+    // are the ones it checked at its start and the file still has its size and time. This computer may have slept since,
+    // and another one saved: then the file is read as it is now.
+    private CatalogRecoveryHead CaptureCatalogRecoveryHead(
+        string root,
+        string manifestPath,
+        RecordsInPlace inPlace,
+        string checkedHash
+    )
+    {
+        try
+        {
+            if (
+                inPlace.Bytes != null
+                && String.Equals(inPlace.Sha256, checkedHash, StringComparison.OrdinalIgnoreCase)
+                && String.Equals(inPlace.Stamp, RecordsStamp(manifestPath), StringComparison.Ordinal)
+            )
+                return PersistCatalogRecoveryCopy(root, inPlace.Bytes, inPlace.Sha256);
+        }
+        catch
+        {
+            return null;
+        }
+        return CaptureCatalogRecoveryHead(root, manifestPath);
     }
 
     // After a write of the records failed: its journal goes only when nothing was written, which is so when the records

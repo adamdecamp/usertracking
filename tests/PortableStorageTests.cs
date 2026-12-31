@@ -8818,6 +8818,7 @@ internal static partial class PortableStorageTests
         RunLeaseTimes(Path.GetDirectoryName(root));
         RunCommitTimes(Path.GetDirectoryName(root));
         RunCommitRecovery(Path.GetDirectoryName(root));
+        RunCommitWrites(Path.GetDirectoryName(root));
         RunLeaseFenceRename(Path.GetDirectoryName(root));
         RunAuditChainContinue(Path.GetDirectoryName(root));
         RunAuditTailRead(Path.GetDirectoryName(root));
