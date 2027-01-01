@@ -18,6 +18,7 @@ import {
 } from '../application/all-users-email';
 import type {OutlookDraftSubjectTag} from '../notification-utils';
 import {batchLabel} from '../application/organization-batches';
+import {copiesWait} from '../application/late-copies';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
 import {StatusLine} from './StatusLine';
 
@@ -64,6 +65,13 @@ export function AllUsersEmail({
     subject = allUsersEmailSubject(tag, system.name, topic, detail),
     ready = !!topic.trim() && busy === null;
   const open = async (batch: (typeof batches)[number]) => {
+    // Before the audit line, which would tell of a draft that did not open.
+    const waits = copiesWait(system.id);
+    if (waits) {
+      setStatus('');
+      setError(waits);
+      return;
+    }
     setBusy(batch.key);
     setError('');
     setStatus('Auditing and preparing the Outlook draft…');

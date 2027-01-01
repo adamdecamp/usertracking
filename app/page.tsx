@@ -81,7 +81,8 @@ import {
   LateCopiesWatch,
   closedWithoutCommitAudit,
   copiesCommitText,
-  logOffAfterCopies
+  logOffAfterCopies,
+  refuseDuringCopies
 } from './application/late-copies';
 import {failLogOffCommit, finishLogOffCommit, logOffCommitRequest} from './application/log-off-commit';
 import {
@@ -2446,11 +2447,7 @@ export default function Home() {
     const {stateHash} = await systemCommitState(nextSystems, nextUsers, systemId);
     // A publish of these same records already running is joined; one of other records is waited for first.
     for (let inFlight; (inFlight = publicationBySystem.current.get(systemId)); await inFlight.promise)
-      if (inFlight.stateHash === stateHash) {
-        const joined = await inFlight.promise;
-        await lateCopies.ended(systemId);
-        return joined;
-      }
+      if (inFlight.stateHash === stateHash) return lateCopies.joined(systemId, await inFlight.promise);
     // Log Off selected before the last Commit gave Full Access back: its copies come first.
     await lateCopies.ended(systemId);
     const promise = (async (): Promise<PublishResponse> => {
@@ -6725,6 +6722,7 @@ export default function Home() {
     issues: NotificationIssue[],
     ccContactIds: string[] = []
   ) {
+    refuseDuringCopies(user.systemId);
     const root = rootFor(user.systemId),
       system = systems.find(item => item.id === user.systemId),
       systemName = system?.name ?? 'Information System',
@@ -7423,8 +7421,16 @@ export default function Home() {
           warnAuditFailure(await appendAudit('READ-ONLY SESSION END: operator logoff', systemId));
         else {
           const release = await logOffAfterCopies(lateCopies, systemId, logOffRequest, {
+            committing: commitSaves.running(systemId),
             hold: startLauncherProtectedOperation,
-            save: () => writeSystemManifest(root, systemId),
+            // Never over records that another save changed since this render.
+            save: () =>
+              commitSaves.commit(
+                systemId,
+                savedChanges,
+                async () => false,
+                () => writeSystemManifest(root, systemId, systems, users, undefined, undefined, true)
+              ),
             say: setSessionMessage
           });
           const publication = await publishForShutdown(root, systemId, logOffRequest).finally(release);

@@ -30,6 +30,7 @@ import {
 } from '../storage-session';
 import {releaseLease} from '../system-storage';
 import {storeComplianceReport} from '../evidence-storage';
+import {copiesWait} from '../application/late-copies';
 import {type ReportPreset, organizationServices} from '../report-presets';
 
 export function ComplianceReportModal({
@@ -88,6 +89,12 @@ export function ComplianceReportModal({
   async function generate() {
     if (!systemIds.length || !selectedOrganizations.length || !usersInScope.length || (emailing && !emailable.length))
       return;
+    // Before anything is stored or audited for a draft that would not open.
+    const waits = emailing ? copiesWait(trackerWindow().__activeSystemId ?? '') : '';
+    if (waits) {
+      notify(waits, 'warning');
+      return;
+    }
     setGenerating(true);
     setResult(null);
     onProcessing({

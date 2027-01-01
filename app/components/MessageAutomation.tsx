@@ -44,6 +44,7 @@ import type {OrganizationNoticeEntry} from '../application/organization-notice';
 import {directOverdueOrMissing, overdueOrMissingNotices} from '../application/outstanding-requirements';
 import {hasActiveAccount} from '../domain/user-account-status';
 import {batchByOrganization, batchLabel} from '../application/organization-batches';
+import {copiesWait} from '../application/late-copies';
 import {StatusLine} from './StatusLine';
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -337,6 +338,12 @@ export function MessageAutomation({
         'warning',
         'System Folder Required'
       );
+      return;
+    }
+    // Before the audit line and the entries in the records, which would tell of a draft that did not open.
+    const waits = systemIds.map(copiesWait).find(Boolean);
+    if (waits) {
+      notify(waits, 'warning');
       return;
     }
     setDraftBusyKey(batch.key);

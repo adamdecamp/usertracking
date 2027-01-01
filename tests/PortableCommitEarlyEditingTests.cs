@@ -20,6 +20,10 @@ internal static partial class PortableStorageTests
             RunEarlyEditingLeaves(parent, leaving);
         foreach (string blocked in new[] { "switch", "logoff", "read-only" })
             RunEarlyEditingNotReleased(parent, blocked);
+        RunEarlyEditingOtherSystemLeft(parent);
+        foreach (bool on in new[] { true, false })
+            RunEarlyEditingLogOffWaits(parent, on);
+        RunEarlyEditingBackupFailed(parent);
         RunEarlyEditingCases(parent);
     }
 
@@ -30,6 +34,9 @@ internal static partial class PortableStorageTests
         internal readonly PortableStorage Storage;
         internal readonly string Shared;
         internal string JobId;
+
+        // Called before each late copy.
+        internal Action<string> Copying = copy => { };
         private readonly ManualResetEvent reached = new ManualResetEvent(false);
         private readonly ManualResetEvent go = new ManualResetEvent(false);
 
@@ -47,6 +54,7 @@ internal static partial class PortableStorageTests
             Storage.PublishWorkspace("e2e-system", Encoding.UTF8.GetBytes(CommitJobBody("first@example.test")));
             PortableStorage.BeforeLateCopyForTests = next =>
             {
+                Copying(next);
                 if (next != copy)
                     return;
                 reached.Set();
@@ -636,6 +644,113 @@ internal static partial class PortableStorageTests
                     && page.Storage.ReadWorkingManifest("e2e-system").Contains("third@example.test")
                     && page.LockFree(),
                 leaving + ": the copies are made, the edit is kept, and Full Access is free."
+            );
+        }
+    }
+
+    // The page gives up Full Access of another system during the copies. It goes on editing this one and keeps it.
+    private static void RunEarlyEditingOtherSystemLeft(string parent)
+    {
+        using (var page = new EarlyEditing(parent, "early-other", "backup"))
+        {
+            page.Start("second@example.test");
+            page.WaitForCopy();
+            RawLauncherRequest(
+                page.Context,
+                "POST",
+                "/api/storage/other-system/lease-release?session=e2e-session",
+                null,
+                true,
+                true
+            );
+            page.Send("GET", "lease-release?session=e2e-session");
+            page.Finish();
+            Assert(
+                page.Storage.HoldsLease("e2e-system", "e2e-session") && !page.LockFree(),
+                "The page still has Full Access after the Commit."
+            );
+        }
+    }
+
+    // Log Off selected while the Commit still publishes: the page renews nothing any more, and the copies take longer
+    // than a lease lasts. When they end, the page has the time for its last Commit, as in 1.9.29.
+    private static void RunEarlyEditingLogOffWaits(string parent, bool on)
+    {
+        using (var page = new EarlyEditing(parent, "early-off-" + (on ? "on" : "no"), "backup"))
+        {
+            PortableStorage.EditDuringCopiesForTests = on;
+            page.Start("second@example.test");
+            page.WaitForCopy();
+            Assert(page.Runner.EditingReleased == on, "The page edits only with the switch on.");
+            object held = (
+                (System.Collections.IDictionary)
+                    typeof(PortableStorage)
+                        .GetField("heldLeases", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .GetValue(page.Storage)
+            )["e2e-system"];
+            held.GetType().GetField("LastRenewedUtc").SetValue(held, DateTime.UtcNow.AddMinutes(-4));
+            page.Finish();
+            TrackerMember(page.Context, "EvaluateLifecycle");
+            Assert(
+                page.Storage.HoldsLease("e2e-system", "e2e-session"),
+                "The lease counts as renewed when the Commit ends, switch " + on + "."
+            );
+            PortableStorage.BeforeLateCopyForTests = null;
+            page.Start("third@example.test", false);
+            WaitForCommitJob(() => page.Send("GET", "commit-status"), "completed");
+            Assert(page.Storage.ReadManifest("e2e-system").Contains("third@example.test"), "Log Off commits.");
+        }
+    }
+
+    // The backup fails before the page asks for the status the first time. The status that lets it edit says nothing of
+    // it, so the page does not take it for a warning of the records; the last one does.
+    private static void RunEarlyEditingBackupFailed(string parent)
+    {
+        using (var page = new EarlyEditing(parent, "early-failed", "csv"))
+        {
+            string folder = Path.Combine(page.Shared, "System", "backup");
+            page.Copying = copy =>
+            {
+                if (copy != "backup")
+                    return;
+                Directory.Move(folder, folder + "-aside");
+                File.WriteAllText(folder, "not a folder");
+            };
+            try
+            {
+                page.Start("second@example.test");
+                page.WaitForCopy();
+                Dictionary<string, object> first = page.Status();
+                Assert(
+                    Equals(first["editing"], true) && ((object[])first["warnings"]).Length == 0,
+                    "The status of the release tells of the records only. " + Json.Serialize(first)
+                );
+                Dictionary<string, object> last = page.Finish();
+                Assert(
+                    Json.Serialize(last["warnings"]).Contains("the backup snapshot or daily CSV could not be written")
+                        && !last.ContainsKey("editing"),
+                    "The end tells of the backup. " + Json.Serialize(last)
+                );
+            }
+            finally
+            {
+                if (Directory.Exists(folder + "-aside"))
+                {
+                    File.Delete(folder);
+                    Directory.Move(folder + "-aside", folder);
+                }
+            }
+            Assert(
+                PortableStorage
+                    .WarningsBeforeCopies(
+                        new[]
+                        {
+                            "The records were committed, but not all of the backup and the daily CSV were written.",
+                            "One file was left in place.",
+                        }
+                    )
+                    .SequenceEqual(new[] { "One file was left in place." }),
+                "Only the warnings about the copies wait."
             );
         }
     }

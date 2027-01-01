@@ -14,6 +14,7 @@ import {
   organizationStatusFilename,
   organizationStatusPayload
 } from '../application/organization-share-email';
+import {copiesWait} from '../application/late-copies';
 import {createOrganizationStatusPackage} from '../organization-status-package';
 import type {OrganizationServices} from './organization-services';
 import {DialogMessage, noDialogMessage, useDialogMessage} from './DialogMessage';
@@ -103,6 +104,11 @@ export function ShareWithOrganizationsModal({
     setMessageFor(kind);
     if (!services.mapped(system.id)) {
       setMessage('Map the system folder before emailing organizations so each export can be audited.', 'error');
+      return;
+    }
+    const waits = copiesWait(system.id);
+    if (waits) {
+      setMessage(waits, 'error');
       return;
     }
     setBusy(true);

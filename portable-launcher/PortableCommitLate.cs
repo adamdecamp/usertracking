@@ -42,8 +42,11 @@ using System.Text;
 internal sealed partial class PortableStorage
 {
     private const string CommitCopiesPrefix = "COMMIT COPIES: ";
+
+    // Every warning about the late copies starts with it, and no other (WarningsBeforeCopies).
+    private const string LateWarningStart = "The records were committed, but ";
     private const string LateCopyFailedText =
-        "The records were committed, but the backup snapshot or daily CSV could not be written to System/backup.";
+        LateWarningStart + "the backup snapshot or daily CSV could not be written to System/backup.";
     private readonly object lateCopiesGate = new object();
 
     // The late copies of the run going on now, or null. Set under RootLock.
@@ -209,7 +212,8 @@ internal sealed partial class PortableStorage
         DropWaitingBackup(job.SystemId);
         AddLateWarning(
             job,
-            "The records were committed, but not all of the backup and the daily CSV were written, because another session took Full Access or changed the records."
+            LateWarningStart
+                + "not all of the backup and the daily CSV were written, because another session took Full Access or changed the records."
         );
         SaveCommitJob(job);
     }

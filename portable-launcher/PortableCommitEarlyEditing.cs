@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading.Tasks;
@@ -24,7 +25,7 @@ using System.Threading.Tasks;
 //  7b The window was closed or reloaded             job  / -    nobody edits; released at the end
 //  7c The lock file closed (a sleep)                -    / -    view only; the next run takes the lease and releases again
 //  8  Marker cleared, backup queue, job file gone   page / job  the same
-//  9  End                                           page / -    edit, Commit
+//  9  End                                           page / -    edit, Commit; renewed now, as at any hand-back
 //  9a The loop ends any other way                   -    / -    the page has to take Full Access again, with a new
 //                                                               generation, so the job file can never match it
 //  9b Exit, or Windows signs out                    job  / -    the lock goes with the launcher; resumed at the next start
@@ -86,7 +87,8 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // Call under LeaseLock. The end of a Commit: true when the page had the lease together with the job.
+    // Call under LeaseLock. The end of a Commit: true when the page had the lease together with the job. It counts as
+    // renewed now: a page that logs off does not renew it while it waits, and its last Commit comes after this.
     private bool EndEditDuringCopies(HeldLease held, string jobId, string session)
     {
         lock (mapGate)
@@ -98,6 +100,7 @@ internal sealed partial class PortableStorage
             )
                 return false;
             held.LateJobId = null;
+            held.LastRenewedUtc = DateTime.UtcNow;
             return true;
         }
     }
@@ -147,6 +150,13 @@ internal sealed partial class PortableStorage
         HeldLease held;
         lock (mapGate)
             return heldLeases.TryGetValue(systemId, out held) && held.LateJobId != null;
+    }
+
+    // What the status says while the page edits: without the warnings about the copies, which are told when the Commit has
+    // ended. Otherwise the page could take one for a warning of the records, which it has shown already.
+    internal static string[] WarningsBeforeCopies(string[] warnings)
+    {
+        return warnings.Where(item => !item.StartsWith(LateWarningStart, StringComparison.Ordinal)).ToArray();
     }
 
     // Whether the records file is still the one this Commit wrote. Asked by a run that did not write it: a backup made
@@ -219,12 +229,17 @@ internal sealed partial class CommitJobRunner
         }
     }
 
-    // The page released Full Access during the copies (its window closed or was reloaded). Nobody takes the lease back at
-    // the end, whoever holds it now.
-    internal void NotePageLeft(string session)
+    // The page released Full Access of this system during the copies (its window closed or was reloaded). Nobody takes the
+    // lease back at the end, whoever holds it now.
+    internal void NotePageLeft(string requestedSystemId, string session)
     {
         lock (gate)
-            if (active && released && String.Equals(session, handBackSession, StringComparison.Ordinal))
+            if (
+                active
+                && released
+                && String.Equals(requestedSystemId, systemId, StringComparison.Ordinal)
+                && String.Equals(session, handBackSession, StringComparison.Ordinal)
+            )
                 handBackSession = null;
     }
 
@@ -304,8 +319,8 @@ internal sealed partial class TrackerContext
         string target
     )
     {
-        if (action == "lease-release")
-            CommitJobs.NotePageLeft(leaseSession);
+        if (action == "lease-release" && method == "POST")
+            CommitJobs.NotePageLeft(systemId, leaseSession);
         string active = CommitJobs.ActiveSystemId,
             refusal = LauncherPolicy.CommitJobRefusal(
                 PortableStorage.BackgroundCommitEnabled,

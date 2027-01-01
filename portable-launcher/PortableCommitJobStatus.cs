@@ -32,7 +32,10 @@ internal sealed partial class CommitJobRunner
             answer["finishedUtc"] = mine ? finishedUtc : "";
             answer["publishedFiles"] = mine && s3 != null ? s3.PublishedFiles : 0;
             answer["completedFiles"] = mine && s3 != null ? s3.CompletedFiles : 0;
-            answer["warnings"] = mine && s3 != null ? s3.Warnings : new string[0];
+            answer["warnings"] =
+                !mine || s3 == null ? new string[0]
+                : running && released ? PortableStorage.WarningsBeforeCopies(s3.Warnings)
+                : s3.Warnings;
             answer["finalManifestSha256"] = mine && s3 != null ? s3.FinalManifestSha256 ?? "" : "";
             answer["summary"] = mine ? new Dictionary<string, object>(summary) : new Dictionary<string, object>();
         }

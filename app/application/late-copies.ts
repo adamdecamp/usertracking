@@ -1,6 +1,7 @@
-import {commitJobEnded, pollCommitJob, type CommitJobStatus} from './background-commit.ts';
+import {commitJobEnded, completedCommitResponse, pollCommitJob, type CommitJobStatus} from './background-commit.ts';
 import type {LateCopiesHealth} from './storage-health.ts';
-import {CommitInProgressError} from '../portable-request-utils.ts';
+import type {PublishResponse} from '../infrastructure/portable-contracts.ts';
+import {CommitCopiesRunningError, CommitInProgressError} from '../portable-request-utils.ts';
 
 /**
  * Editing while a background Commit writes its late copies (PortableCommitEarlyEditing.cs). Once the records and the
@@ -22,10 +23,28 @@ export const copiesRunningText =
     'The last Commit is still writing its backup and other copies. Your new changes are kept on this computer. Select Commit Session again when the copies have finished.',
   copiesLogOffText =
     'Log Off: the last Commit is still writing its backup and other copies. Your new changes are committed after that. If you close this window sooner, they stay in the local copy on this computer.';
-const copiesDoneText = 'The Commit has finished. The backup and other copies are in the system folder.',
-  laterChangesText = 'Changes made since then are saved on this computer and go with the next Commit.';
+const laterChangesText = 'Changes made since then are saved on this computer and go with the next Commit.';
 
-/** What the operator reads when the Commit has ended. final is undefined when the launcher cannot tell how. */
+/** The systems whose copies a LateCopiesWatch follows now, for the windows that are not given the watch. */
+const systemsWithCopies = new Set<string>();
+
+/**
+ * Asked before an action that records something first and only then asks the launcher for what has to wait, such as an
+ * Outlook draft with its audit line and its entry in the user's record. The text to show, or '' when it can start.
+ */
+export const copiesWait = (systemId: string) => (systemsWithCopies.has(systemId) ? copiesActionText : '');
+/** The same as an error, which reportOperationalError tells without an error report or an audit entry. */
+export function refuseDuringCopies(systemId: string) {
+  const text = copiesWait(systemId);
+  if (text) throw new CommitCopiesRunningError(text);
+}
+
+/**
+ * What the operator reads when the Commit has ended. final is undefined when the launcher cannot tell how. While the
+ * page may edit, the launcher leaves the warnings about the copies out of the status, so those of released never hold
+ * one. The backup is named only when the status has its time; the launcher does not tell of catalog copies it left to
+ * the next save.
+ */
 export function copiesEndHealth(
   released: CommitJobStatus,
   final: CommitJobStatus | undefined,
@@ -44,12 +63,16 @@ export function copiesEndHealth(
   const warnings = final.warnings.filter(warning => !released.warnings.includes(warning));
   return warnings.length
     ? {problem: true, lastBackup, message: `The Commit has finished. ${warnings.join(' ')}${later}`}
-    : {problem: false, lastBackup, message: copiesDoneText + later};
+    : {
+        problem: false,
+        lastBackup,
+        message: `The Commit has finished.${lastBackup ? ' The backup is in the system folder.' : ''}${later}`
+      };
 }
 
 /** Follows the job of a system from the moment the page edits again until the job has ended. */
 export class LateCopiesWatch {
-  private readonly jobs = new Map<string, Promise<void>>();
+  private readonly jobs = new Map<string, {last: Promise<CommitJobStatus>; ended: Promise<void>}>();
   private readonly warn: (message: string) => void;
 
   /** warn shows a notice to the operator. */
@@ -84,7 +107,18 @@ export class LateCopiesWatch {
 
   /** Resolves when no copies are written any more, whatever became of them. */
   async ended(systemId: string) {
-    await this.jobs.get(systemId);
+    await this.jobs.get(systemId)?.ended;
+  }
+
+  /**
+   * The answer of a Commit that Log Off joined before it gave Full Access back: once the copies are written, the one the
+   * ended job gives, with its warnings about them. It throws when the job did not complete, as without early editing.
+   */
+  async joined(systemId: string, result: PublishResponse): Promise<PublishResponse> {
+    const job = this.jobs.get(systemId);
+    if (!job) return result;
+    await job.ended;
+    return {...completedCommitResponse(await job.last), waitingAudit: result.waitingAudit};
   }
 
   /**
@@ -110,38 +144,50 @@ export class LateCopiesWatch {
       shown = text;
     };
     show(released);
-    this.jobs.set(
-      systemId,
-      pollCommitJob(released.jobId, options.read, {
-        delay: options.delay,
-        maxFailedReads: Infinity,
-        onStatus: status => {
-          if (!commitJobEnded(status, released.jobId)) show(status);
-        }
-      })
+    const last = pollCommitJob(released.jobId, options.read, {
+      delay: options.delay,
+      maxFailedReads: Infinity,
+      onStatus: status => {
+        if (!commitJobEnded(status, released.jobId)) show(status);
+      }
+    });
+    systemsWithCopies.add(systemId);
+    this.jobs.set(systemId, {
+      last,
+      ended: last
         .catch(() => undefined)
         .then(final => {
           this.jobs.delete(systemId);
+          systemsWithCopies.delete(systemId);
           const end = copiesEndHealth(released, final, options.changes() !== changes);
           options.copiesEnded(systemId, end);
           if (end.problem) this.warn(end.message);
         })
-    );
+    });
   }
 }
 
 /**
- * Log Off while the copies are written. The records on the screen are saved once, since the automatic save may not have
- * run yet and ends with the session; then it waits. hold keeps the launcher open until its background job has the final
- * Commit, or the caller calls what this returns.
+ * Log Off while a Commit of the system still runs, or writes its copies. hold keeps the launcher open until its
+ * background job has the final Commit, or the caller calls what this returns: the launcher was told to close already.
+ * While the copies are written, the records on the screen are saved once, since the automatic save may not have run yet
+ * and ends with the session; then it waits. Before that (committing) nothing can be saved, and the final Commit waits for
+ * the running one by itself.
  */
 export async function logOffAfterCopies(
   copies: LateCopiesWatch,
   systemId: string,
   request: {onHandedOff?: (() => void) | undefined},
-  options: {hold: () => Promise<() => void>; save: () => Promise<unknown>; say: (text: string) => void}
+  options: {
+    committing: boolean;
+    hold: () => Promise<() => void>;
+    save: () => Promise<unknown>;
+    say: (text: string) => void;
+  }
 ): Promise<() => void> {
-  if (!copies.running(systemId)) return () => undefined;
+  if (!options.committing && !copies.running(systemId)) return () => undefined;
+  // Asked now: when the copies begin later, the records of this render are older than the ones the page then loaded.
+  const copying = copies.running(systemId);
   let release: (() => void) | undefined = await options.hold();
   const done = () => {
       release?.();
@@ -152,11 +198,13 @@ export async function logOffAfterCopies(
     done();
     handedOff?.();
   };
+  if (!copying) return done;
   try {
     await options.save();
     options.say(copiesLogOffText);
   } catch {
-    // The final Commit saves the same records; what the window says already does not promise that they are saved.
+    // The final Commit saves the same records, or refuses them when another save changed the records since (save asks
+    // that first). What the window says already does not promise that they are saved.
   }
   await copies.ended(systemId);
   return done;

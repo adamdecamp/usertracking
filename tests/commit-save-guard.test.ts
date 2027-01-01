@@ -210,11 +210,16 @@ test('every save of records and every Commit of the page goes through the guard'
   // The count is read with the records of the render, and the listeners that keep a render's records follow it.
   assert.match(page, /savedChanges=commitSaves\.changes\(\);/);
   assert.equal(page.match(/sessionState,(?:systems,users,)?savedChanges\]\)/g)?.length, 2);
-  assert.equal(page.match(/\bsavedChanges\b/g)?.length, 4);
+  // The fifth is the save of Log Off while the last Commit writes its copies: it is held to the same records.
+  assert.equal(page.match(/\bsavedChanges\b/g)?.length, 5);
+  assert.match(
+    page,
+    /save:\(\)=>commitSaves\.commit\(systemId,savedChanges,async\(\)=>false,\(\)=>writeSystemManifest\(root,systemId,systems,users,undefined,undefined,true\)\)/
+  );
   assert.equal(
     page.match(/undefined,undefined,true\)|signal,undefined,true\)/g)?.length,
-    2,
-    "only the Commit's own saves"
+    3,
+    "only the Commit's own saves, and the one Log Off makes under the same guard"
   );
   // The automatic save tries again without using up its attempts while a Commit runs.
   assert.match(

@@ -153,7 +153,7 @@ test('Session Commit owns a renewable long-operation hold until its final result
   );
   assert.match(
     launcherSession,
-    /window\.clearInterval\(keepalive\);void setLauncherLongOperation\(false,true\)/,
+    /window\.clearInterval\(keepalive\);if\(ended\)return;ended=true;if\(!--protectedOperations\)void setLauncherLongOperation\(false,true\)/,
     'Finishing Commit must release its launcher hold.'
   );
 });

@@ -359,8 +359,8 @@ internal static partial class PortableStorageTests
                 );
                 PortableStorage.BeforeLateCopyForTests = copy =>
                     editing |= storage.HoldsLease(fixture.SystemId, CommitJobPageSession);
-                runner.NotePageLeft("another-session");
-                runner.NotePageLeft(CommitJobPageSession);
+                runner.NotePageLeft(fixture.SystemId, "another-session");
+                runner.NotePageLeft(fixture.SystemId, CommitJobPageSession);
                 storage.ReleaseLease(fixture.SystemId, CommitJobPageSession);
                 Assert(
                     storage.HoldsLease(fixture.SystemId, job.JobId)

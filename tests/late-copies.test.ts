@@ -173,7 +173,7 @@ test('the watch tells how the copies go, outlives a silent launcher and ends wit
   assert.deepEqual(line.shown(), {
     status: 'healthy',
     lastBackup: '2026-12-31T10:01:00Z',
-    message: 'The Commit has finished. The backup and other copies are in the system folder.'
+    message: 'The Commit has finished. The backup is in the system folder.'
   });
   assert.deepEqual(notices, []);
   await copies.ended('s1');
@@ -211,6 +211,46 @@ test('a problem with the copies, a job that stopped and another job are told', a
     `${unsure} It stopped.`
   );
   assert.equal(await followed(status({jobId: 'job-2'})), unsure);
+});
+
+test('the end names the backup only when it was written', () => {
+  assert.equal(
+    copiesEndHealth(released, completed, false).message,
+    'The Commit has finished. The backup is in the system folder.'
+  );
+  // The launcher tells no warning when it left the catalog copies to the next save.
+  const without = status({active: false, outcome: 'completed'});
+  assert.deepEqual(copiesEndHealth(released, without, false), {
+    problem: false,
+    lastBackup: undefined,
+    message: 'The Commit has finished.'
+  });
+});
+
+test('Log Off that joined the Commit before the release gets the answer of the ended job', async () => {
+  const first = completedCommitResponse(released),
+    follow = (...answers: CommitJobStatus[]) => {
+      const copies = new LateCopiesWatch(() => undefined);
+      copies.follow('s1', released, {
+        read: launcher(...answers).read,
+        delay: noDelay,
+        changes: () => 0,
+        copiesShown: () => undefined,
+        copiesEnded: () => undefined
+      });
+      return copies;
+    };
+  const failed = status({active: false, outcome: 'completed', warnings: ['The backup failed.']}),
+    joined = await follow(released, failed).joined('s1', {...first, waitingAudit: 'written'});
+  assert.deepEqual(joined.completionErrors, ['The backup failed.']);
+  assert.equal(joined.waitingAudit, 'written');
+  assert.equal((await follow(completed).joined('s1', first)).backup, '2026-12-31T10:01:00Z');
+  await assert.rejects(follow(status({active: false, outcome: 'stopped'})).joined('s1', first), {
+    name: 'BackgroundCommitFailedError'
+  });
+  await assert.rejects(follow(status({jobId: 'job-2'})).joined('s1', first), /different background Commit/);
+  // A Commit in the foreground, or one without early editing, answers as it did.
+  assert.equal(await new LateCopiesWatch(() => undefined).joined('s1', first), first);
 });
 
 test('the end says that later changes wait for the next Commit', () => {
@@ -307,6 +347,7 @@ test('Log Off saves the last edits, waits for the copies and holds the launcher 
     events: string[] = [],
     request = {onHandedOff: () => void events.push('handed off')},
     options = {
+      committing: false,
       hold: async () => {
         events.push('hold');
         return () => void events.push('release');
@@ -329,6 +370,39 @@ test('Log Off saves the last edits, waits for the copies and holds the launcher 
   assert.equal(events.length, 5);
 });
 
+test('Log Off selected before the release only holds the launcher, also when the copies begin meanwhile', async () => {
+  const {copies, end} = openWatch(),
+    later = new LateCopiesWatch(() => undefined),
+    events: string[] = [],
+    request = {onHandedOff: () => void events.push('handed off')};
+  const done = await logOffAfterCopies(later, 's1', request, {
+    committing: true,
+    hold: async () => {
+      // The Commit gives Full Access back now, and the page loads newer records than Log Off has.
+      later.follow('s1', released, {
+        read: async () => {
+          await copies.ended('s1');
+          return completed;
+        },
+        delay: noDelay,
+        changes: () => 0,
+        copiesShown: () => undefined,
+        copiesEnded: () => undefined
+      });
+      return () => void events.push('release');
+    },
+    save: async () => void events.push('save'),
+    say: text => void events.push(text)
+  });
+  assert.equal(later.running('s1'), true);
+  assert.deepEqual(events, [], 'the final Commit waits by itself');
+  request.onHandedOff();
+  done();
+  assert.deepEqual(events, ['release', 'handed off']);
+  end.resolve();
+  await later.ended('s1');
+});
+
 test('Log Off does not say that the changes are saved when the save failed, and still waits', async () => {
   const {copies, end} = openWatch(),
     events: string[] = [];
@@ -338,6 +412,7 @@ test('Log Off does not say that the changes are saved when the save failed, and 
     's1',
     {},
     {
+      committing: false,
       hold: async () => () => void events.push('release'),
       save: async () => Promise.reject(new Error('The disk is full.')),
       say: text => void events.push(text)
@@ -395,7 +470,11 @@ test('the page asks before everything that the launcher refuses during the copie
   assert.doesNotMatch(page, /if\([^)]*copiesRunning[^)]*\)return/);
   // Every publish waits for the copies of the Commit before, also one that joined it (Log Off before the release).
   const publish = body('publishRecords');
-  assert.equal(publish.match(/await lateCopies\.ended\(systemId\)/g)?.length, 2);
+  assert.match(
+    publish,
+    /if\(inFlight\.stateHash===stateHash\)return lateCopies\.joined\(systemId,await inFlight\.promise\)/
+  );
+  assert.equal(publish.match(/await lateCopies\.ended\(systemId\)/g)?.length, 1);
   assert.ok(publish.lastIndexOf('lateCopies.ended') < publish.indexOf('auditLinesSettled'));
   const logOff = body('logOff');
   assert.ok(
