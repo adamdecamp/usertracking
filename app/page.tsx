@@ -865,7 +865,7 @@ export default function Home() {
     saveGenerations = useRef(new SaveGenerations()).current,
     commitSaves = useRef(new CommitSaveGuard()).current,
     publicationBySystem = useRef(new Map<string, {stateHash: string; promise: Promise<PublishResponse>}>()),
-    lateCopies = useRef(new LateCopiesWatch(message => notify(message, 'warning'))).current,
+    lateCopies = useRef(new LateCopiesWatch(notify)).current,
     // Background Commit: the systems whose last workspace-status offered it (until commit-start is refused), and the
     // systems whose lease a job holds.
     backgroundCommitOffered = useRef(new Set<string>()),
@@ -7273,7 +7273,7 @@ export default function Home() {
   }
   async function openLocalWorkspace() {
     const root = rootFor(effectiveSelected);
-    if (!root || !isPortableRoot(root)) return;
+    if (!root || !isPortableRoot(root) || lateCopies.waits(effectiveSelected)) return;
     try {
       await portableRequest(root, 'workspace-open', {method: 'POST'});
     } catch (error) {

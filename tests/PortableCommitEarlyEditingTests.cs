@@ -21,6 +21,9 @@ internal static partial class PortableStorageTests
         foreach (string blocked in new[] { "switch", "logoff", "read-only" })
             RunEarlyEditingNotReleased(parent, blocked);
         RunEarlyEditingOtherSystemLeft(parent);
+        foreach (string when in new[] { "before", "during", "switch-off" })
+            RunEarlyEditingWindowClosed(parent, when);
+        RunEarlyEditingEndsBetweenReads(parent);
         foreach (bool on in new[] { true, false })
             RunEarlyEditingLogOffWaits(parent, on);
         RunEarlyEditingBackupFailed(parent);
@@ -645,6 +648,109 @@ internal static partial class PortableStorageTests
                     && page.LockFree(),
                 leaving + ": the copies are made, the edit is kept, and Full Access is free."
             );
+        }
+    }
+
+    // The window is reloaded before or during the copies. The browser sends only that it closes, not the release of Full
+    // Access. Once the Commit has ended, the page opened meanwhile gets Full Access at its first try. With the switch off
+    // the closed page is given it back, as in 1.9.29.
+    private static void RunEarlyEditingWindowClosed(string parent, string when)
+    {
+        using (var page = new EarlyEditing(parent, "early-closed-" + when, "backup"))
+        {
+            Action<string> reload = session =>
+            {
+                foreach (string path in new[] { "/api/browser-closing", "/api/activity" })
+                    AssertDone(
+                        RawLauncherRequest(page.Context, "POST", path, new byte[0], true, true, null, session),
+                        path
+                    );
+            };
+            PortableStorage.EditDuringCopiesForTests = when != "switch-off";
+            if (when == "before")
+                PortableStorage.AfterCommitJobAuditForTests = id => reload("e2e-session");
+            page.Start("second@example.test");
+            page.WaitForCopy();
+            reload("another-session");
+            Assert(
+                page.Runner.EditingAllowed("e2e-system", "e2e-session") == (when == "during"),
+                when + ": only the release lets the page edit, and no other window ends that."
+            );
+            if (when == "during")
+                AssertDone(page.Send("POST", "state-commit", CommitJobBody("third@example.test")), "An edit");
+            if (when != "before")
+                reload("e2e-session");
+            Assert(!page.LockFree(), when + ": the Commit keeps the lock file.");
+            page.Go();
+            WaitUntil(() => !page.Runner.Active, 60, "the Commit ends");
+            if (when == "switch-off")
+            {
+                Assert(page.Storage.HoldsLease("e2e-system", "e2e-session"), "With the switch off it is as before.");
+                return;
+            }
+            Assert(page.LockFree(), when + ": Full Access is free at the end.");
+            string taken = page.Send("POST", "lease-acquire?session=next-session", null, "next-session");
+            Assert(
+                taken.Contains("\"acquired\":true") && page.Storage.HoldsLease("e2e-system", "next-session"),
+                when + ": the new page gets it at once. " + taken
+            );
+            if (when == "during")
+                Assert(
+                    page.Storage.ReadWorkingManifest("e2e-system").Contains("third@example.test"),
+                    "The edit is kept."
+                );
+        }
+    }
+
+    // The Commit ends while the launcher asks whether a save has to wait: the save is never refused.
+    private static void RunEarlyEditingEndsBetweenReads(string parent)
+    {
+        using (var page = new EarlyEditing(parent, "early-between", "backup"))
+        {
+            page.Start("second@example.test");
+            page.WaitForCopy();
+            const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+            var refusal =
+                (Func<string, string, string, string, string, string>)
+                    Delegate.CreateDelegate(
+                        typeof(Func<string, string, string, string, string, string>),
+                        page.Context,
+                        typeof(TrackerContext).GetMethod("CommitJobRefusalNow", hidden)
+                    );
+            CommitJobRunner runner = page.Runner;
+            FieldInfo active = typeof(CommitJobRunner).GetField("active", hidden);
+            Func<string, string> ask = session =>
+                refusal("e2e-system", "state-commit", "POST", session, "state-commit");
+            Assert(
+                ask("e2e-session") == null && ask("another-session") == LauncherPolicy.CommitInProgressMessage,
+                "During the copies only the page that started the Commit saves."
+            );
+            int refused = 0;
+            for (int end = 0; end < 3000; end++)
+            {
+                active.SetValue(runner, true);
+                bool ended = false;
+                using (var asking = new ManualResetEventSlim(false))
+                {
+                    var saves = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        do
+                        {
+                            if (ask("e2e-session") != null)
+                                Interlocked.Increment(ref refused);
+                            asking.Set();
+                        } while (!Volatile.Read(ref ended));
+                    });
+                    asking.Wait();
+                    Thread.SpinWait(end % 97);
+                    active.SetValue(runner, false);
+                    Volatile.Write(ref ended, true);
+                    saves.Wait();
+                }
+            }
+            active.SetValue(runner, true);
+            Assert(refused == 0, "No save is refused because of a Commit that has ended: " + refused);
+            page.Finish();
         }
     }
 

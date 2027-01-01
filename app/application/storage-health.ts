@@ -28,6 +28,8 @@ export type HealthState = {
   health: Record<string, StorageHealth>;
   checks: StartChecksView | null;
   copies?: {systemId: string; text: string} | undefined;
+  /** What went wrong with the copies of the last Commit: it stands until a later Commit or a complete check. */
+  copiesProblem?: {systemId: string; message: string} | undefined;
 };
 export const noHealthYet: HealthState = {health: {}, checks: null};
 
@@ -41,21 +43,24 @@ export const noHealthYet: HealthState = {health: {}, checks: null};
  * that hold without Full Access: a problem in the system folder is still there, and checks that did not finish are not
  * told as passed.
  *
- * While the last Commit still writes its copies, the line about them follows the words of a save.
+ * While the last Commit still writes its copies, the line about them comes before the words of a save, since a long line
+ * is cut off at its end. A problem with the copies stands in the same way until a later Commit or a complete check.
  */
 export function shownHealth(state: HealthState, systemId: string, fullAccess: boolean): StorageHealth | undefined {
-  const stored = state.health[systemId],
-    copies = state.copies?.systemId === systemId ? state.copies.text : '',
-    health =
-      stored && copies && (stored.status === 'healthy' || stored.status === 'error')
-        ? {...stored, message: [stored.message, copies].filter(Boolean).join(' ')}
-        : stored,
+  const health = state.health[systemId],
     line = state.checks?.systemId === systemId ? state.checks.standing : null,
-    standing = line && !fullAccess ? {status: 'error' as const, message: line.afterFullAccess} : line;
+    checks = line && !fullAccess ? {status: 'error' as const, message: line.afterFullAccess} : line,
+    problem = state.copiesProblem?.systemId === systemId ? state.copiesProblem.message : '',
+    copies = state.copies?.systemId === systemId ? state.copies.text : '',
+    standing = [checks?.message, problem, copies].filter(Boolean).join(' ');
   if (!health || !standing || (health.status !== 'healthy' && health.status !== 'error')) return health;
   const failed = health.status === 'error',
-    words = failed ? [health.message, standing.message] : [standing.message, health.message];
-  return {...health, status: failed ? 'error' : standing.status, message: words.filter(Boolean).join(' ')};
+    words = failed ? [health.message, standing] : [standing, health.message];
+  return {
+    ...health,
+    status: failed || problem ? 'error' : (checks?.status ?? health.status),
+    message: words.filter(Boolean).join(' ')
+  };
 }
 
 /** What one report of the launcher changes. The report comes with every lease renewal the launcher answered. */
@@ -102,15 +107,16 @@ export function storageHealthActions(
         if (state.copies?.systemId === systemId) next.lastBackup = current.lastBackup;
         return {...state, health: {...state.health, [systemId]: next}};
       }),
-    /** The last Commit still writes its copies: text is shown after the words of a save until copiesEnded. */
+    /** The last Commit still writes its copies: text is shown before the words of a save until copiesEnded. */
     copiesShown: (systemId: string, text: string) => change(state => ({...state, copies: {systemId, text}})),
     /**
-     * It has ended. A save under way or one that failed keeps its own line; a problem with the copies is shown over a
-     * line that is fine.
+     * It has ended. A save under way or one that failed keeps its own line. A problem with the copies stands beside it,
+     * so that no later save takes it away.
      */
     copiesEnded: (systemId: string, end: LateCopiesHealth) =>
       change(state => {
-        const {copies, ...rest} = state,
+        const {copies, ...others} = state,
+          rest = end.problem ? {...others, copiesProblem: {systemId, message: end.message}} : others,
           health = state.health[systemId];
         if (copies?.systemId !== systemId) return state;
         if (!health) return rest;
@@ -121,7 +127,7 @@ export function storageHealthActions(
             [systemId]: {
               ...health,
               ...(end.lastBackup ? {lastBackup: end.lastBackup} : {}),
-              ...(health.status === 'healthy' ? {status: end.problem ? 'error' : 'healthy', message: end.message} : {})
+              ...(health.status === 'healthy' ? {message: end.problem ? '' : end.message} : {})
             }
           }
         };
@@ -154,11 +160,16 @@ export function storageHealthActions(
       }),
     /**
      * A storage check has passed: a fast start (deferred), a complete check, or the checks a Commit makes before it
-     * copies anything. The complete ones end what stood before, the notice included.
+     * copies anything. The complete ones end what stood before, the notice and a problem with the copies of an earlier
+     * Commit included.
      */
     startChecksOpened: (systemId: string, deferred = false) => {
       notice('', '');
-      change(state => ({...state, checks: {systemId, deferred, standing: deferred ? startChecksRunning : null}}));
+      change(state => ({
+        ...state,
+        checks: {systemId, deferred, standing: deferred ? startChecksRunning : null},
+        copiesProblem: deferred ? state.copiesProblem : undefined
+      }));
     },
     /** A lease renewal was answered; checks is undefined when the launcher reported none. */
     startChecksReported: (systemId: string, checks: StartChecks | undefined) => {

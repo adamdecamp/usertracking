@@ -727,7 +727,7 @@ internal sealed partial class TrackerContext : ApplicationContext
             }
             if (path == "/api/browser-closing" && parts[0] == "POST")
             {
-                RequestShutdown("browser-closed");
+                RequestBrowserClosed(leaseSession);
                 await Respond(
                     stream,
                     200,

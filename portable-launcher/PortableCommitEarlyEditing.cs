@@ -22,7 +22,8 @@ using System.Threading.Tasks;
 //  6  Released, when the fence is read and current  page / job  edit; nothing else that writes the system folder
 //  7  Catalog heads, backup, CSV                    page / job  the same
 //  7a The copies pause and are tried again          page / job  the same
-//  7b The window was closed or reloaded             job  / -    nobody edits; released at the end
+//  7b The window was closed or reloaded             page / job  nobody is there to edit; released at the end
+//     The page gave Full Access up itself           job  / -    the same
 //  7c The lock file closed (a sleep)                -    / -    view only; the next run takes the lease and releases again
 //  8  Marker cleared, backup queue, job file gone   page / job  the same
 //  9  End                                           page / -    edit, Commit; renewed now, as at any hand-back
@@ -40,6 +41,11 @@ internal sealed partial class PortableStorage
 {
     // Turns editing during the late copies off in one place. Everything then works as in 1.9.29.
     private static readonly bool EditDuringCopiesReleased = true;
+
+    internal static bool EditDuringCopies
+    {
+        get { return EditDuringCopiesForTests ?? EditDuringCopiesReleased; }
+    }
 
     // Tests set it to run with the switch on or off, whatever it says.
     internal static bool? EditDuringCopiesForTests { get; set; }
@@ -61,7 +67,7 @@ internal sealed partial class PortableStorage
     /// </summary>
     internal bool LetPageEditDuringCopies(string systemId, string jobId, string session)
     {
-        if (!(EditDuringCopiesForTests ?? EditDuringCopiesReleased))
+        if (!EditDuringCopies)
             return false;
         ValidateSessionId(session);
         CommitStep("endLock");
@@ -229,8 +235,23 @@ internal sealed partial class CommitJobRunner
         }
     }
 
-    // The page released Full Access of this system during the copies (its window closed or was reloaded). Nobody takes the
-    // lease back at the end, whoever holds it now.
+    // The window of the page that started the Commit closes or is reloaded, before or during the copies. The browser may
+    // end the page right after it said so, and its lease-release never comes. Nobody takes the lease back at the end, so
+    // a page opened meanwhile can have Full Access then. What the closing page still sends is answered as before.
+    internal void NotePageClosed(string session)
+    {
+        lock (gate)
+            if (
+                active
+                && PortableStorage.EditDuringCopies
+                && handBackSession != null
+                && String.Equals(session, handBackSession, StringComparison.Ordinal)
+            )
+                handBackSession = null;
+    }
+
+    // The page released Full Access of this system during the copies. Nobody takes the lease back at the end, whoever
+    // holds it now.
     internal void NotePageLeft(string requestedSystemId, string session)
     {
         lock (gate)
@@ -309,6 +330,12 @@ internal sealed partial class TrackerContext
     private const string CommitJobNewEditsExitText =
         "\n\nChanges saved since the Commit stay on this computer and go with the next Commit.";
 
+    private void RequestBrowserClosed(string leaseSession)
+    {
+        CommitJobs.NotePageClosed(leaseSession);
+        RequestShutdown("browser-closed");
+    }
+
     // The refusal of a request while a Commit is pending, or null. Until the page may edit again, and for every other
     // session, it is the one of LauncherPolicy.CommitJobRefusal alone.
     private string CommitJobRefusalNow(
@@ -321,6 +348,9 @@ internal sealed partial class TrackerContext
     {
         if (action == "lease-release" && method == "POST")
             CommitJobs.NotePageLeft(systemId, leaseSession);
+        // Read before the Commit itself: when it ends in between, nothing is refused because of it.
+        bool released = CommitJobs.EditingReleased,
+            allowed = released && CommitJobs.EditingAllowed(systemId, leaseSession);
         string active = CommitJobs.ActiveSystemId,
             refusal = LauncherPolicy.CommitJobRefusal(
                 PortableStorage.BackgroundCommitEnabled,
@@ -329,12 +359,12 @@ internal sealed partial class TrackerContext
                 action,
                 method
             );
-        if (!CommitJobs.EditingReleased)
+        if (!released || active == null)
             return refusal;
         // Leaving Full Access and choosing a folder are refused for every system.
         if (systemId == null || refusal != null && systemId != active)
             return LauncherPolicy.CommitCopiesInProgressMessage;
-        return CommitJobs.EditingAllowed(systemId, leaseSession)
+        return allowed
             ? LauncherPolicy.CommitCopiesRefusal(action, method, OptionalQueryValue(target, "direct") == "1")
             : refusal;
     }

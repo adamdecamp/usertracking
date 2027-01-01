@@ -1153,7 +1153,8 @@ export default function Guide() {
             status says so. You can keep editing. Your changes are saved on this computer and go with the next Commit.
             Another Commit, Sync, Clean Up, Map, Restore, Verify Storage, Outlook drafts, and other actions that use the
             system folder can start when the copies have finished. <b>Log Off</b> waits for the copies and then commits
-            your new changes.
+            your new changes. If the backup could not be written, the storage status keeps saying so until the next
+            Commit is complete or <b>Verify Storage</b> passes.
           </li>
           <li>
             Other operators cannot take Full Access while a Commit runs in the background. If R.A.P.T.O.R. closes before

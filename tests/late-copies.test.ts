@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {automaticSaveFailure} from '../app/application/automatic-save.ts';
 import {
+  commitStatusReadLimit,
   completedCommitResponse,
   decodeCommitJobStatus,
   followCommitJob,
@@ -17,6 +18,7 @@ import {
   copiesLogOffText,
   copiesPanelText,
   copiesPausedText,
+  copiesProblemTitle,
   copiesRunningText,
   logOffAfterCopies
 } from '../app/application/late-copies.ts';
@@ -166,7 +168,7 @@ test('the watch tells how the copies go, outlives a silent launcher and ends wit
   assert.equal(copies.running('s2'), false);
   assert.equal(line.shown()?.message, copiesRunningText);
   assert.equal(copies.note('s1'), copiesPanelText);
-  await copies.ended('s1');
+  while (copies.running('s1')) await new Promise(resolve => setImmediate(resolve));
   assert.equal(copies.running('s1'), false);
   assert.equal(copies.note('s1'), '');
   assert.deepEqual(shown, [copiesRunningText, copiesPausedText, copiesRunningText]);
@@ -183,7 +185,7 @@ test('a problem with the copies, a job that stopped and another job are told', a
   const followed = async (...answers: CommitJobStatus[]) => {
     const line = healthLine(),
       notices: string[] = [],
-      copies = new LateCopiesWatch(message => notices.push(message));
+      copies = new LateCopiesWatch((message, kind, title) => notices.push(`${kind} ${title}: ${message}`));
     line.actions.updateHealth('s1', {status: 'healthy', message: ''});
     copies.follow('s1', status({editing: true, warnings: ['One file was left in place.']}), {
       read: launcher(...answers).read,
@@ -195,8 +197,9 @@ test('a problem with the copies, a job that stopped and another job are told', a
     await copies.ended('s1');
     assert.equal(copies.running('s1'), false);
     assert.equal(line.shown()?.status, 'error');
-    assert.deepEqual(notices, [line.shown()?.message]);
-    return notices[0];
+    // An error notice stays until it is dismissed.
+    assert.deepEqual(notices, [`error ${copiesProblemTitle}: ${line.shown()?.message}`]);
+    return line.shown()?.message;
   };
   assert.equal(
     await followed(
@@ -270,7 +273,7 @@ test('a save during the copies keeps their line and never sets the time of the l
     status: 'healthy',
     lastSaved: 'now',
     lastBackup: 'before',
-    message: `Saved. ${copiesRunningText}`
+    message: `${copiesRunningText} Saved.`
   });
   // Another system is not affected.
   line.actions.updateHealth('s2', {status: 'healthy', lastBackup: 'now', message: 'Saved.'});
@@ -281,6 +284,86 @@ test('a save during the copies keeps their line and never sets the time of the l
   assert.deepEqual(line.shown(), {status: 'error', lastSaved: 'now', lastBackup: 'later', message: 'The save failed.'});
   line.actions.updateHealth('s1', {status: 'healthy', lastBackup: 'last', message: 'Saved.'});
   assert.equal(line.shown()?.lastBackup, 'last');
+});
+
+test('a problem with the copies stands until a later Commit or a complete check, whatever is saved', () => {
+  const line = healthLine(),
+    problem = 'The Commit has finished. The backup failed.',
+    saved = 'No new changes to save.';
+  line.actions.updateHealth('s1', {status: 'healthy', message: ''});
+  line.actions.copiesShown('s1', copiesRunningText);
+  line.actions.copiesEnded('s1', {problem: true, lastBackup: undefined, message: problem});
+  assert.deepEqual([line.shown()?.status, line.shown()?.message], ['error', problem]);
+  line.actions.updateHealth('s1', {status: 'healthy', message: saved});
+  assert.deepEqual([line.shown()?.status, line.shown()?.message], ['error', `${problem} ${saved}`]);
+  line.actions.updateHealth('s1', {status: 'error', message: 'The save failed.'});
+  assert.equal(line.shown()?.message, `The save failed. ${problem}`);
+  line.actions.updateHealth('s1', {status: 'healthy', message: saved});
+  line.actions.updateHealth('s2', {status: 'healthy', message: saved});
+  assert.equal(shownHealth(line.stored(), 's2', true)?.message, saved, 'another system is not affected');
+  // The copies of the next Commit start; a check that is not complete ends nothing.
+  line.actions.startChecksOpened('s1', true);
+  assert.match(line.shown()?.message ?? '', /The backup failed\./);
+  line.actions.startChecksOpened('s1');
+  assert.deepEqual([line.shown()?.status, line.shown()?.message], ['healthy', saved]);
+});
+
+test('a problem told while a save runs is shown after it', () => {
+  const line = healthLine();
+  line.actions.updateHealth('s1', {status: 'saving', message: 'Saving.'});
+  line.actions.copiesShown('s1', copiesRunningText);
+  line.actions.copiesEnded('s1', {problem: true, lastBackup: undefined, message: 'The backup failed.'});
+  assert.equal(line.shown()?.message, 'Saving.');
+  line.actions.updateHealth('s1', {status: 'healthy', message: 'Saved.'});
+  assert.deepEqual([line.shown()?.status, line.shown()?.message], ['error', 'The backup failed. Saved.']);
+});
+
+test('what Commit Complete says of the copies holds also after they have ended', () => {
+  assert.doesNotMatch(copiesPanelText, /still|being written|finished yet/);
+});
+
+test('Log Off gives up when the launcher never answers again, and the page goes on asking', async () => {
+  let answer = false,
+    reads = 0;
+  const holds: string[] = [],
+    copies = new LateCopiesWatch(() => undefined);
+  copies.follow('s1', released, {
+    read: async () => {
+      reads++;
+      if (!answer) throw new Error('no answer');
+      return completed;
+    },
+    delay: () => new Promise(resolve => setImmediate(resolve)),
+    changes: () => 0,
+    copiesShown: () => undefined,
+    copiesEnded: () => undefined
+  });
+  const joined = assert.rejects(copies.joined('s1', completedCommitResponse(released)), {
+    name: 'CommitJobUnreachableError'
+  });
+  await assert.rejects(
+    logOffAfterCopies(
+      copies,
+      's1',
+      {},
+      {
+        committing: false,
+        hold: async () => () => void holds.push('release'),
+        save: async () => Promise.reject(new Error('no answer')),
+        say: () => undefined
+      }
+    ),
+    {name: 'CommitJobUnreachableError'}
+  );
+  await joined;
+  assert.deepEqual(holds, ['release'], 'the launcher is not held any longer');
+  assert.ok(reads >= commitStatusReadLimit);
+  // Still silent: what starts to wait now is told at once. The page itself still follows the job.
+  await assert.rejects(copies.ended('s1'), {name: 'CommitJobUnreachableError'});
+  assert.equal(copies.running('s1'), true);
+  answer = true;
+  while (copies.running('s1')) await new Promise(resolve => setImmediate(resolve));
+  await copies.ended('s1');
 });
 
 /** A watch whose job ends when the test says so. */
@@ -452,7 +535,8 @@ test('the page asks before everything that the launcher refuses during the copie
     'openRestore',
     'restoreBackup',
     'verifyStorage',
-    'openReconciliation'
+    'openReconciliation',
+    'openLocalWorkspace'
   ])
     assert.match(body(name), /lateCopies\.waits\(/, name);
   const commit = body('commitSession');
