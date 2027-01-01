@@ -17,6 +17,8 @@ internal sealed partial class PortableStorage
                 "transaction-*.json",
                 SearchOption.TopDirectoryOnly
             )
+            // The background Commit keeps this one until its late copies are done (PortableCommitLate.cs).
+            .Where(path => !IsLateJournal(path))
             .ToArray();
     }
 

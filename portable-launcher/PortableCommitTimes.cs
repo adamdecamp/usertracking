@@ -15,9 +15,10 @@ using System.Linq;
 //
 // Every moment from the start until the line is made belongs to exactly one step, so the steps add up to the total. A
 // lock check inside another step belongs to "lock". What the job does after its line cannot be in it: writing the line
-// itself with the lines of file moves, clearing the marker, giving Full Access back or releasing it, and making a
-// backup that was still waiting. Those times are kept in memory and told at the end of the next COMMIT line of the same
-// system, when that has room for them; they are lost when R.A.P.T.O.R. closes first.
+// itself with the lines of file moves, the late copies (PortableCommitLate.cs: catalog, backup and CSV), clearing the
+// marker, giving Full Access back or releasing it, and making a backup that was still waiting. Those times are kept in
+// memory and told at the end of the next COMMIT line of the same system, when that has room for them; they are lost when
+// R.A.P.T.O.R. closes first.
 internal sealed partial class PortableStorage
 {
     // The Commit this thread is timing. Work of other threads (the marker's heartbeat, the background start-up checks) is
@@ -44,7 +45,7 @@ internal sealed partial class PortableStorage
     {
         internal string JobId;
 
-        // audit, marker, lock and backup, in this order.
+        // audit, marker, lock, backup and catalog, then how many small files and the time for them.
         internal long[] Ticks;
     }
 
@@ -77,8 +78,8 @@ internal sealed partial class PortableStorage
         // sections: the records sections, and removing the ones no longer used. When they are written beside other steps,
         //   only making them, the wait for the last one at the end, and the removing.
         // records: the records file with its checksum and transaction record, and reading the records it replaces.
-        // catalog: the catalog copies and their list.
-        // backup: the backup with its checksum, and the daily CSV.
+        // catalog: the catalog copies and their list. For a background Commit only the copy of the earlier catalog.
+        // backup: the backup with its checksum, and the daily CSV. A background Commit writes them after its line.
         // audit: audit lines written before the COMMIT line.
         // finish: the local copy after the records are written, with a look at each committed document in the system
         //   folder (RecordCommittedCopyReceipt).
@@ -112,6 +113,8 @@ internal sealed partial class PortableStorage
         private int newFiles;
         private bool newName;
         private long fileTicks;
+        private int toldFiles;
+        private long toldTicks;
         private long fileStart;
         private long fileStageSince;
         private string fileStage;
@@ -157,6 +160,21 @@ internal sealed partial class PortableStorage
         internal long Ticks(string name)
         {
             return Of(ticks, name);
+        }
+
+        // The texts are made: the files from here on are told with the ending.
+        internal void FilesTold()
+        {
+            toldFiles = files;
+            toldTicks = fileTicks;
+        }
+
+        internal long[] Ending()
+        {
+            return new[] { "endAudit", "endMarker", "endLock", "endBackup", "endCatalog" }
+                .Select(Ticks)
+                .Concat(new[] { files - toldFiles, fileTicks - toldTicks })
+                .ToArray();
         }
 
         internal bool Reached(string name)
@@ -291,22 +309,23 @@ internal sealed partial class PortableStorage
                     texts.Add(total + named(added) + together + end);
             };
             if (ending != null)
-                add(
-                    // The words for the other threads take the room of two steps.
-                    beside.Count == 0
-                        ? 8
-                        : 6,
-                    count
-                        + parts
-                        + "; after the last COMMIT line: audit "
-                        + Seconds(ending[0])
-                        + ", marker "
-                        + Seconds(ending[1])
-                        + ", lock "
-                        + Seconds(ending[2])
-                        // Most Commits leave no backup waiting.
-                        + (Seconds(ending[3]) == "0.0" ? "" : ", backup " + Seconds(ending[3]))
-                );
+            {
+                string after =
+                    "; after the last COMMIT line: audit "
+                    + Seconds(ending[0])
+                    + ", marker "
+                    + Seconds(ending[1])
+                    + ", lock "
+                    + Seconds(ending[2])
+                    + (Seconds(ending[4]) == "0.0" ? "" : ", catalog " + Seconds(ending[4]))
+                    + (Seconds(ending[3]) == "0.0" ? "" : ", backup " + Seconds(ending[3]))
+                    + (ending[5] == 0 ? "" : ", " + ending[5] + " small files " + Seconds(ending[6]));
+                // The words for the other threads take the room of two steps.
+                add(beside.Count == 0 ? 8 : 6, count + parts + after);
+                // The late copies are told nowhere else, so they come before the parts of the small files.
+                if (ending[5] > 0)
+                    add(3, count + after);
+            }
             add(4, count + parts);
             add(3, count);
             add(1, "");
@@ -355,7 +374,7 @@ internal sealed partial class PortableStorage
         commitTimes = times;
         try
         {
-            string response = PublishWorkspace(systemId, bytes, null, sessionId);
+            string response = PublishWorkspace(systemId, bytes, null, sessionId, null);
             return times.Reached("finish")
                 ? response.Substring(0, response.Length - 1)
                     + ",\"commitTimes\":"
@@ -388,23 +407,8 @@ internal sealed partial class PortableStorage
                 commitTexts[job.JobId] = texts;
         }
         CommitStep("endAudit");
+        commitTimes.FilesTold();
         return line + texts.FirstOrDefault(item => line.Length + item.Length <= AuditActionLimit);
-    }
-
-    // A completed job: its texts are not needed any more, and when this run wrote or found its line, what came after it
-    // is kept for the next line. A job that wrote no line leaves the times of the one before as they are.
-    private void KeepCommitEnding(CommitJob job, CommitTimes times)
-    {
-        lock (commitEndings)
-        {
-            commitTexts.Remove(job.JobId);
-            if (times.Reached("endAudit"))
-                commitEndings[job.SystemId] = new CommitEnding
-                {
-                    JobId = job.JobId,
-                    Ticks = new[] { "endAudit", "endMarker", "endLock", "endBackup" }.Select(times.Ticks).ToArray(),
-                };
-        }
     }
 
     private long[] TakeCommitEnding(string systemId)

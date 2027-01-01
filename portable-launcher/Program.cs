@@ -177,7 +177,11 @@ internal sealed partial class TrackerContext : ApplicationContext
         operatorProfile = new OperatorProfile(user, true);
         sessionToken = CreateSessionToken();
         storage = new PortableStorage(operatorProfile.Actor);
-        storage.BackupsShouldWait = () => { lock (lifecycleGate) return LauncherPolicy.BackupsShouldWait(DateTime.UtcNow - launchedUtc, activeStorageRequests); };
+        storage.BackupsShouldWait = () =>
+        {
+            lock (lifecycleGate)
+                return LauncherPolicy.BackupsShouldWait(DateTime.UtcNow - launchedUtc, activeStorageRequests);
+        };
         dispatcher = new Control();
         IntPtr dispatcherHandle = dispatcher.Handle;
         listener = new TcpListener(IPAddress.Loopback, DefaultPort);
@@ -2402,9 +2406,9 @@ internal sealed partial class TrackerContext : ApplicationContext
                 templateTypes.Select(value =>
                     String.Equals(value, "8140-qualification-memo", StringComparison.Ordinal)
                         ? PortableStorage.QualificationMemoTemplatePattern
-                        : String.Equals(value, "saar-form", StringComparison.Ordinal)
-                            ? storage.SaarFormAttachmentName(systemId)
-                            : PortableStorage.UserAgreementTemplateFilename
+                    : String.Equals(value, "saar-form", StringComparison.Ordinal)
+                        ? storage.SaarFormAttachmentName(systemId)
+                    : PortableStorage.UserAgreementTemplateFilename
                 )
             )
             .Concat(saarCopies.Select(copy => copy[2]))
@@ -2670,15 +2674,8 @@ internal sealed partial class TrackerContext : ApplicationContext
         lock (lifecycleGate)
         {
             lastActivityUtc = DateTime.UtcNow;
-            lastPresenceUtc = DateTime.UtcNow;
             // A new page load cancels a close signal caused by reload or in-app navigation.
-            // Once the 60-minute idle shutdown starts, it is allowed to finish cleanly.
-            if (shutdownReason == "browser-closed")
-            {
-                shutdownRequestedUtc = null;
-                shutdownReason = null;
-                shutdownReady = false;
-            }
+            RecordPresence();
         }
     }
 
@@ -2694,6 +2691,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                 shutdownRequestedUtc = null;
                 shutdownReason = null;
                 shutdownReady = false;
+                ForgetFinalization();
             }
         }
     }
@@ -2735,6 +2733,8 @@ internal sealed partial class TrackerContext : ApplicationContext
         lock (lifecycleGate)
         {
             backupClean = clean;
+            // A save that failed after the last try: only another try can let R.A.P.T.O.R. close.
+            shutdownFinalizationComplete &= clean;
         }
     }
 
@@ -2744,6 +2744,7 @@ internal sealed partial class TrackerContext : ApplicationContext
         {
             if (!shutdownRequestedUtc.HasValue)
                 shutdownRequestedUtc = DateTime.UtcNow;
+            ForgetFinalizationFor(reason);
             shutdownReason = reason;
             shutdownReady = false;
         }
@@ -2751,12 +2752,12 @@ internal sealed partial class TrackerContext : ApplicationContext
 
     private void StartBackupFinalization()
     {
+        int shutdown;
         lock (lifecycleGate)
         {
-            if (shutdownFinalizationActive || shutdownFinalizationComplete || shutdownFinalizationAttempts >= 2)
+            if (shutdownFinalizationActive || shutdownFinalizationComplete || !FinalizationDue)
                 return;
-            shutdownFinalizationActive = true;
-            shutdownFinalizationAttempts++;
+            shutdown = BeginFinalizationTry();
         }
         Task.Run(
             delegate
@@ -2771,8 +2772,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                 lock (lifecycleGate)
                 {
                     shutdownFinalizationActive = false;
-                    shutdownFinalizationComplete = completed;
-                    backupClean = completed;
+                    if (shutdown == finalizationShutdown)
+                        shutdownFinalizationComplete = backupClean = FinalizationEnded(completed);
                 }
             }
         );
@@ -2877,12 +2878,7 @@ internal sealed partial class TrackerContext : ApplicationContext
             if (shutdownRequestedUtc.HasValue)
             {
                 TimeSpan waiting = now - shutdownRequestedUtc.Value;
-                if (
-                    !operationBusy
-                    && !shutdownFinalizationActive
-                    && !shutdownFinalizationComplete
-                    && shutdownFinalizationAttempts < 2
-                )
+                if (!operationBusy && !shutdownFinalizationActive && !shutdownFinalizationComplete && FinalizationDue)
                     finalize = true;
                 // Local-first state and atomic shared writes make a bounded forced exit
                 // safer than leaving an orphaned tray process forever. Any unfinished
@@ -3102,9 +3098,13 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
-        int workerThreads, portThreads;
+        int workerThreads,
+            portThreads;
         ThreadPool.GetMinThreads(out workerThreads, out portThreads);
-        ThreadPool.SetMinThreads(LauncherPolicy.MinimumThreads(workerThreads), LauncherPolicy.MinimumThreads(portThreads));
+        ThreadPool.SetMinThreads(
+            LauncherPolicy.MinimumThreads(workerThreads),
+            LauncherPolicy.MinimumThreads(portThreads)
+        );
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         // One launcher per Windows user: a later launch hands its request to the running one and closes (LauncherInstance.cs).

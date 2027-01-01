@@ -37,6 +37,10 @@ internal static partial class PortableStorageTests
     // Stop points outside PublishWorkspace. One that a swept Commit reaches must not be listed here.
     private static readonly string[] SweepElsewhere =
     {
+        // Only a background job has late copies (PortableCommitLateTests.cs).
+        "after-records-backup",
+        "after-records-heads",
+        "after-records-noted",
         "archive-move",
         "organize-move",
         "relabel-user-evidence-move",
