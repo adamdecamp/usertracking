@@ -86,8 +86,9 @@ internal sealed partial class PortableStorage
     // removes. The records themselves show whether a move that follows one is done, a restore too.
     private void MarkMovesOfWrittenRecords(string systemId, string workspaceRoot, Dictionary<string, object> shared)
     {
-        SetCommittedInJournal(
+        MarkMovesInJournal(
             workspaceRoot,
+            "committed",
             journal =>
             {
                 if (
@@ -107,6 +108,9 @@ internal sealed partial class PortableStorage
             }
         );
     }
+
+    // In the journal: the Commit that did this move also dealt with its old copy (RetireShareMoves). Written before the map.
+    private const string ShareMoveEndedField = "ended";
 
     private sealed partial class ShareMovePlan
     {
@@ -132,6 +136,8 @@ internal sealed partial class PortableStorage
     // Decided only here, because the records can change again before the Commit: a wrong backup is restored, then the right
     // one. Until then the map and the journal keep the move as it was. The Full Rescan listings ask the same, and write
     // nothing. A record made on this computer alone does not count: it follows the file (FollowMoveOfStoppedCommit).
+    // A move that ended (ShareMoveEndedField) and that the map does not list any more stays done: a file at its old name
+    // was put there since, and the one at the new name stays, as after a Commit that did not stop.
     // moves: those of that Commit's journal. database: the records about to be written; null when the ones in the system
     // folder are not the starting point, as for a Commit that is sent again: nothing is taken back then.
     private static void TakeBackMovesOfNewerRecords(
@@ -145,6 +151,14 @@ internal sealed partial class PortableStorage
         foreach (Dictionary<string, object> move in moves.Where(item => MapFlag(item, "committed")))
         {
             Dictionary<string, object> entry = FinishedEntryOf(records, move);
+            if (
+                entry == null
+                && MapFlag(move, ShareMoveEndedField)
+                && !records.Values.Any(item => MapField(item, "shareMoveId") == MapField(move, "moveId"))
+            )
+                continue;
+            // That Commit stopped before it wrote the map. The next journal has the move as one that did not end.
+            move.Remove(ShareMoveEndedField);
             HashSet<string> identity =
                 database == null ? null : IdentityInNewerRecords(sharedRoot, plan.Committed, records, move, entry);
             if (
@@ -293,8 +307,27 @@ internal sealed partial class PortableStorage
         return true;
     }
 
+    // The moves for the journal that is written before the map. The map still has a move that was taken back as done, so
+    // this journal does too: when this Commit stops before it writes the map, the next one takes the move back again. The
+    // journal after the map lists its copy as a leftover.
+    private static object[] JournalBeforeMap(ShareMovePlan plan)
+    {
+        return ShareMoveJournal(plan, false)
+            .Select(item =>
+            {
+                var move = (Dictionary<string, object>)item;
+                if (!plan.TakenBack.Contains(move))
+                    return item;
+                move = new Dictionary<string, object>(move);
+                move["committed"] = true;
+                move["orphanCandidate"] = false;
+                return move;
+            })
+            .ToArray();
+    }
+
     // Before the map is written without a move that was taken back: its kept name goes first. Until the map is written
-    // too, the next Commit finds the same.
+    // too, the next Commit finds the same (JournalBeforeMap).
     private void WriteNamesTakenBack(ShareMovePlan plan)
     {
         if (plan.NamesTakenBack)
@@ -334,10 +367,11 @@ internal sealed partial class PortableStorage
         TakeBackMovesOfNewerRecords(plan, moves, Root(systemId), records, working);
     }
 
-    // Marks the chosen moves of a stopped Commit's journal as done. choose: which ones, null for none. The journal stays as
-    // it is when a file cannot be read or written now.
-    private void SetCommittedInJournal(
+    // Sets field for the chosen moves of this computer's Commit journal; a leftover copy gets none. choose: which ones,
+    // null for none. The journal stays as it is when a file cannot be read or written now.
+    private void MarkMovesInJournal(
         string workspaceRoot,
+        string field,
         Func<Dictionary<string, object>, Func<Dictionary<string, object>, bool>> choose
     )
     {
@@ -356,10 +390,10 @@ internal sealed partial class PortableStorage
                 .Select(ObjectDictionary)
                 .Where(move => !MapFlag(move, "orphanCandidate") && chosen(move))
                 .ToArray();
-            if (moves.All(move => MapFlag(move, "committed")))
+            if (moves.All(move => MapFlag(move, field)))
                 return;
             foreach (Dictionary<string, object> move in moves)
-                move["committed"] = true;
+                move[field] = true;
             WriteProtectedLocalJson(path, "workspace-publication", json.Serialize(journal));
         }
         catch (IOException) { }

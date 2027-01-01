@@ -33,11 +33,17 @@ internal static partial class PortableStorageTests
             foreach (string then in new[] { "", "scan", "back", "back-opened" })
             foreach (bool opened in new[] { false, true })
                 RunShareMoveStoppedRestore(parent, kind, opened, then);
-            foreach (string then in new[] { "stopped", "stopped-map", "renamed", "relabelled" })
+            foreach (string then in new[] { "stopped", "renamed", "relabelled" })
                 RunShareMoveStoppedRestore(parent, kind, true, then);
+            foreach (string at in RestoredCommitStops)
+            foreach (bool opened in new[] { false, true })
+                RunShareMoveStoppedRestore(parent, kind, opened, "at " + at);
+            RunShareMoveStoppedRestore(parent, kind, true, "job move-copy");
         }
         foreach (bool recorded in new[] { false, true })
             RunShareMovePutBack(parent, recorded);
+        foreach (string stop in new[] { null, "move-retire-map-written", "publication-local-finalize" })
+            RunShareMoveEndedPutBack(parent, stop);
         RunShareMoveStoppedOtherRecords(parent);
         RunShareMoveStoppedOvertaken(parent);
         foreach (string stop in new[] { "publication-evidence-verified", "receipt-section-written" })
@@ -175,6 +181,16 @@ internal static partial class PortableStorageTests
         }
     }
 
+    // Where the first Commit after a restore can stop before its records are written: its first journal, a copy of another
+    // move, its lines, and its second journal, which comes after the map.
+    private static readonly string[] RestoredCommitStops =
+    {
+        "moves-staging",
+        "move-copy",
+        "move-lines-kept",
+        "publication-prepared",
+    };
+
     // The newest backup whose records name path, or (named false) do not.
     private static string BackupWith(MoveFixture fixture, string path, bool named)
     {
@@ -201,7 +217,9 @@ internal static partial class PortableStorageTests
     // - "scan": a Full Rescan, which lists the Document at its old name;
     // - "back", "back-opened": it was the wrong backup. The one that the restore made is restored as well, and the
     //   move stays done, with the file at its new name only. The system is opened between the two, or not;
-    // - "stopped", "stopped-map": another Commit stops before the restore, or the first one after it does;
+    // - "stopped": another Commit stops before the restore;
+    // - "at " and a stop point: the first Commit after the restore stops there, while another file waits to be moved;
+    // - "job " and a stop point: the same, for a background Commit, which then goes on in another launcher;
     // - "renamed": the moved file gets another waiting move before the restore;
     // - "relabelled": the restored Document gets one after it, and goes to that name.
     private static void RunShareMoveStoppedRestore(string parent, string kind, bool opened, string then)
@@ -209,7 +227,14 @@ internal static partial class PortableStorageTests
         string what = kind + (opened ? ", opened, " : ", ") + then;
         MoveFixture fixture = NewMoveFixture(
             parent,
-            "stopped-restore-" + kind + (opened ? "-o-" : "-") + (then.Length == 0 ? "once" : then)
+            "stopped-restore-"
+                + kind
+                + (opened ? "-o-" : "-")
+                + (
+                    then.Length == 0
+                        ? "once"
+                        : then.Replace("at ", "").Replace("move-", "").Replace("publication-", "").Replace(' ', '-')
+                )
         );
         using (fixture.Storage)
         {
@@ -249,8 +274,15 @@ internal static partial class PortableStorageTests
                 fixture.Storage.Restore(fixture.SystemId, "system-1", BackupWith(fixture, source, false));
                 place = moved;
             }
-            if (then == "stopped-map")
-                StopOpenedCommit(fixture, "publication-prepared");
+            if (then.Contains(' '))
+            {
+                string released = DocumentPath("Released");
+                QueueReleased(fixture, released, Sha256(AddSharedFile(fixture, released, "a file that waits too")));
+                if (then.StartsWith("job ", StringComparison.Ordinal))
+                    ResumeOpenedJob(fixture, parent, then.Split(' ')[1]);
+                else
+                    StopOpenedCommit(fixture, then.Split(' ')[1]);
+            }
             if (then == "scan")
             {
                 RunFullRescan(fixture);
@@ -290,6 +322,7 @@ internal static partial class PortableStorageTests
                         && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
                         && log.Contains("CANCELLED: records still name " + source)
                             == (place != moved && (opened || then != "scan"))
+                        && Logged(fixture, "COMMIT FILE MOVE CANCELLED: records still name " + source) <= 1
                         && AuditActions(fixture)
                             .Any(line => line.Contains("BEFORE FULL RESCAN") && line.Contains(source))
                             == (then == "scan" && !opened),
@@ -307,6 +340,8 @@ internal static partial class PortableStorageTests
                         + Json.Serialize(ReviewItems(fixture))
                 );
             }
+            // The job case ends with another launcher than it began with.
+            fixture.Storage.Dispose();
         }
     }
 
@@ -325,6 +360,53 @@ internal static partial class PortableStorageTests
             () => RefusalMessage(() => PublishOpened(fixture))
         );
         Assert(stopped, "The Commit stops at " + at + ".");
+    }
+
+    // As StopOpenedCommit, for a background Commit, which fails from there on at each try. Another launcher on this
+    // computer then finishes it.
+    private static void ResumeOpenedJob(MoveFixture fixture, string parent, string at)
+    {
+        string session = fixture.SystemId + "-session";
+        var database =
+            (Dictionary<string, object>)Decode(fixture.Storage.VerifyLatest(fixture.SystemId, "system-1"))["manifest"];
+        ((Dictionary<string, object>)((object[])database["users"])[0])["middle"] = "Edited";
+        byte[] request = Encoding.UTF8.GetBytes(
+            Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "" } })
+        );
+        fixture.Storage.SaveSystemState(fixture.SystemId, request);
+        PortableStorage.CommitJob job = fixture.Storage.CreateCommitJob(fixture.SystemId, request);
+        Assert(fixture.Storage.HandOffLeaseToCommitJob(fixture.SystemId, session, job), "The job gets the lease.");
+        bool stopped = false;
+        PortableStorage.CommitJobRunResult run = null;
+        SweepWatch(
+            stage =>
+            {
+                stopped = stopped || stage == at;
+                if (!stopped)
+                    return;
+                throw new IOException(SweepStop);
+            },
+            () => run = RunCommitJobWith(fixture.Storage, fixture.SystemId, 0)
+        );
+        Assert(
+            stopped && run.Outcome != PortableStorage.CommitJobRunOutcome.Completed,
+            "The job stops at " + at + ": " + run.Outcome
+        );
+        fixture.Storage.Dispose();
+        fixture.Storage = new PortableStorage(
+            "DOMAIN\\" + fixture.SystemId,
+            Path.Combine(parent, fixture.SystemId, "mappings.json")
+        );
+        fixture.Storage.MapForCommitJob(fixture.SystemId, fixture.Shared);
+        run = RunCommitJobWith(fixture.Storage, fixture.SystemId, 60);
+        Assert(
+            run.Outcome == PortableStorage.CommitJobRunOutcome.Completed,
+            "The job goes on: " + run.Outcome + " " + run.Message
+        );
+        Assert(
+            fixture.Storage.MapForFullSession(fixture.SystemId, fixture.Shared, session),
+            "This computer takes Full Access again."
+        );
     }
 
     // This computer archived a Document, dropped from the records or with its record (recorded), and the Commit ended.
@@ -375,7 +457,58 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // As above, but the stopped Commit had removed the old file, so the archive is done. The newer record at the old name
+    // A released file with no local copy is archived: the old file is removed, and the Commit ends, or it stops at stop,
+    // near its end. Another operator then puts the same file back at the old name and records it there with its hash. The
+    // archive stays done: the file in the Archive stays, also after later Commits, and so does the one that was put back.
+    private static void RunShareMoveEndedPutBack(string parent, string stop)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "archive-ended-" + (stop ?? "whole").Split('-').Last());
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Stays");
+            string source = DocumentPath("Released"),
+                archived = TodayArchive(fixture, source);
+            byte[] bytes = AddSharedFile(fixture, source, "released, and put back after its archive");
+            QueueReleased(fixture, source, Sha256(bytes));
+            if (stop == null)
+                Publish(fixture);
+            else
+                StopCommit(fixture, stop);
+            Assert(
+                !File.Exists(SharePath(fixture, source)) && File.Exists(SharePath(fixture, archived)),
+                "The archive ended (" + stop + ")."
+            );
+            File.WriteAllBytes(SharePath(fixture, source), bytes);
+            Dictionary<string, object> back = AddRecord(fixture, source, Sha256(bytes));
+            fixture.Artifacts.Remove(back);
+            OtherUserCommitted(fixture, parent, back);
+            for (int commit = 1; commit <= 2; commit++)
+            {
+                string[] paths = PublishOpened(fixture);
+                Assert(
+                    paths.Count(path => path == source) == 1
+                        && !paths.Contains(archived)
+                        && File.ReadAllBytes(SharePath(fixture, source)).SequenceEqual(bytes)
+                        && File.Exists(SharePath(fixture, archived))
+                        && File.ReadAllBytes(SharePath(fixture, archived)).SequenceEqual(bytes)
+                        && ReviewItems(fixture).Length == 0
+                        && !LoggedMoves(fixture).Contains("CANCELLED"),
+                    "An archive that ended stays done when the file is put back (Commit "
+                        + commit
+                        + ", "
+                        + (stop ?? "no stop")
+                        + "): "
+                        + String.Join(", ", paths)
+                        + " | "
+                        + String.Join(", ", ArchiveFiles(fixture))
+                        + " | "
+                        + LoggedMoves(fixture)
+                );
+            }
+        }
+    }
+
+    // As RunShareMoveStoppedNewerRecord, but the stopped Commit had removed the old file, so the archive is done. The newer record at the old name
     // would name no file, and follows the file to the Archive. replaced: another operator put another file at the old
     // name and recorded it there with no hash. That record stays with that file.
     private static void RunShareMoveStoppedNewerRecordFileGone(string parent, bool replaced)

@@ -98,7 +98,7 @@ internal sealed partial class PortableStorage
                 staged,
                 0,
                 null,
-                ShareMoveJournal(plan, false)
+                JournalBeforeMap(plan)
             );
         journal();
         FailAfter("moves-staging");

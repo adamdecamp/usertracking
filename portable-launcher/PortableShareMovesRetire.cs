@@ -266,6 +266,8 @@ internal sealed partial class PortableStorage
         }
         AuditAppliedShareMoves(plan);
         RecordShareMoveAudit(LocalWorkspaceRoot(systemId), plan);
+        if (plan.Active)
+            MarkMovesInJournal(LocalWorkspaceRoot(systemId), ShareMoveEndedField, journal => move => true);
         if (changed)
             WriteLocalEvidenceMap(systemId, records);
         FailAfter("move-retire-map-written");
