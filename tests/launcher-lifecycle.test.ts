@@ -210,7 +210,7 @@ test('Session Commit cannot be disconnected by its independent lease heartbeat',
   );
   assert.match(
     launcherSession,
-    /return\(\)=>\{window\.clearInterval\(keepalive\);void setLauncherLongOperation\(false,true\)\}/,
+    /return\(\)=>\{window\.clearInterval\(keepalive\);if\(ended\)return;ended=true;if\(!--protectedOperations\)void setLauncherLongOperation\(false,true\)\}/,
     'The shared protected-operation guard must always expose a matching release.'
   );
   assert.match(

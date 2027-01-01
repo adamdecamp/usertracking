@@ -284,3 +284,5 @@ tests/waiting-audit-wiring.test.ts
 tests/queued-move-answers.test.ts
 tests/commit-save-guard.test.ts
 tests/automatic-save.test.ts
+tests/late-copies.test.ts
+tests/late-copies-page.test.ts

@@ -1,4 +1,4 @@
-import {LeftCommitJobError, PortableStorageBusyError} from '../portable-request-utils.ts';
+import {CommitInProgressError, LeftCommitJobError, PortableStorageBusyError} from '../portable-request-utils.ts';
 
 /** How often a waiting automatic save tries again, and after how many tries it stops. */
 export const automaticSaveRetryMs = 5000,
@@ -14,8 +14,24 @@ export type AutomaticSaveFailure =
   | {kind: 'stopped'; session: string | undefined; health: string}
   | {kind: 'blocked'};
 
-/** commitRunning: a Commit can run for longer than a minute; waiting for its end uses up no attempt. */
-export function automaticSaveFailure(error: unknown, attempt: number, commitRunning: boolean): AutomaticSaveFailure {
+/**
+ * commitRunning: a Commit can run for longer than a minute; waiting for its end uses up no attempt. copiesRunning: the
+ * last Commit still writes its copies. Its run can lose the lock file of the system folder, for example in a sleep, and
+ * then the launcher refuses a save until the next run has it again.
+ */
+export function automaticSaveFailure(
+  error: unknown,
+  attempt: number,
+  commitRunning: boolean,
+  copiesRunning = false
+): AutomaticSaveFailure {
+  if (copiesRunning && error instanceof CommitInProgressError)
+    return {
+      kind: 'wait',
+      nextAttempt: attempt,
+      session: 'Automatic save is waiting for the Commit in progress. Your changes are still on the screen.',
+      health: 'Automatic save is waiting for the Commit in progress.'
+    };
   if (!(error instanceof PortableStorageBusyError)) return {kind: 'blocked'};
   const left = error instanceof LeftCommitJobError ? error.message : undefined;
   if (attempt < automaticSaveRetryLimit)

@@ -71,12 +71,19 @@ import {
   commitPanelPhase,
   completedCommitResponse,
   decodeCommitJobStatus,
-  pollCommitJob,
+  followCommitJob,
   type BackgroundCommitRequest
 } from './application/background-commit';
 import {startCommit} from './application/background-commit-start';
 import {afterAutomaticSave, automaticSaveFailure, automaticSaveRetryMs} from './application/automatic-save';
 import {CommitSaveGuard, SaveDuringCommitError} from './application/commit-save-guard';
+import {
+  LateCopiesWatch,
+  closedWithoutCommitAudit,
+  copiesCommitText,
+  logOffAfterCopies,
+  refuseDuringCopies
+} from './application/late-copies';
 import {failLogOffCommit, finishLogOffCommit, logOffCommitRequest} from './application/log-off-commit';
 import {
   derivedAffiliatedOrganizations,
@@ -810,8 +817,17 @@ export default function Home() {
   const [sessionChangeSummary, setSessionChangeSummary] = useState<SessionChangeSummary>({state: 'unavailable'}),
     waitingAuditCheck = useWaitingAuditCheck(sessionChangeSummary.message === auditLinesWaitText);
   const fullAccessActive = accessMode === 'full' && sessionState === 'active',
-    {storageHealth, healthOf, setStorageHealth, updateHealth, publishFailed, startChecksOpened, startChecksReported} =
-      useStorageHealth(fullAccessActive);
+    {
+      storageHealth,
+      healthOf,
+      setStorageHealth,
+      updateHealth,
+      copiesShown,
+      copiesEnded,
+      publishFailed,
+      startChecksOpened,
+      startChecksReported
+    } = useStorageHealth(fullAccessActive);
   // The last lease renewal that timed out or found the launcher busy, and the confirmed lease its grace period runs from.
   const [leaseRenewFailure, setLeaseRenewFailure] = useState<{error: unknown; confirmedAt: number | undefined} | null>(
     null
@@ -849,6 +865,7 @@ export default function Home() {
     saveGenerations = useRef(new SaveGenerations()).current,
     commitSaves = useRef(new CommitSaveGuard()).current,
     publicationBySystem = useRef(new Map<string, {stateHash: string; promise: Promise<PublishResponse>}>()),
+    lateCopies = useRef(new LateCopiesWatch(notify)).current,
     // Background Commit: the systems whose last workspace-status offered it (until commit-start is refused), and the
     // systems whose lease a job holds.
     backgroundCommitOffered = useRef(new Set<string>()),
@@ -1141,7 +1158,12 @@ export default function Home() {
       if (!systemId || sessionState !== 'active') return;
       const root = rootFor(systemId),
         protectedWork = protectedOperationActive(systemId),
-        idleBusy = idleClockBusy(protectedWork, processingRunning.current, activePortableStorageRequests.size);
+        copiesRunning = lateCopies.running(systemId),
+        idleBusy = idleClockBusy(
+          protectedWork || copiesRunning,
+          processingRunning.current,
+          activePortableStorageRequests.size
+        );
       lastActivity.current = idleActivityTime(lastActivity.current, idleBusy, Date.now());
       if (sessionIdleExpired(Date.now(), lastActivity.current, idleBusy, idleTimeoutMs)) {
         if (!idleDisconnectPending.current) void disconnectForInactivity(systemId, root);
@@ -1176,6 +1198,8 @@ export default function Home() {
         })
         .catch(async error => {
           if (protectedOperationActive(systemId)) return;
+          // The job of the last Commit lost the lock file and takes it again at its next try.
+          if (lateCopies.holdsUp(systemId, error)) return;
           // A renewal that timed out or found the launcher busy is retried on the next tick while the launcher still
           // holds the lease; the launcher checks the lease again before every save.
           const confirmedAt = leaseConfirmedAtMs(root, sessionId);
@@ -1481,7 +1505,12 @@ export default function Home() {
         if (!cancelled) setSessionMessage(afterAutomaticSave);
       } catch (error) {
         if (cancelled) return;
-        const failure = automaticSaveFailure(error, attempt, commitSaves.running(systemId));
+        const failure = automaticSaveFailure(
+          error,
+          attempt,
+          commitSaves.running(systemId),
+          lateCopies.running(systemId)
+        );
         if (failure.kind === 'wait') {
           setSessionMessage(failure.session);
           updateHealth(systemId, {status: 'checking', message: failure.health});
@@ -1628,6 +1657,7 @@ export default function Home() {
       setUsers(next);
     },
     onAudit: async action => warnAuditFailure(await appendAudit(action, effectiveSelected)),
+    waits: () => lateCopies.waits(effectiveSelected),
     onError: async (context, error, fallback) =>
       (await reportOperationalError(context, error, effectiveSelected, {audit: false, fallback})).message
   });
@@ -1678,6 +1708,7 @@ export default function Home() {
     const systemId = effectiveSelected,
       root = rootFor(systemId);
     if (sessionState !== 'active' || accessMode === 'unselected' || syncRunning || !root) return;
+    if (lateCopies.waits(systemId)) return;
     setSessionState('starting');
     setSessionMessage(
       accessMode === 'full' ? 'Saving changes and switching to Read-Only Access…' : 'Opening Full Access…'
@@ -2416,7 +2447,9 @@ export default function Home() {
     const {stateHash} = await systemCommitState(nextSystems, nextUsers, systemId);
     // A publish of these same records already running is joined; one of other records is waited for first.
     for (let inFlight; (inFlight = publicationBySystem.current.get(systemId)); await inFlight.promise)
-      if (inFlight.stateHash === stateHash) return inFlight.promise;
+      if (inFlight.stateHash === stateHash) return lateCopies.joined(systemId, await inFlight.promise);
+    // Log Off selected before the last Commit gave Full Access back: its copies come first.
+    await lateCopies.ended(systemId);
     const promise = (async (): Promise<PublishResponse> => {
       await auditLinesSettled(systemId);
       throwIfSyncCancelled(signal);
@@ -2534,26 +2567,39 @@ export default function Home() {
     onPhase?: (phase: string, detail?: string, processed?: number, total?: number, unit?: string) => void,
     auditOnly?: boolean
   ): Promise<PublishResponse> {
-    const final = await pollCommitJob(
+    const read = async () =>
+      decodeJsonResponse(
+        await portableRequest(h, 'commit-status', {signal}),
+        'Background Commit status',
+        decodeCommitJobStatus,
+        256 * 1024
+      );
+    const final = await followCommitJob(
       jobId,
-      async () =>
-        decodeJsonResponse(
-          await portableRequest(h, 'commit-status', {signal}),
-          'Background Commit status',
-          decodeCommitJobStatus,
-          256 * 1024
-        ),
+      read,
       {
         delay: ms => waitForEvidenceReceipt(ms, signal),
         onStatus: status => {
           onPhase?.(commitPanelPhase(status), commitPanelDetail(status), status.processed, status.total, 'files');
           updateHealth(systemId, {status: 'saving', message: commitPanelDetail(status)});
         }
-      }
+      },
+      keepSession ? () => loadCommittedRecords(h, systemId, signal) : undefined
     ).finally(() => commitHandedOff.current.delete(systemId));
     // The outcome first: a completed Commit is reported as completed whatever happens to Full Access afterwards.
     const result = completedCommitResponse(final, auditOnly);
     if (!keepSession) return result;
+    if (final.editing) {
+      updateHealth(systemId, {status: 'healthy', lastSaved: result.saved, message: ''});
+      lateCopies.follow(systemId, final, {
+        read,
+        delay: waitForEvidenceReceipt,
+        changes: () => commitSaves.changes(),
+        copiesShown,
+        copiesEnded
+      });
+      return result;
+    }
     // The launcher handed the lease back on completion, so this confirms it. If another operator has Full Access by
     // now, the Commit still stands; this window only loses Full Access.
     const lease = await acquireLease(h, sessionId).catch(() => undefined);
@@ -2564,8 +2610,7 @@ export default function Home() {
       );
       setSessionState('blocked');
     }
-    const manifest: unknown = await (await portableRequest(h, 'local-manifest', {signal})).json();
-    if (manifest) await applyVerifiedSystemManifest(systemId, manifest);
+    await loadCommittedRecords(h, systemId, signal);
     updateHealth(systemId, {
       status: 'healthy',
       lastSaved: result.saved,
@@ -2573,6 +2618,10 @@ export default function Home() {
       message: backgroundPublishedMessage(result)
     });
     return result;
+  }
+  async function loadCommittedRecords(h: PortableRoot, systemId: string, signal?: AbortSignal) {
+    const manifest: unknown = await (await portableRequest(h, 'local-manifest', {signal})).json();
+    if (manifest) await applyVerifiedSystemManifest(systemId, manifest);
   }
   async function publishForShutdown(root: StorageRoot, systemId: string, background?: BackgroundCommitRequest) {
     const result = await withOperationTimeout(
@@ -2709,10 +2758,7 @@ export default function Home() {
         } else if (backgroundCommitOffered.current.has(systemId)) {
           // With background Commit offered, closing the window publishes nothing: the changes stay in the local copy.
           warnAuditFailure(
-            await appendAudit(
-              `FULL ACCESS APPLICATION SHUTDOWN: no Commit was started; local changes stay in the local copy for the next Commit; reason ${oneLine(reason)}`,
-              systemId
-            )
+            await appendAudit(closedWithoutCommitAudit(lateCopies.running(systemId), oneLine(reason)), systemId)
           );
           await releaseLeaseForShutdown(root);
         } else {
@@ -2758,7 +2804,7 @@ export default function Home() {
    * under a fresh key, so the current system's local workspace is never pointed at another system's folder.
    */
   async function mapFolder(targetSystemId = effectiveSelected, options: {replace?: boolean} = {}) {
-    if (accessMode === 'unselected') return;
+    if (accessMode === 'unselected' || lateCopies.waits(targetSystemId)) return;
     if (syncAbort.current) {
       notify('Stop the current Sync before mapping a system folder.', 'warning');
       return;
@@ -3549,6 +3595,7 @@ export default function Home() {
     organization?: string,
     syncMode: SyncMode = 'daily'
   ) {
+    if (lateCopies.waits(systemId)) return;
     if (syncAbort.current) return;
     if (syncInProgress.current || publicationBySystem.current.has(systemId)) {
       notify(syncBusyMessage, 'warning');
@@ -5549,6 +5596,7 @@ export default function Home() {
   async function openSyncScope() {
     let systemId = effectiveSelected,
       h = rootFor(systemId);
+    if (lateCopies.waits(systemId)) return;
     if (!h) {
       const mapped = await mapFolder(systemId);
       if (!mapped) return;
@@ -5594,6 +5642,7 @@ export default function Home() {
       notify(staleSyncReviewMessage, 'warning', staleSyncReviewTitle);
       return;
     }
+    if (lateCopies.waits(pendingSync.systemId)) return;
     const matchedDiscoveries = discoveredUsers.filter(item => !!item.matchToUserId),
       newDiscoveries = discoveredUsers.filter(item => !item.matchToUserId),
       approved = new Set(candidateIds),
@@ -6673,6 +6722,7 @@ export default function Home() {
     issues: NotificationIssue[],
     ccContactIds: string[] = []
   ) {
+    refuseDuringCopies(user.systemId);
     const root = rootFor(user.systemId),
       system = systems.find(item => item.id === user.systemId),
       systemName = system?.name ?? 'Information System',
@@ -7066,6 +7116,7 @@ export default function Home() {
       );
       return;
     }
+    if (lateCopies.waits(effectiveSelected)) return;
     setReconciliationIssues([]);
     setReconciliationError('');
     setReconciliationReportStatus('');
@@ -7222,7 +7273,7 @@ export default function Home() {
   }
   async function openLocalWorkspace() {
     const root = rootFor(effectiveSelected);
-    if (!root || !isPortableRoot(root)) return;
+    if (!root || !isPortableRoot(root) || lateCopies.waits(effectiveSelected)) return;
     try {
       await portableRequest(root, 'workspace-open', {method: 'POST'});
     } catch (error) {
@@ -7236,6 +7287,7 @@ export default function Home() {
       root = rootFor(systemId);
     if (!root || sessionState !== 'active' || accessMode !== 'full') return;
     if (syncInProgress.current) return;
+    if (lateCopies.waits(systemId, copiesCommitText)) return;
     syncInProgress.current = true;
     lastActivity.current = Date.now();
     let finishLauncherOperation: (() => void) | undefined;
@@ -7303,8 +7355,8 @@ export default function Home() {
         result.evidenceFastPath ? 1 : (result.publishedFiles ?? 0),
         result.evidenceFastPath ? 1 : (result.publishedFiles ?? 0),
         result.evidenceFastPath
-          ? `${result.unchanged && reportFiles ? 'The records in the system folder were already up to date.' : 'The records were updated in the system folder.'} No evidence files had changed.${reportNote}${heldNote}${warning}`
-          : `The records and evidence in the system folder are up to date.${reportNote}${heldNote}${warning}`,
+          ? `${result.unchanged && reportFiles ? 'The records in the system folder were already up to date.' : 'The records were updated in the system folder.'} No evidence files had changed.${reportNote}${heldNote}${warning}${lateCopies.note(systemId)}`
+          : `The records and evidence in the system folder are up to date.${reportNote}${heldNote}${warning}${lateCopies.note(systemId)}`,
         result.evidenceFastPath ? 'changes' : 'files'
       );
     } catch (error) {
@@ -7368,7 +7420,20 @@ export default function Home() {
         if (accessMode === 'read-only')
           warnAuditFailure(await appendAudit('READ-ONLY SESSION END: operator logoff', systemId));
         else {
-          const publication = await publishForShutdown(root, systemId, logOffRequest);
+          const release = await logOffAfterCopies(lateCopies, systemId, logOffRequest, {
+            committing: commitSaves.running(systemId),
+            hold: startLauncherProtectedOperation,
+            // Never over records that another save changed since this render.
+            save: () =>
+              commitSaves.commit(
+                systemId,
+                savedChanges,
+                async () => false,
+                () => writeSystemManifest(root, systemId, systems, users, undefined, undefined, true)
+              ),
+            say: setSessionMessage
+          });
+          const publication = await publishForShutdown(root, systemId, logOffRequest).finally(release);
           logOffWarnings = publication.warningCount;
           await finishLogOffCommit(handOff, publication, logOffAudit, () => releaseLeaseForShutdown(root));
         }
@@ -7437,6 +7502,7 @@ export default function Home() {
       setSessionState('unmapped');
       return;
     }
+    if (lateCopies.waits(systemId)) return;
     try {
       if (accessMode === 'full') {
         const lease = await acquireLease(root, sessionId);
@@ -7497,6 +7563,7 @@ export default function Home() {
       );
       return;
     }
+    if (lateCopies.waits(systemId)) return;
     setRestoreCandidates([]);
     setRestoreDrill(null);
     setRestoreLoading(true);
@@ -7565,7 +7632,7 @@ export default function Home() {
   async function restoreBackup(filename: string) {
     const systemId = effectiveSelected,
       root = rootFor(systemId);
-    if (!root) return;
+    if (!root || lateCopies.waits(systemId)) return;
     const recovering = accessMode === 'read-only' && readOnlyRecovery?.systemId === systemId;
     let recoveryLease = false,
       restored = false;
@@ -7664,7 +7731,7 @@ export default function Home() {
   async function verifyStorage() {
     const systemId = effectiveSelected,
       root = rootFor(systemId);
-    if (!root) return;
+    if (!root || lateCopies.waits(systemId)) return;
     updateHealth(systemId, {status: 'checking', message: 'Checking the records, backup and audit log…'});
     startProcessing('Storage Verification', 'Checking the Records, Backup and Audit Log', 3, 'checks');
     try {
@@ -7905,7 +7972,9 @@ export default function Home() {
         onManageSystems={() => setModal('systems')}
         onManageOrganizations={() => setModal('organizations')}
         onContacts={() => setModal('contacts')}
-        onUnarchive={() => setModal('unarchive')}
+        onUnarchive={() => {
+          if (!lateCopies.waits(effectiveSelected)) setModal('unarchive');
+        }}
         onOperatorDirectory={() => void openOperatorDirectory()}
         onReconciliation={() => void openReconciliation()}
         onLastResults={() => {
@@ -7915,7 +7984,9 @@ export default function Home() {
         onAuditLog={() => void openAuditLog()}
         onOpenWorkspace={() => void openLocalWorkspace()}
         onColorScheme={() => setModal('colors')}
-        onSaarForm={() => setModal('saar-form')}
+        onSaarForm={() => {
+          if (!lateCopies.waits(effectiveSelected)) setModal('saar-form');
+        }}
         onSaarRequests={() => setModal('saar-requests')}
         onRestore={() => void openRestore()}
         onContactUsers={openContactUsers}

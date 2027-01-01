@@ -727,7 +727,7 @@ internal sealed partial class TrackerContext : ApplicationContext
             }
             if (path == "/api/browser-closing" && parts[0] == "POST")
             {
-                RequestShutdown("browser-closed");
+                RequestBrowserClosed(leaseSession);
                 await Respond(
                     stream,
                     200,
@@ -824,7 +824,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                     );
                     return;
                 }
-                if (await RefuseForCommitJob(stream, systemId, action, parts[0]))
+                if (await RefuseForCommitJob(stream, systemId, action, parts[0], leaseSession, target))
                     return;
                 // Before queueing, the lease held in memory is enough; the fenced check runs once, after queueing.
                 if (StorageActionRequiresLease(action, parts[0]) && !storage.HoldsLease(systemId, leaseSession))
@@ -956,7 +956,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                         );
                         return;
                     }
-                    if (await RefuseForStartChecks(stream, systemId, action, parts[0], target))
+                    if (await RefuseForStartChecks(stream, systemId, action, parts[0], target, leaseSession))
                         return;
                     string response;
                     if (
@@ -1159,7 +1159,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                     else if (action == "commit-start" && parts[0] == "POST")
                         response = StartCommitJob(systemId, requestBody, leaseSession, target, requestStart);
                     else if (action == "commit-status" && parts[0] == "GET")
-                        response = CommitJobs.StatusJson(systemId);
+                        response = CommitJobs.StatusJson(systemId, leaseSession);
                     else if (action == "workspace-open" && parts[0] == "POST")
                     {
                         string workspacePath = storage.LocalWorkspacePath(systemId);

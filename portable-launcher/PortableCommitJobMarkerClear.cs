@@ -51,9 +51,7 @@ internal sealed partial class PortableStorage
         HeldLease held;
         lock (mapGate)
             heldLeases.TryGetValue(systemId, out held);
-        return held != null
-            && String.Equals(held.SessionId, jobId, StringComparison.Ordinal)
-            && LeaseFenceCurrent(systemId, held);
+        return HoldsForJob(held, jobId) && LeaseFenceCurrent(systemId, held);
     }
 
     // S5: the job's marker is cleared (throws while that fails), and any take-over notice left for it is removed.

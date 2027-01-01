@@ -97,11 +97,18 @@ export async function upgradeLauncherSession() {
 export async function setLauncherLongOperation(active: boolean, keepalive = false) {
   await launcherPost(active ? '/api/operation-active' : '/api/operation-idle', keepalive);
 }
+// The launcher knows only one operation, so it is told of the end when the last of them has ended: a Commit can end
+// while Log Off still holds R.A.P.T.O.R. open.
+let protectedOperations = 0;
 export async function startLauncherProtectedOperation() {
+  let ended = false;
+  protectedOperations++;
   await setLauncherLongOperation(true, true);
   const keepalive = window.setInterval(() => void setLauncherLongOperation(true, true), 30 * 1000);
   return () => {
     window.clearInterval(keepalive);
-    void setLauncherLongOperation(false, true);
+    if (ended) return;
+    ended = true;
+    if (!--protectedOperations) void setLauncherLongOperation(false, true);
   };
 }

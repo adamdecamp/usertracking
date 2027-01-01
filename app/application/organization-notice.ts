@@ -12,6 +12,7 @@ import {
 import {organizationCsv, systemDate} from './organization-share-email.ts';
 import {applicationVersion} from '../version.ts';
 import {isInProgressUser} from '../domain/user-account-status.ts';
+import {refuseDuringCopies} from './late-copies.ts';
 
 /** One user in an Organization Notice and the requirements the notice is about. */
 export type OrganizationNoticeEntry = {user: UserRecord; issues: NotificationIssue[]};
@@ -284,8 +285,11 @@ export type OrganizationNoticeServices = {
  * emailed directly: a PDF stored in Reports, a spreadsheet of the same users,
  * and an Outlook draft to the group email with both attached (and any
  * applicable templates). Nothing is sent; the operator reviews the draft.
+ * Nothing is stored or recorded while the draft would have to wait for the
+ * copies of the last Commit.
  */
 export async function prepareOrganizationNotice(input: OrganizationNoticeInput, services: OrganizationNoticeServices) {
+  refuseDuringCopies(input.system.id);
   if (!services.portable)
     throw new Error(
       'Organization notices need R.A.P.T.O.R. opened from its Windows launcher to attach the report and spreadsheet.'

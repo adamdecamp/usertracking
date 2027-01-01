@@ -746,11 +746,18 @@ internal static partial class PortableStorageTests
         Assert(TrackerMember(context, "shutdownRequestedUtc") == null, "The page cancels the closing.");
     }
 
+    // Under the lock of the launcher, which writes that a try has ended and how it ended one after the other.
+    private static bool LateTryRuns(TrackerContext context)
+    {
+        lock (TrackerMember(context, "lifecycleGate"))
+            return (bool)TrackerMember(context, "shutdownFinalizationActive");
+    }
+
     // One tick of the launcher, and the try that it started, if any.
     private static void FinishLateTry(TrackerContext context, string what)
     {
         TrackerMember(context, "EvaluateLifecycle");
-        WaitUntil(() => !(bool)TrackerMember(context, "shutdownFinalizationActive"), 60, "the try " + what);
+        WaitUntil(() => !LateTryRuns(context), 60, "the try " + what);
     }
 
     private static bool LateCloses(TrackerContext context, string reason)
@@ -822,7 +829,7 @@ internal static partial class PortableStorageTests
                     "The try waits while the page comes back."
                 );
             }
-            WaitUntil(() => !(bool)TrackerMember(context, "shutdownFinalizationActive"), 60, "the earlier try");
+            WaitUntil(() => !LateTryRuns(context), 60, "the earlier try");
             Assert(
                 !(bool)TrackerMember(context, "shutdownFinalizationComplete"),
                 "It does not count for the next closing."
@@ -892,7 +899,7 @@ internal static partial class PortableStorageTests
                         () =>
                         {
                             TrackerMember(context, "EvaluateLifecycle");
-                            return tries() >= least && !(bool)TrackerMember(context, "shutdownFinalizationActive");
+                            return tries() >= least && !LateTryRuns(context);
                         },
                         60,
                         "try " + least + " at the backup"

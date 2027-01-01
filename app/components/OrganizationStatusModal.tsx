@@ -13,6 +13,7 @@ import {
   organizationStatusPayload,
   organizationStatusUsers
 } from '../application/organization-share-email';
+import {copiesWait} from '../application/late-copies';
 import {isInProgressUser} from '../domain/user-account-status';
 import type {OrganizationServices} from './organization-services';
 import {StatusLine} from './StatusLine';
@@ -113,6 +114,11 @@ export function OrganizationStatusModal({
     }
     if (!services.mapped(system.id)) {
       setMessage('Map the system folder before preparing the ISSO email so the export can be audited.');
+      return;
+    }
+    const waits = copiesWait(system.id);
+    if (waits) {
+      setMessage(waits);
       return;
     }
     setBusy(true);

@@ -9,9 +9,12 @@ internal sealed partial class CommitJobRunner
 {
     // GET commit-status: the job's phase, progress and outcome for the system, with the stored publication result
     // once the records file was committed.
-    internal string StatusJson(string requestedSystemId)
+    internal string StatusJson(string requestedSystemId, string leaseSession = null)
     {
         var answer = new Dictionary<string, object>();
+        // Only then, so that the answer is otherwise the one of earlier releases.
+        if (EditingAllowed(requestedSystemId, leaseSession))
+            answer["editing"] = true;
         bool running;
         lock (gate)
         {
@@ -29,7 +32,10 @@ internal sealed partial class CommitJobRunner
             answer["finishedUtc"] = mine ? finishedUtc : "";
             answer["publishedFiles"] = mine && s3 != null ? s3.PublishedFiles : 0;
             answer["completedFiles"] = mine && s3 != null ? s3.CompletedFiles : 0;
-            answer["warnings"] = mine && s3 != null ? s3.Warnings : new string[0];
+            answer["warnings"] =
+                !mine || s3 == null ? new string[0]
+                : running && released ? PortableStorage.WarningsBeforeCopies(s3.Warnings)
+                : s3.Warnings;
             answer["finalManifestSha256"] = mine && s3 != null ? s3.FinalManifestSha256 ?? "" : "";
             answer["summary"] = mine ? new Dictionary<string, object>(summary) : new Dictionary<string, object>();
         }
@@ -102,7 +108,8 @@ internal sealed partial class CommitJobRunner
             if (outcome == "running" && phase == "marker-clear-pending")
                 return "The records of the Commit for "
                     + name
-                    + " are in the system folder. R.A.P.T.O.R. is finishing the Commit.";
+                    + " are in the system folder. R.A.P.T.O.R. is "
+                    + (released ? "writing the backup and other copies." : "finishing the Commit.");
             if (outcome == "running")
                 return "R.A.P.T.O.R. is publishing the Commit for " + name + ".";
             if (outcome == "paused")

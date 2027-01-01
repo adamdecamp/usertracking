@@ -349,7 +349,7 @@ internal sealed partial class PortableStorage
             HeldLease held;
             lock (mapGate)
                 heldLeases.TryGetValue(systemId, out held);
-            if (held == null || !String.Equals(held.SessionId, jobId, StringComparison.Ordinal))
+            if (!HoldsForJob(held, jobId))
                 return false;
             if (!LeaseFenceCurrent(systemId, held))
                 return true;

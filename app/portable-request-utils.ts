@@ -74,6 +74,12 @@ export class CommitInProgressError extends Error {
 }
 
 /**
+ * An action that has to wait for the copies of the last Commit did not start (refuseDuringCopies in late-copies.ts).
+ * Nothing failed and nothing was recorded. The name stays 'Error', which errorDetail does not put before the message.
+ */
+export class CommitCopiesRunningError extends Error {}
+
+/**
  * The launcher refused a change to the system folder because of the start-up checks (409, StartChecksRefusalText in
  * PortableStartChecks.cs): they have not passed, they found a problem, or their record on this computer could not be
  * read. The same request can pass later, so work that waits in a queue stays there (stopsQueuedMoves). The name stays
@@ -98,9 +104,12 @@ export const startChecksError = (message: string) =>
     : startChecksRefused.test(message)
       ? new StartChecksRefusedError(message)
       : undefined;
-/** What reportOperationalError answers for that refusal: the launcher's words first, then what they were about. */
+/**
+ * What reportOperationalError answers for that refusal, and for an action that waits for the copies of the last Commit:
+ * the words of the refusal first, then what they were about.
+ */
 export const startChecksRefusal = (error: unknown, context: string) =>
-  error instanceof StartChecksUnfinishedError
+  error instanceof StartChecksUnfinishedError || error instanceof CommitCopiesRunningError
     ? {
         detail: error.message,
         audit: 'skipped' as const,

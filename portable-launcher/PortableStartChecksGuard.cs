@@ -76,9 +76,13 @@ internal sealed partial class TrackerContext
         string systemId,
         string action,
         string method,
-        string target
+        string target,
+        string leaseSession
     )
     {
+        // A request that waited for its turn since before the Commit meets the same refusals as one sent now.
+        if (await RefuseWhileEditing(stream, systemId, action, method, leaseSession, target))
+            return true;
         if (await RefuseForLeftCommitJob(stream, systemId, action, method))
             return true;
         // The handlers read "full" from the same first value of the request.

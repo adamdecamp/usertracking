@@ -81,7 +81,10 @@ internal sealed partial class PortableStorage
         var released = new List<HeldLease>();
         lock (mapGate)
             foreach (KeyValuePair<string, HeldLease> item in heldLeases.ToArray())
-                if (!String.Equals(item.Value.SessionId, keepSessionId, StringComparison.Ordinal))
+                if (
+                    !(HoldsForJob(item.Value, keepSessionId) && LeaveLeaseToLateJob(item.Value))
+                    && !String.Equals(item.Value.SessionId, keepSessionId, StringComparison.Ordinal)
+                )
                 {
                     heldLeases.Remove(item.Key);
                     released.Add(item.Value);
@@ -214,7 +217,7 @@ internal sealed partial class PortableStorage
     // Call under LeaseLock. The same fence read OwnsLease makes, keeping Lost apart from Unknown.
     private CommitJobLeaseState HeldCommitJobLeaseState(CommitJob job, HeldLease held, out string reason)
     {
-        if (!String.Equals(held.SessionId, job.JobId, StringComparison.Ordinal))
+        if (!HoldsForJob(held, job.JobId))
         {
             reason = "Another session in this launcher holds Full Access for the system folder.";
             return CommitJobLeaseState.Lost;
@@ -242,7 +245,7 @@ internal sealed partial class PortableStorage
             HeldLease held;
             lock (mapGate)
                 heldLeases.TryGetValue(systemId, out held);
-            if (held == null || !String.Equals(held.SessionId, jobId, StringComparison.Ordinal))
+            if (!HoldsForJob(held, jobId))
             {
                 reason = "not-held";
                 return LeaseFenceState.Unknown;

@@ -71,6 +71,8 @@ type Options = {
    */
   onMoveRetargeted?: ((from: readonly string[], to: string, hashes: string[]) => Promise<void>) | undefined;
   onAudit: (action: string) => Promise<void>;
+  /** True, with a notice, while the last Commit still writes its copies: the launcher then refuses what is read here. */
+  waits?: (() => boolean) | undefined;
   onError: (context: string, error: unknown, fallback: string) => Promise<string>;
 };
 const sha256 = (value: string) => /^[a-f0-9]{64}$/i.test(value);
@@ -150,7 +152,7 @@ export function useRecoveryCenter(options: Options) {
     [error, setError] = useState(''),
     [moveReviews, setMoveReviews] = useState<MoveReviewItem[]>([]);
   async function refresh() {
-    if (!options.request) return;
+    if (!options.request || options.waits?.()) return;
     setStatus(null);
     setCatalog(null);
     setError('');

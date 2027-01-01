@@ -38,11 +38,15 @@ using System.Text;
 //   RecoverTransactions on the system folder are scan and locations (complete); verify reaches the journals through
 //   the complete check. catalog-recovery reads the heads, so it waits (lateCopiesGate).
 //   Order: lateCopiesGate, then RootLock; the copies never take RootLock.
+// - The page that started the Commit may edit again from the start of step 5 (PortableCommitEarlyEditing.cs).
 internal sealed partial class PortableStorage
 {
     private const string CommitCopiesPrefix = "COMMIT COPIES: ";
+
+    // Every warning about the late copies starts with it, and no other (WarningsBeforeCopies).
+    private const string LateWarningStart = "The records were committed, but ";
     private const string LateCopyFailedText =
-        "The records were committed, but the backup snapshot or daily CSV could not be written to System/backup.";
+        LateWarningStart + "the backup snapshot or daily CSV could not be written to System/backup.";
     private readonly object lateCopiesGate = new object();
 
     // The late copies of the run going on now, or null. Set under RootLock.
@@ -68,6 +72,9 @@ internal sealed partial class PortableStorage
     {
         // Called when the records and the COMMIT line of the job are in the system folder.
         public Action LateCopiesBegin { get; set; }
+
+        // Called once the job is about to write its late copies and still has the lease (PortableCommitEarlyEditing.cs).
+        public Action<CommitJob> EditingMayBegin { get; set; }
     }
 
     // Steps 5 and 6, after the COMMIT line. Each part can run again. Errors of a copy end here; those of the lease, of
@@ -126,6 +133,11 @@ internal sealed partial class PortableStorage
         }
         Dictionary<string, object> request = LateRequest(job);
         string root = Root(systemId);
+        // A later run: someone may have committed since. The heads make the same check themselves.
+        if (ours && !stage.Wrote && !late.Heads)
+            ours = LateRecordsInPlace(job, root);
+        if (ours && options.EditingMayBegin != null)
+            options.EditingMayBegin(job);
         Func<string, bool> next = copy =>
         {
             if (BeforeLateCopyForTests != null)
@@ -200,7 +212,8 @@ internal sealed partial class PortableStorage
         DropWaitingBackup(job.SystemId);
         AddLateWarning(
             job,
-            "The records were committed, but not all of the backup and the daily CSV were written, because another session took Full Access or changed the records."
+            LateWarningStart
+                + "not all of the backup and the daily CSV were written, because another session took Full Access or changed the records."
         );
         SaveCommitJob(job);
     }
@@ -340,8 +353,10 @@ internal sealed partial class PortableStorage
         Exception error = new IOException(line);
         try
         {
-            if (ReadShareMoveAudit(LocalWorkspaceRoot(job.SystemId)).Any(item => same(item.Line)))
-                return;
+            // The page may be adding lines of its own to the same file, here and below.
+            lock (RootLock(job.SystemId))
+                if (ReadShareMoveAudit(LocalWorkspaceRoot(job.SystemId)).Any(item => same(item.Line)))
+                    return;
             if (!keepHere)
             {
                 AppendAuditBatch(
@@ -360,7 +375,10 @@ internal sealed partial class PortableStorage
         kept.Key += kept.Id;
         kept.Move = kept.Id;
         kept.Actor = actor;
-        if (!TryKeepWorkLines(job.SystemId, new List<ShareMoveAuditLine> { kept }, DateTime.UtcNow))
+        bool waits;
+        lock (RootLock(job.SystemId))
+            waits = TryKeepWorkLines(job.SystemId, new List<ShareMoveAuditLine> { kept }, DateTime.UtcNow);
+        if (!waits)
             Program.WriteLocalError("Commit: the audit line about the backup was not written", error);
     }
 

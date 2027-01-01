@@ -363,7 +363,10 @@ test('409 Commit in progress becomes its own error; lease-renew after the hand-o
 });
 
 test('the launcher gate, routes and Exit are wired and tested', () => {
-  assert.match(program, /if \(await RefuseForCommitJob\(stream, systemId, action, parts\[0\]\)\)/);
+  assert.match(
+    program,
+    /if \(await RefuseForCommitJob\(stream, systemId, action, parts\[0\], leaseSession, target\)\)/
+  );
   assert.match(program, /if \(await RefuseForCommitJob\(stream, null, "session-downgrade", parts\[0\]\)\)/);
   assert.match(program, /storageBusy = LifecycleBusy\(activeStorageRequests, longOperationActive, CommitJobActive\);/);
   assert.match(

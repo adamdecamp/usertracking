@@ -79,6 +79,11 @@ export type CommitJobStatus = {
   publishedFiles: number;
   completedFiles: number;
   warnings: string[];
+  /**
+   * The records and the COMMIT line are in the system folder and this page has Full Access again, while the job still
+   * writes the backup and the other copies (late-copies.ts). Absent, so false, in every other state.
+   */
+  editing: boolean;
   finalManifestSha256: string;
   summary: Pick<
     PublishResponse,
@@ -116,6 +121,7 @@ export const decodeCommitJobStatus: RuntimeDecoder<CommitJobStatus> = value => {
     publishedFiles: numberValue(record.publishedFiles, context, '$.publishedFiles', 0, 10_000_000),
     completedFiles: numberValue(record.completedFiles, context, '$.completedFiles', 0, 10_000_000),
     warnings: stringArrayValue(record.warnings, context, '$.warnings', 200, 300),
+    editing: optionalBoolean(record, 'editing', context) ?? false,
     finalManifestSha256,
     summary: {
       saved: optionalString(summary, 'saved', context, 50) ?? '',
@@ -227,7 +233,7 @@ export const commitStatusReadLimit = 20;
 /**
  * Polls commit-status until the job ends and returns its last status. A status read that fails is retried on the
  * next tick, since the job runs on in the launcher whatever happens to a single read; after maxFailedReads failures in
- * a row it throws CommitJobUnreachableError.
+ * a row it throws CommitJobUnreachableError. untilEditing: it returns as soon as the page may edit again too.
  */
 export async function pollCommitJob(
   jobId: string,
@@ -237,6 +243,7 @@ export async function pollCommitJob(
     delay: (ms: number) => Promise<void>;
     intervalMs?: number;
     maxFailedReads?: number;
+    untilEditing?: boolean;
   }
 ): Promise<CommitJobStatus> {
   let failedReads = 0;
@@ -253,9 +260,31 @@ export async function pollCommitJob(
     if (status) {
       if (status.jobId !== jobId) throw new Error('The launcher is reporting a different background Commit.');
       options.onStatus?.(status);
-      if (commitJobEnded(status, jobId)) return status;
+      if (commitJobEnded(status, jobId) || (options.untilEditing && status.editing)) return status;
     }
     await options.delay(options.intervalMs ?? 1500);
+  }
+}
+
+/**
+ * Follows the job for the page that selected the Commit. With loadRecords (Commit Session) it returns as soon as the
+ * page may edit again, with editing true and the published records loaded. When they cannot be loaded then, the page
+ * stays closed for saves and the job is followed to its end, as without early editing; editing is then false, and the
+ * caller loads them.
+ */
+export async function followCommitJob(
+  jobId: string,
+  read: () => Promise<CommitJobStatus>,
+  options: Omit<Parameters<typeof pollCommitJob>[2], 'untilEditing'>,
+  loadRecords?: () => Promise<void>
+): Promise<CommitJobStatus> {
+  const status = await pollCommitJob(jobId, read, {...options, untilEditing: !!loadRecords});
+  if (!loadRecords || !status.editing || commitJobEnded(status, jobId)) return {...status, editing: false};
+  try {
+    await loadRecords();
+    return status;
+  } catch {
+    return {...(await pollCommitJob(jobId, read, options)), editing: false};
   }
 }
 
@@ -263,9 +292,10 @@ export async function pollCommitJob(
  * The PublishResponse the Commit summary reads, from a completed job's status (the job audits what it published).
  * auditOnly: only audit lines waited before the job. It completes only once they are in the audit log (AuditCommitJob),
  * so the answer says that they were written, as a foreground Commit's does.
+ * The status of a job whose late copies still run (editing) counts as completed: its records are in the system folder.
  */
 export function completedCommitResponse(status: CommitJobStatus, auditOnly = false): PublishResponse {
-  if (status.outcome !== 'completed') throw new BackgroundCommitFailedError(status);
+  if (status.outcome !== 'completed' && !status.editing) throw new BackgroundCommitFailedError(status);
   return {
     ...status.summary,
     publishedFiles: status.publishedFiles,
