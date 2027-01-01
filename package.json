@@ -42,7 +42,7 @@
     "braces": "workspace:3.0.4",
     "eslint": "10.15.0",
     "eslint-config-next": "workspace:16.3.6",
-    "prettier": "3.10.1",
+    "prettier": "3.10.2",
     "react-server-dom-webpack": "19.3.1",
     "typescript": "5.9.3",
     "vinext": "1.4.7",
