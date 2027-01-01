@@ -142,15 +142,16 @@ internal sealed partial class TrackerContext
     }
 
     // The request gate in front of the per-system queue (LauncherPolicy.CommitJobRefusal). True when it answered.
-    private async Task<bool> RefuseForCommitJob(NetworkStream stream, string systemId, string action, string method)
+    private async Task<bool> RefuseForCommitJob(
+        NetworkStream stream,
+        string systemId,
+        string action,
+        string method,
+        string leaseSession = null,
+        string target = null
+    )
     {
-        string refusal = LauncherPolicy.CommitJobRefusal(
-            PortableStorage.BackgroundCommitEnabled,
-            CommitJobs.ActiveSystemId,
-            systemId,
-            action,
-            method
-        );
+        string refusal = CommitJobRefusalNow(systemId, action, method, leaseSession, target);
         if (refusal == null)
             return false;
         await Respond(stream, 409, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(refusal), false, "no-store");
@@ -332,7 +333,9 @@ internal sealed partial class TrackerContext
         }
         if (
             MessageBox.Show(
-                CommitJobs.RecordsPublished ? CommitJobLateExitQuestion : CommitJobExitQuestion,
+                CommitJobs.EditingReleased ? CommitJobLateExitQuestion + CommitJobNewEditsExitText
+                    : CommitJobs.RecordsPublished ? CommitJobLateExitQuestion
+                    : CommitJobExitQuestion,
                 "R.A.P.T.O.R.",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning,

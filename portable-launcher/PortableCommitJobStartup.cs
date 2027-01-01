@@ -209,7 +209,7 @@ internal sealed partial class CommitJobRunner
         if (state == LeaseFenceState.Lost && reason == "lock-lost")
             try
             {
-                storage.ReleaseLease(system, id);
+                storage.CloseCommitJobLease(system, id);
             }
             catch { }
         RetryNow();

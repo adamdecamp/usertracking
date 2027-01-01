@@ -81,7 +81,7 @@ test('the dashboard applies the processing rule to the idle check without changi
   const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8');
   assert.match(
     page,
-    /idleBusy=idleClockBusy\(protectedWork,processingRunning\.current,activePortableStorageRequests\.size\);lastActivity\.current=idleActivityTime\(lastActivity\.current,idleBusy,Date\.now\(\)\);if\(sessionIdleExpired\(Date\.now\(\),lastActivity\.current,idleBusy,idleTimeoutMs\)\)/
+    /idleBusy=idleClockBusy\(protectedWork\|\|copiesRunning,processingRunning\.current,activePortableStorageRequests\.size\);lastActivity\.current=idleActivityTime\(lastActivity\.current,idleBusy,Date\.now\(\)\);if\(sessionIdleExpired\(Date\.now\(\),lastActivity\.current,idleBusy,idleTimeoutMs\)\)/
   );
   assert.match(
     page,

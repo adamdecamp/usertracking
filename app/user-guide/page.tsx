@@ -1149,6 +1149,13 @@ export default function Guide() {
             change to a record is not saved, and R.A.P.T.O.R. says so. Make it again when the Commit has finished.
           </li>
           <li>
+            After <b>Commit Complete</b>, the backup and other copies may still be written for a while. The storage
+            status says so. You can keep editing. Your changes are saved on this computer and go with the next Commit.
+            Another Commit, Sync, Clean Up, Map, Restore, Verify Storage, and other actions that use the system folder
+            can start when the copies have finished. <b>Log Off</b> waits for the copies and then commits your new
+            changes.
+          </li>
+          <li>
             Other operators cannot take Full Access while a Commit runs in the background. If R.A.P.T.O.R. closes before
             the Commit finishes, it continues the next time you open R.A.P.T.O.R. on the same computer, unless someone
             took Full Access in between. Then it stops, and your changes stay in the local copy. If the records were

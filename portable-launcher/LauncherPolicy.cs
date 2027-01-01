@@ -482,6 +482,50 @@ internal static class LauncherPolicy
         return CommitInProgressMessage;
     }
 
+    internal const string CommitCopiesInProgressMessage =
+        "Commit in progress: the records are committed, and R.A.P.T.O.R. is still writing the backup and other copies to the system folder. You can keep editing. This action can start when they have finished.";
+
+    // The same gate for the page that edits again while a background Commit writes its late copies
+    // (PortableCommitEarlyEditing.cs). Saves go to the local copy only, so what passes here is a fixed list and every
+    // other action, a new one too, waits for the end of the Commit. Add one only after following its handler to its last
+    // write. An audit entry is the exception: it is appended to the log in the system folder, under the locks every
+    // append takes, and the late copies never touch the log. errorReportDirect: written to the system folder (direct=1).
+    internal static string CommitCopiesRefusal(string action, string method, bool errorReportDirect)
+    {
+        action = action ?? "";
+        bool passes;
+        if (
+            String.Equals(method, "GET", StringComparison.Ordinal)
+            || String.Equals(method, "HEAD", StringComparison.Ordinal)
+        )
+            // These five read, and some repair, what the Commit is still writing.
+            passes = Array.IndexOf(CommitCopiesRefusedReads, action) < 0;
+        else
+            passes =
+                StorageActionWritesOnlyLocalCopy(action, method)
+                || Array.IndexOf(CommitCopiesOtherActions, action) >= 0
+                || String.Equals(action, "error-report", StringComparison.Ordinal) && !errorReportDirect;
+        return passes ? null : CommitCopiesInProgressMessage;
+    }
+
+    private static readonly string[] CommitCopiesRefusedReads =
+    {
+        "scan",
+        "locations",
+        "verify",
+        "catalog-recovery",
+        "backups",
+    };
+    private static readonly string[] CommitCopiesOtherActions =
+    {
+        "commit-status",
+        "lease-renew",
+        "lease-release",
+        "audit",
+        "audit-batch",
+        "file-location",
+    };
+
     // commit-start answers 202 Accepted: the job was saved and handed the lease, and runs on.
     internal static int StorageSuccessStatus(string action)
     {

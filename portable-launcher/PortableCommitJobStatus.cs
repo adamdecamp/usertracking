@@ -9,9 +9,12 @@ internal sealed partial class CommitJobRunner
 {
     // GET commit-status: the job's phase, progress and outcome for the system, with the stored publication result
     // once the records file was committed.
-    internal string StatusJson(string requestedSystemId)
+    internal string StatusJson(string requestedSystemId, string leaseSession = null)
     {
         var answer = new Dictionary<string, object>();
+        // Only then, so that the answer is otherwise the one of earlier releases.
+        if (EditingAllowed(requestedSystemId, leaseSession))
+            answer["editing"] = true;
         bool running;
         lock (gate)
         {
@@ -102,7 +105,8 @@ internal sealed partial class CommitJobRunner
             if (outcome == "running" && phase == "marker-clear-pending")
                 return "The records of the Commit for "
                     + name
-                    + " are in the system folder. R.A.P.T.O.R. is finishing the Commit.";
+                    + " are in the system folder. R.A.P.T.O.R. is "
+                    + (released ? "writing the backup and other copies." : "finishing the Commit.");
             if (outcome == "running")
                 return "R.A.P.T.O.R. is publishing the Commit for " + name + ".";
             if (outcome == "paused")

@@ -29,6 +29,9 @@ internal sealed partial class CommitJobRunner
     private bool retryNow;
     private bool pauseNotified;
     private bool laterRun;
+
+    // The page was let edit again while the copies are written (PortableCommitEarlyEditing.cs).
+    private bool released;
     private long requestStart;
     private int mapAttempts;
     private CancellationTokenSource cancel;
@@ -136,6 +139,7 @@ internal sealed partial class CommitJobRunner
             resumed = resumedAtStartup;
             retryNow = resumedAtStartup;
             laterRun = resumedAtStartup;
+            released = false;
             requestStart = commitRequestStart;
             pauseNotified = false;
             mapAttempts = 0;
@@ -222,11 +226,10 @@ internal sealed partial class CommitJobRunner
                         lock (gate)
                             phase = "marker-clear-pending";
                     };
-                    string handBack;
+                    options.EditingMayBegin = job => LetPageEdit(system, job);
                     lock (gate)
                     {
-                        handBack = handBackSession;
-                        options.KeepLease = handBack != null;
+                        options.KeepLease = handBackSession != null;
                         options.IgnoreRetryTime = retryNow;
                         retryNow = false;
                         options.LaterRun = laterRun;
@@ -238,10 +241,10 @@ internal sealed partial class CommitJobRunner
                     }
                     Raise(null, false);
                     result = await RunOnceAsync(system, options).ConfigureAwait(false);
-                    if (options.KeepLease)
+                    if (options.KeepLease || EditingReleased)
                     {
                         long handedBack = System.Diagnostics.Stopwatch.GetTimestamp();
-                        HandLeaseBack(system, result, handBack);
+                        HandLeaseBack(system, result);
                         storage.AddCommitLockEnding(system, result.Job, handedBack);
                     }
                 }
@@ -254,6 +257,7 @@ internal sealed partial class CommitJobRunner
                     Message = "The system folder is not available yet. " + failure.Message,
                 };
             }
+            EndEditingWithLoop(system, result, token.IsCancellationRequested);
             TimeSpan? wait = Record(system, result, token.IsCancellationRequested);
             if (!wait.HasValue)
                 return;
@@ -263,27 +267,6 @@ internal sealed partial class CommitJobRunner
             }
             catch (OperationCanceledException) { }
         }
-    }
-
-    // S5 for Commit Session: a completed job's lease goes back to the page session, so nobody can take Full Access in
-    // between and the page keeps its session. A run that did not complete keeps the lease as usual. When the launcher
-    // session left Full Access meanwhile, or the hand-back fails, the lease is released as the worker would have.
-    private void HandLeaseBack(string system, PortableStorage.CommitJobRunResult result, string session)
-    {
-        string id = result.Job == null ? null : result.Job.JobId;
-        if (String.IsNullOrEmpty(id) || result.Outcome != PortableStorage.CommitJobRunOutcome.Completed)
-            return;
-        try
-        {
-            if (SessionWantsLease() && storage.HandCommitJobLeaseBack(system, id, session))
-                return;
-        }
-        catch { }
-        try
-        {
-            storage.ReleaseLease(system, id);
-        }
-        catch { }
     }
 
     // Records one run and says how long to wait before the next, or null when the loop ends.

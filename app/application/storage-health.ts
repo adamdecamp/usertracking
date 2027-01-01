@@ -18,8 +18,17 @@ export type StartChecksView = {
   /** The line that stands while they have not passed or a problem stands. */
   standing: StartChecksLine | null;
 };
-/** The health line each action wrote for its system, and the start-up checks. shownHealth puts them together. */
-export type HealthState = {health: Record<string, StorageHealth>; checks: StartChecksView | null};
+/** How a Commit whose copies followed its records ended: the health line, and the time of the backup it made. */
+export type LateCopiesHealth = {problem: boolean; lastBackup: string | undefined; message: string};
+/**
+ * The health line each action wrote for its system, the start-up checks, and what is said while the last Commit still
+ * writes its backup and other copies (late-copies.ts). shownHealth puts them together.
+ */
+export type HealthState = {
+  health: Record<string, StorageHealth>;
+  checks: StartChecksView | null;
+  copies?: {systemId: string; text: string} | undefined;
+};
 export const noHealthYet: HealthState = {health: {}, checks: null};
 
 /**
@@ -31,9 +40,16 @@ export const noHealthYet: HealthState = {health: {}, checks: null};
  * fullAccess: the session is active with Full Access. After it ended, the line stands until a check passes, in words
  * that hold without Full Access: a problem in the system folder is still there, and checks that did not finish are not
  * told as passed.
+ *
+ * While the last Commit still writes its copies, the line about them follows the words of a save.
  */
 export function shownHealth(state: HealthState, systemId: string, fullAccess: boolean): StorageHealth | undefined {
-  const health = state.health[systemId],
+  const stored = state.health[systemId],
+    copies = state.copies?.systemId === systemId ? state.copies.text : '',
+    health =
+      stored && copies && (stored.status === 'healthy' || stored.status === 'error')
+        ? {...stored, message: [stored.message, copies].filter(Boolean).join(' ')}
+        : stored,
     line = state.checks?.systemId === systemId ? state.checks.standing : null,
     standing = line && !fullAccess ? {status: 'error' as const, message: line.afterFullAccess} : line;
   if (!health || !standing || (health.status !== 'healthy' && health.status !== 'error')) return health;
@@ -79,10 +95,37 @@ export function storageHealthActions(
       next: Record<string, StorageHealth> | ((current: Record<string, StorageHealth>) => Record<string, StorageHealth>)
     ) => change(state => ({...state, health: typeof next === 'function' ? next(state.health) : next})),
     updateHealth: (systemId: string, update: Partial<StorageHealth>) =>
-      change(state => ({
-        ...state,
-        health: {...state.health, [systemId]: {...(state.health[systemId] ?? {status: 'unmapped'}), ...update}}
-      })),
+      change(state => {
+        const current: StorageHealth = state.health[systemId] ?? {status: 'unmapped'},
+          next = {...current, ...update};
+        // A save during the late copies answers with its own time; the backup of the Commit is not made yet.
+        if (state.copies?.systemId === systemId) next.lastBackup = current.lastBackup;
+        return {...state, health: {...state.health, [systemId]: next}};
+      }),
+    /** The last Commit still writes its copies: text is shown after the words of a save until copiesEnded. */
+    copiesShown: (systemId: string, text: string) => change(state => ({...state, copies: {systemId, text}})),
+    /**
+     * It has ended. A save under way or one that failed keeps its own line; a problem with the copies is shown over a
+     * line that is fine.
+     */
+    copiesEnded: (systemId: string, end: LateCopiesHealth) =>
+      change(state => {
+        const {copies, ...rest} = state,
+          health = state.health[systemId];
+        if (copies?.systemId !== systemId) return state;
+        if (!health) return rest;
+        return {
+          ...rest,
+          health: {
+            ...state.health,
+            [systemId]: {
+              ...health,
+              ...(end.lastBackup ? {lastBackup: end.lastBackup} : {}),
+              ...(health.status === 'healthy' ? {status: end.problem ? 'error' : 'healthy', message: end.message} : {})
+            }
+          }
+        };
+      }),
     /**
      * A publish failed or was refused. It leaves the line at 'saving', which would hide a problem and switch the Verify
      * Storage button off. Nothing failed when it was refused because the checks have not finished: the line about them

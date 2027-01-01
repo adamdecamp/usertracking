@@ -217,7 +217,10 @@ test('every save of records and every Commit of the page goes through the guard'
     "only the Commit's own saves"
   );
   // The automatic save tries again without using up its attempts while a Commit runs.
-  assert.match(page, /automaticSaveFailure\(error,attempt,commitSaves\.running\(systemId\)\)/);
+  assert.match(
+    page,
+    /automaticSaveFailure\(error,attempt,commitSaves\.running\(systemId\),lateCopies\.running\(systemId\)\)/
+  );
   assert.match(page, /void save\(failure\.nextAttempt\)/);
   const refusal = new SaveDuringCommitError(),
     during = automaticSaveFailure(refusal, 4, true),

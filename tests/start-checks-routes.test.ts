@@ -124,7 +124,8 @@ test('every action of the launcher is classified for the start-up checks', () =>
     [],
     'StartChecksActionTable lists an action the launcher no longer answers'
   );
-  for (const row of rows) assert.match(row, /\|(share|rescan|guarded|exempt|local)$/, `${row} has one of the five classes`);
+  for (const row of rows)
+    assert.match(row, /\|(share|rescan|guarded|exempt|local)$/, `${row} has one of the five classes`);
 });
 
 test('a comparison of the action that the route reader cannot read is found', () => {
@@ -143,7 +144,9 @@ test('a comparison of the action that the route reader cannot read is found', ()
 
 test('the start-up checks refuse a request before the launcher carries it out', () => {
   const program = read('portable-launcher/Program.cs');
-  const refusal = program.indexOf('if (await RefuseForStartChecks(stream, systemId, action, parts[0], target))');
+  const refusal = program.indexOf(
+    'if (await RefuseForStartChecks(stream, systemId, action, parts[0], target, leaseSession))'
+  );
   const first = program.indexOf('action == "select" && parts[0] == "POST"');
   assert.ok(refusal > 0 && first > refusal, 'the refusal is asked before the first action is looked at');
   assert.equal(program.split('RefuseForStartChecks(').length - 1, 1, 'the refusal is asked in one place');

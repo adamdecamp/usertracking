@@ -101,6 +101,9 @@ internal sealed partial class PortableStorage
             HeldLease held;
             lock (mapGate)
                 heldLeases.TryGetValue(systemId, out held);
+            // The page has it already, and the job stops using it.
+            if (EndEditDuringCopies(held, jobId, toSessionId))
+                return true;
             if (
                 held == null
                 || !String.Equals(held.SessionId, jobId, StringComparison.Ordinal)

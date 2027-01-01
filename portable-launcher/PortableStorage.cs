@@ -221,6 +221,10 @@ internal sealed partial class PortableStorage : IDisposable
         // Who holds the lease in this launcher: the page session, or the background Commit it was handed to.
         public string SessionId;
 
+        // The background Commit that still uses the lease while the page edits again (PortableCommitEarlyEditing.cs), or
+        // null.
+        public string LateJobId;
+
         // The name the Full Access record in the system folder has for this lease. A hand-over leaves it as it is.
         public string RecordSessionId;
         public FileStream Stream;
@@ -705,7 +709,7 @@ internal sealed partial class PortableStorage : IDisposable
             {
                 if (!localOnly && !Directory.Exists(mapping.Value))
                     continue;
-                if (!localOnly && initializeSharedFolder)
+                if (!localOnly && initializeSharedFolder && !PageEditsDuringCopies(mapping.Key))
                 {
                     MigrateSupportDirectories(mapping.Value);
                     Directory.CreateDirectory(Path.Combine(mapping.Value, "Organizations"));
@@ -7882,6 +7886,8 @@ internal sealed partial class PortableStorage : IDisposable
                     !heldLeases.TryGetValue(systemId, out held)
                     || !String.Equals(held.SessionId, sessionId, StringComparison.Ordinal)
                 )
+                    return;
+                if (LeaveLeaseToLateJob(held))
                     return;
                 heldLeases.Remove(systemId);
             }
