@@ -303,12 +303,19 @@ internal static partial class PortableStorageTests
     }
 
     // A copy made for a move that was cancelled is removed only while the file it was copied from is still there with
-    // the same content, and never while the receipts cannot be read.
+    // the same content, and never while the receipts cannot be read. The Commit stops before the receipts of the copies are
+    // written, or after.
     private static void RunShareMoveOrphanOnlyCopyKept(string parent)
     {
+        foreach (
+            string stop in new[] { "publication-prepared", "publication-evidence-verified", "receipt-section-written" }
+        )
         foreach (bool damaged in new[] { false, true })
         {
-            MoveFixture fixture = NewMoveFixture(parent, "share-move-orphan-kept" + (damaged ? "-receipts" : ""));
+            MoveFixture fixture = NewMoveFixture(
+                parent,
+                "share-move-orphan-kept-" + stop.Split('-').Last() + (damaged ? "-receipts" : "")
+            );
             using (fixture.Storage)
             {
                 CommitDocument(fixture, "OrphanOther");
@@ -316,8 +323,7 @@ internal static partial class PortableStorageTests
                     same = DocumentPath("OrphanSame");
                 foreach (string source in new[] { gone, same })
                     QueueReleased(fixture, source, Sha256(AddSharedFile(fixture, source, "orphan " + source)));
-                PortableStorage.FailAfterStageForTests = "publication-prepared";
-                CommitFailure(fixture);
+                StopCommit(fixture, stop);
                 Assert(ArchiveFiles(fixture).Length == 2, "The stopped Commit made both copies.");
                 foreach (string source in new[] { gone, same })
                     Queue(fixture, TodayArchive(fixture, source), source, "relabel", null);
@@ -329,7 +335,9 @@ internal static partial class PortableStorageTests
                     File.Exists(SharePath(fixture, TodayArchive(fixture, gone)))
                         && File.Exists(SharePath(fixture, same))
                         && File.Exists(SharePath(fixture, TodayArchive(fixture, same))) == damaged,
-                    "Only a copy whose source still holds the same file is removed: "
+                    "Only a copy whose source still holds the same file is removed ("
+                        + stop
+                        + "): "
                         + String.Join(", ", ArchiveFiles(fixture))
                 );
             }

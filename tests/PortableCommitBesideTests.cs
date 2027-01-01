@@ -979,7 +979,8 @@ internal static partial class PortableStorageTests
             );
             Assert(
                 others.Count == 2
-                    && stages.IndexOf("receipt-list-before-checksum") >= 0
+                    && stages.IndexOf("receipt-section-written") >= 0
+                    && stages.IndexOf("receipt-section-written") < stages.IndexOf("receipt-list-before-checksum")
                     && stages.IndexOf("receipt-list-before-checksum") < stages.IndexOf("publication-evidence-verified")
                     && stages.IndexOf("publication-evidence-verified") < stages.IndexOf("records-journal"),
                 "They come in the order they always had. " + String.Join(", ", stages)

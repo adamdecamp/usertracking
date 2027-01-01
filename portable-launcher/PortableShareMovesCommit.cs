@@ -45,7 +45,7 @@ internal sealed partial class PortableStorage
         public string Changed;
     }
 
-    private sealed class ShareMovePlan
+    private sealed partial class ShareMovePlan
     {
         public readonly List<ShareMoveItem> Moves = new List<ShareMoveItem>();
         public readonly List<ShareMoveItem> Reviews = new List<ShareMoveItem>();
@@ -201,6 +201,7 @@ internal sealed partial class PortableStorage
             ) && !TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out plan.Committed, out committedHash)
         )
             plan.Committed = null;
+        TakeBackMovesOfNewerRecords(plan, previous, sharedRoot, records, baseCurrent ? database : null);
         FollowShareMoveNames(plan, sharedRoot, records, database, renamed);
         KeepReviewedRecordsAtSource(plan, sharedRoot, records, database, renamed);
         List<Dictionary<string, object>> entries = records.Values.Where(HasPendingShareMove).ToList();

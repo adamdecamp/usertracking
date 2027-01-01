@@ -272,6 +272,7 @@ internal static partial class PortableStorageTests
     private static void StopCommit(MoveFixture fixture, string at)
     {
         bool stopped = false;
+        string failure = null;
         SweepWatch(
             stage =>
             {
@@ -280,9 +281,9 @@ internal static partial class PortableStorageTests
                 stopped = true;
                 throw new IOException(SweepStop);
             },
-            () => CommitFailure(fixture)
+            () => failure = CommitFailure(fixture)
         );
-        Assert(stopped, "The Commit stops at " + at + ".");
+        Assert(stopped, "The Commit stops at " + at + ": " + failure);
     }
 
     // A published Document whose Commit stopped is not said to be added outside the app: its receipt is the one at the

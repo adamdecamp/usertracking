@@ -52,7 +52,7 @@ internal sealed partial class PortableStorage
                         { "orphanCandidate", false },
                     }
             )
-            .Concat(plan.Orphans.Cast<object>())
+            .Concat(plan.Orphans.Concat(plan.Finished).Cast<object>())
             .ToArray();
     }
 
@@ -98,7 +98,7 @@ internal sealed partial class PortableStorage
                 staged,
                 0,
                 null,
-                ShareMoveJournal(plan, false)
+                JournalBeforeMap(plan)
             );
         journal();
         FailAfter("moves-staging");
@@ -160,6 +160,8 @@ internal sealed partial class PortableStorage
     {
         foreach (Dictionary<string, object> orphan in plan.Orphans.ToArray())
         {
+            if (committed == plan.Committed && plan.TakenBack.Contains(orphan))
+                continue;
             requireLease();
             if (IsRedundantCopy(orphan, sharedRoot, named, WithoutLeftMoves(plan, records), committed))
             {
@@ -174,8 +176,8 @@ internal sealed partial class PortableStorage
 
     // True only when the copy is proven not needed: nothing names it (records, ledger, receipt), it holds the bytes the
     // earlier run wrote, and the file it was copied from is still there with the same bytes. The receipt that run kept
-    // for the copy itself does not count while the records in the system folder (committed) do not name it. When any of
-    // this cannot be read, damaged receipts included, the copy is kept.
+    // for the copy itself (HasOwnReceipt) does not count while the records in the system folder (committed) do not name
+    // it. When any of this cannot be read, the copy is kept; so it is with damaged receipts and none of its own.
     private bool IsRedundantCopy(
         Dictionary<string, object> orphan,
         string sharedRoot,
@@ -184,10 +186,13 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> committed
     )
     {
-        string relative = MapField(orphan, "destination"),
-            sha256 = MapField(orphan, "sha256");
+        string relative = MapField(orphan, "destination");
         if (named.Contains(relative) || records.ContainsKey(relative) || IsLedgerOccupied(records, relative))
             return false;
+        if (HasOwnReceipt(sharedRoot, orphan))
+            return committed != null
+                && !RecordPaths(committed).Contains(relative)
+                && IsCopyOfPresentFile(orphan, sharedRoot);
         var damaged = new List<string>();
         Dictionary<string, Dictionary<string, object>> receipts;
         Dictionary<string, object> receipt;
@@ -206,23 +211,7 @@ internal sealed partial class PortableStorage
             )
         )
             return false;
-        try
-        {
-            return new[] { relative, MapField(orphan, "source") }
-                .Select(path => SafeRelativePath(sharedRoot, path))
-                .All(path => ShareFileExists(sharedRoot, path) && SamePath(ShareHash(path), sha256));
-        }
-        catch (InvalidDataException)
-        {
-            // Larger than any Document may be: it changed.
-            return false;
-        }
-        catch (Exception error)
-        {
-            if (!IsPerFileShareError(error))
-                throw;
-            return false;
-        }
+        return IsCopyOfPresentFile(orphan, sharedRoot);
     }
 
     // The copy a stopped Commit made for this move under a free archive name (start + _N) and did not record: it is still
@@ -404,6 +393,7 @@ internal sealed partial class PortableStorage
                     artifact["sha256"] = item.Sha256;
         }
         RecordShareMoveAudit(LocalWorkspaceRoot(systemId), plan);
+        WriteNamesTakenBack(plan);
         if (plan.MapChanged)
             WriteLocalEvidenceMap(systemId, records);
     }

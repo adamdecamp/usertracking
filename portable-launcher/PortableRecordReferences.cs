@@ -17,9 +17,11 @@ using System.Linq;
 // Else the record stays as it is. In a Commit that is sent again, such a record becomes what the first one wrote
 // (FollowWrittenRecords, PortableWrittenRecords.cs).
 //
-// A record with a hash follows a receipt also by the name the file had first, unless the file is gone from the place in
-// the receipt and the system folder has one at the record's own path (IsGoneFrom): another operator, or a Full
-// Rescan run of an older release, gave the file its name back.
+// A record with a hash follows a receipt also by the name the file had first, unless
+// - the file is gone from the place in the receipt and the system folder has one at the record's own path (IsGoneFrom):
+//   another operator, or a Full Rescan run of an older release, gave the file its name back;
+// - the system folder has the recorded file at the record's own path and it is not the old copy of a move
+//   (HasRecordedFile): another operator put it there again, and recorded it, after this computer had moved the file.
 //
 // A record with a hash whose name is that of a new local ZIP with other content stops the Commit, unless another record
 // claims the ZIP by its hash, or the record's own file is still on the system folder. The ZIP then stays in the local
@@ -82,7 +84,13 @@ internal sealed partial class PortableStorage
             {
                 record.Match = record.Found.LastOrDefault(item =>
                     GivesHashOf(record, item)
-                    && !(item.Source == null && IsGoneFrom(sharedRoot, item.Relative, record.Path))
+                    && !(
+                        item.Source == null
+                        && (
+                            IsGoneFrom(sharedRoot, item.Relative, record.Path)
+                            || HasRecordedFile(sharedRoot, record, item, localEvidence, hashCache)
+                        )
+                    )
                 );
                 record.Sha256 = record.Match == null ? null : record.Match.Sha256;
             }
@@ -340,6 +348,25 @@ internal sealed partial class PortableStorage
             return false;
         string file = RecordedPathUnder(sharedRoot, path);
         return file != null && ShareFileExists(sharedRoot, file);
+    }
+
+    // For a record that would follow the receipt item to another name: true when the system folder has a file with the
+    // recorded hash at the record's own path, and the local evidence map does not track it as the old copy of a move. The
+    // file is read only when the names differ. P.pdf and P.pdf.zip are one name here as well.
+    private static bool HasRecordedFile(
+        string sharedRoot,
+        RecordReference record,
+        PublicationEvidence item,
+        Dictionary<string, Dictionary<string, object>> localEvidence,
+        PublicationHashCache hashCache
+    )
+    {
+        if (SamePath(WithoutZip(item.Relative), WithoutZip(record.Path)) || TracksOldCopy(localEvidence, record.Path))
+            return false;
+        string path = RecordedPathUnder(sharedRoot, record.Path);
+        return path != null
+            && ShareFileExists(sharedRoot, path)
+            && MatchesExpected(path, hashCache.Container(path), record.Expected);
     }
 
     // True when the system folder has the record's own file at the recorded path, and the changed local files hold another

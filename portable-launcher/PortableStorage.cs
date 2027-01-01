@@ -3098,6 +3098,7 @@ internal sealed partial class PortableStorage : IDisposable
                     latestSharedDatabase,
                     (path, sha256, local) => IsMergedFile(systemId, path, sha256, local)
                 );
+                MarkMovesOfWrittenRecords(systemId, workspaceRoot, latestSharedDatabase);
                 SettleCommittedMoves(systemId, workspaceState, latestSharedDatabase);
                 ReviewShareMovesAfterRebase(systemId, baseDatabase, latestSharedDatabase, manifestDatabase);
                 WriteLocalWorkspaceBaseDatabase(workspaceRoot, latestSharedDatabase, manifestSha256);
